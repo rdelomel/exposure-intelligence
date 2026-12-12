@@ -43,7 +43,7 @@
       <input id="identifier" maxlength="320" autocomplete="off" placeholder="Try alice@example.test" required>
       <button id="submit" type="submit">Run synthetic investigation</button>
     </form>
-    <p class="muted"><small>Only fictional test fixtures are searched. Completed results expire four hours after processing.</small></p>
+    <p class="muted"><small>Only fictional test fixtures are searched. Results are returned immediately and expire four hours after processing.</small></p>
     <section id="result" class="status" aria-live="polite" hidden></section>
     <footer class="muted">Development build · No live breach or dark-web sources are connected.</footer>
   </main>
@@ -51,24 +51,12 @@
 const form = document.querySelector("#investigation");
 const button = document.querySelector("#submit");
 const result = document.querySelector("#result");
-let pollTimer;
-
-function showMessage(title, message, className = "") {
-  result.hidden = false;
-  result.replaceChildren();
-  const heading = document.createElement("h2");
-  heading.textContent = title;
-  const body = document.createElement("p");
-  body.textContent = message;
-  if (className) body.className = className;
-  result.append(heading, body);
-}
 
 function renderInvestigation(data) {
   result.hidden = false;
   result.replaceChildren();
   const heading = document.createElement("h2");
-  heading.textContent = data.status === "completed" ? "Investigation completed" : "Investigation status";
+  heading.textContent = "Investigation completed";
   const status = document.createElement("span");
   status.className = "pill";
   status.textContent = data.status;
@@ -79,66 +67,51 @@ function renderInvestigation(data) {
   meta.textContent = "Investigation ID: " + data.id;
   result.append(meta);
 
-  if (data.status === "completed") {
-    const findings = data.findings || [];
-    const count = document.createElement("p");
-    count.textContent = findings.length
-      ? findings.length + " synthetic finding(s) returned."
-      : "No matching synthetic exposures were found.";
-    result.append(count);
+  const findings = data.findings || [];
+  const count = document.createElement("p");
+  count.textContent = findings.length
+    ? findings.length + " synthetic finding(s) returned."
+    : "No matching synthetic exposures were found.";
+  result.append(count);
 
-    for (const finding of findings) {
-      const card = document.createElement("article");
-      card.className = "finding";
-      const title = document.createElement("h3");
-      title.textContent = finding.exposure_type.replaceAll("_", " ");
-      const severity = document.createElement("p");
-      severity.textContent = "Severity: " + finding.severity + " · Confidence: " + finding.confidence + "%";
-      const evidence = document.createElement("p");
-      evidence.textContent = finding.evidence_summary;
-      const discovered = document.createElement("p");
-      discovered.className = "meta muted";
-      discovered.textContent = "Discovered: " + finding.discovered_at;
-      card.append(title, severity, evidence, discovered);
-      result.append(card);
-    }
-    const expiry = document.createElement("p");
-    expiry.className = "meta muted";
-    expiry.textContent = "Expires: " + (data.expires_at || "Not specified");
-    result.append(expiry);
-  } else if (data.status === "failed") {
-    const note = document.createElement("p");
-    note.textContent = "The investigation could not be completed. Check Worker logs before retrying.";
-    result.append(note);
-  } else if (data.status === "expired") {
-    const note = document.createElement("p");
-    note.textContent = "This investigation has expired. Submit a new test to run another investigation.";
-    result.append(note);
-  } else {
-    const note = document.createElement("p");
-    note.textContent = "The scheduled worker is processing this investigation. This page checks automatically every 3 seconds.";
-    result.append(note);
+  for (const finding of findings) {
+    const card = document.createElement("article");
+    card.className = "finding";
+    const title = document.createElement("h3");
+    title.textContent = finding.exposure_type.replaceAll("_", " ");
+    const severity = document.createElement("p");
+    severity.textContent = "Severity: " + finding.severity + " · Confidence: " + finding.confidence + "%";
+    const evidence = document.createElement("p");
+    evidence.textContent = finding.evidence_summary;
+    const discovered = document.createElement("p");
+    discovered.className = "meta muted";
+    discovered.textContent = "Discovered: " + finding.discovered_at;
+    card.append(title, severity, evidence, discovered);
+    result.append(card);
   }
+
+  const expiry = document.createElement("p");
+  expiry.className = "meta muted";
+  expiry.textContent = "Expires: " + (data.expires_at || "Not specified");
+  result.append(expiry);
 }
 
-async function pollInvestigation(id) {
-  const deadline = Date.now() + 2 * 60 * 1000;
-  while (Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 3000));
-    const response = await fetch("/v1/investigations/" + encodeURIComponent(id), {cache:"no-store"});
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Could not retrieve investigation");
-    renderInvestigation(data);
-    if (["completed", "failed", "expired"].includes(data.status)) return;
-  }
-  showMessage("Still processing", "The investigation has not completed after two minutes. You can leave this page and check again later.");
+function showError(message) {
+  result.hidden = false;
+  result.replaceChildren();
+  const heading = document.createElement("h2");
+  heading.textContent = "Something went wrong";
+  const body = document.createElement("p");
+  body.className = "error";
+  body.textContent = message;
+  result.append(heading, body);
 }
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (pollTimer) clearTimeout(pollTimer);
   button.disabled = true;
-  showMessage("Submitting investigation", "Your request is being queued…");
+  result.hidden = false;
+  result.textContent = "Running investigation…";
   try {
     const response = await fetch("/v1/investigations", {
       method: "POST",
@@ -151,9 +124,8 @@ form.addEventListener("submit", async (event) => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Request failed");
     renderInvestigation(data);
-    await pollInvestigation(data.id);
   } catch (error) {
-    showMessage("Something went wrong", error.message, "error");
+    showError(error.message);
   } finally {
     button.disabled = false;
   }
