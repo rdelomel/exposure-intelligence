@@ -461,9 +461,16 @@ async def verify_identifier_challenge(challenge_id: str, payload: VerificationCo
     if not challenge or challenge["consumed_at"]:
         raise HTTPException(status_code=404, detail="Challenge not found or already used")
     if challenge["expires_at"] <= now_iso():
-        await db.prepare(
-            "UPDATE identity_verification_challenges SET consumed_at = ? WHERE id = ?"
-        ).bind(now_iso(), challenge_id).run()
+        expired_at = now_iso()
+        await db.batch([
+            db.prepare(
+                "UPDATE identity_verification_challenges SET consumed_at = ? WHERE id = ?"
+            ).bind(expired_at, challenge_id),
+            db.prepare(
+                """UPDATE identity_identifiers SET ownership_status = 'unverified'
+                   WHERE id = ? AND ownership_status = 'verification_pending'"""
+            ).bind(challenge["identifier_id"]),
+        ])
         raise HTTPException(status_code=410, detail="Verification challenge expired")
     if challenge["attempts"] >= 5:
         raise HTTPException(status_code=429, detail="Verification attempt limit reached")
@@ -479,6 +486,12 @@ async def verify_identifier_challenge(challenge_id: str, payload: VerificationCo
                SET attempts = ?, consumed_at = CASE WHEN ? >= 5 THEN ? ELSE consumed_at END
                WHERE id = ?"""
         ).bind(attempts, attempts, now_iso(), challenge_id).run()
+        if attempts >= 5:
+            await db.prepare(
+                """UPDATE identity_identifiers SET ownership_status = 'unverified'
+                   WHERE id = ? AND ownership_status = 'verification_pending'"""
+            ).bind(challenge["identifier_id"]).run()
+            raise HTTPException(status_code=429, detail="Verification attempt limit reached")
         raise HTTPException(status_code=400, detail="Incorrect verification code")
     verified_at = now_iso()
     await db.batch([
