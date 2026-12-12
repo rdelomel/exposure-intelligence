@@ -7,7 +7,7 @@ This deployment path runs the MVP on Cloudflare without a local Docker host or e
 - Python 3.13+ Worker with FastAPI through Cloudflare's ASGI adapter.
 - D1 database for investigation metadata and minimal synthetic findings.
 - Workers Static Assets for the small private MVP interface.
-- Cron Trigger every five minutes to process queued synthetic jobs and expire findings.
+- Cron Trigger every five minutes for retention cleanup only; user-initiated synthetic investigations run synchronously.
 - `workers.dev` hostname protected by Cloudflare Access.
 - GitHub remains the source of truth.
 
@@ -39,13 +39,13 @@ Workers Builds provides `uv`; Pywrangler packages the Python dependencies for de
 4. Open **Workers & Pages > exposure-intelligence > Settings > Domains & Routes** and confirm the `workers.dev` hostname is enabled.
 5. Protect the Worker hostname with Cloudflare Access. Create a self-hosted application for the exact `workers.dev` hostname and an allow policy for your own email address only. Do not rely on the hostname being obscure; it is publicly routable unless Access protects it.
 6. Test `/health/live` and `/health/ready` while authenticated through Access.
-7. Submit the fictional `alice@example.test` fixture through the interface. The scheduled processor runs every five minutes, so allow up to that interval for the result to complete.
+7. Submit the fictional `alice@example.test` fixture through the interface. Synthetic matching runs immediately in the request. Cron runs every five minutes only to clean up expired records.
 
 ## Important limitations
 
 - The current Worker is synthetic-only. It is not an operational breach-search service.
-- The UI submits investigations; the Cron Trigger processes them within approximately five minutes.
-- Four-hour expiry is enforced by the scheduled job and also checked when a result is retrieved. Physical deletion can therefore lag by up to one cron interval unless retrieval triggers it sooner.
+- The UI submits investigations and receives completed synthetic results in the same request. Cron is used only for four-hour retention cleanup.
+- Four-hour expiry is checked when a result is retrieved; physical deletion by the cleanup Cron can lag by up to one five-minute interval.
 - D1 is SQLite-compatible, not PostgreSQL. This Cloudflare-native branch intentionally replaces the earlier SQLAlchemy/PostgreSQL runtime. If PostgreSQL becomes a requirement, use Cloudflare Hyperdrive with a separately hosted PostgreSQL database instead.
 - The existing Docker/SQLAlchemy scaffold remains in the repository as historical portable development work; this branch is the Cloudflare deployment path.
 - Cloudflare Access is essential. A `workers.dev` URL is publicly routable by default; the hostname alone is not private.
