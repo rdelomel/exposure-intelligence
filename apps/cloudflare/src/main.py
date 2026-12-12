@@ -405,7 +405,7 @@ async def create_verification_challenge(
         raise HTTPException(status_code=422, detail="Supplied value does not match this profile identifier")
 
     synthetic = (kind == "email" and value.endswith(".test")) or (
-        kind == "phone" and re.sub(r"\\D", "", value) == "61400000000"
+        kind == "phone" and re.sub(r"\D", "", value) == "61400000000"
     )
     if not (dev_codes_enabled and synthetic):
         raise HTTPException(
