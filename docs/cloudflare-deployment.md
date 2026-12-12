@@ -52,8 +52,11 @@ Migration `0003_identity_relationship_model.sql` adds:
 The private MVP exposes:
 - `POST /v1/identity-profiles` with `{"identifiers":[{"kind":"email","value":"alice@example.test"},{"kind":"username","value":"alice-demo"}]}`
 - `GET /v1/identity-profiles/{profile_id}`
+- `POST /v1/identity-profiles/{profile_id}/relationships`
 
-Creating a profile records a `user_asserted_grouping` only. Every identifier starts as `unverified`; this does not prove ownership or that all identifiers belong to one person. The endpoint returns opaque IDs and status, never fingerprints or submitted values. Relationship records are not automatically created. Verification workflows and evidence adjudication are intentionally not implemented yet.
+Creating a profile records a `user_asserted_grouping` only. Every identifier starts as `unverified`; this does not prove ownership or that all identifiers belong to one person. The endpoint returns opaque IDs and status, never fingerprints or submitted values.
+
+Relationships must be recorded explicitly between two identifiers already attached to the same profile. Supported types are `same_person`, `associated_account`, `shared_contact` and `historical_use`. Supported statuses are `user_asserted`, `evidence_supported`, `inferred` and `rejected`. Evidence-supported links require both an evidence summary and source reference; inferred links require a confidence score. The API deliberately does not permit a relationship to be marked `verified`. Ownership verification and evidence adjudication workflows are a later phase.
 
 Apply the migration through the existing Workers Builds migration command, then deploy. Test only with the fictional fixture values while the application remains behind Cloudflare Access.
 
