@@ -35,7 +35,7 @@ Workers Builds provides `uv`; Pywrangler packages the Python dependencies for de
 
 1. In **Workers & Pages > exposure-intelligence > Settings > Variables and Secrets**, add a secret named `IDENTIFIER_HMAC_KEY`. Use a cryptographically random value of at least 32 bytes. Do not commit it or send it in chat.
 2. Save the Workers Builds settings and trigger a deployment from the `feature/cloudflare-native` branch.
-3. Confirm the build log shows migration `0001_initial.sql` applied and the Worker deployed.
+3. Confirm the build log shows migrations `0001_initial.sql` and `0002_multi_identifier_findings.sql` applied and the Worker deployed.
 4. Open **Workers & Pages > exposure-intelligence > Settings > Domains & Routes** and confirm the `workers.dev` hostname is enabled.
 5. Protect the Worker hostname with Cloudflare Access. Create a self-hosted application for the exact `workers.dev` hostname and an allow policy for your own email address only. Do not rely on the hostname being obscure; it is publicly routable unless Access protects it.
 6. Test `/health/live` and `/health/ready` while authenticated through Access.
