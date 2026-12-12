@@ -39,7 +39,10 @@ def get_investigation(db: Session, investigation_id: UUID):
         return None
 
     now = datetime.now(timezone.utc)
-    if investigation.expires_at and investigation.expires_at <= now:
+    expiry = investigation.expires_at
+    if expiry and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    if expiry and expiry <= now:
         expire_investigation(db, investigation)
         return None
 
