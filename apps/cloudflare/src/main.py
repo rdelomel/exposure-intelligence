@@ -188,5 +188,18 @@ async def on_scheduled(event, env, ctx):
     await process_and_expire(env)
 
 
+@app.get("/{path:path}", include_in_schema=False)
+async def frontend(path: str, request: Request):
+    # Serve the static interface from the Workers Static Assets binding.
+    env = request.scope["env"]
+    asset_path = path or "index.html"
+    asset_response = await env.ASSETS.fetch(f"https://assets.local/{asset_path}")
+    return Response(
+        content=await asset_response.bytes(),
+        status_code=asset_response.status,
+        headers=asset_response.headers,
+    )
+
+
 # FastAPI ASGI entrypoint. The env bindings are exposed on request.scope["env"].
 Default = asgi.entrypoint(app)
