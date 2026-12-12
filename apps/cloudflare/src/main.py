@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from workers import asgi, handler
+from workers import asgi, handler, env as worker_env
 
 app = FastAPI(title="Exposure Intelligence", version="0.3.0")
 RESULT_TTL = timedelta(hours=4)
@@ -51,8 +51,9 @@ def fingerprint(kind: str, value: str, secret: str) -> str:
     return hmac.new(secret.encode(), message, sha256).hexdigest()
 
 
-def d1(request: Request):
-    return request.scope["env"].DB
+def d1():
+    # Cloudflare Python Workers exposes bindings through workers.env.
+    return worker_env.DB
 
 
 @app.get("/health/live")
@@ -63,7 +64,7 @@ async def live():
 @app.get("/health/ready")
 async def ready(request: Request):
     try:
-        await d1(request).prepare("SELECT 1 AS ok").first()
+        await d1().prepare("SELECT 1 AS ok").first()
         return {"status": "ready", "database": "d1"}
     except Exception:
         raise HTTPException(status_code=503, detail="Database unavailable")
@@ -73,15 +74,14 @@ async def ready(request: Request):
 async def create_investigation(payload: InvestigationRequest, request: Request):
     if payload.identifier_kind not in ALLOWED_KINDS:
         raise HTTPException(status_code=422, detail="Unsupported identifier kind")
-    env = request.scope["env"]
-    secret = getattr(env, "IDENTIFIER_HMAC_KEY", None)
+    secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
 
     investigation_id = str(uuid4())
     created_at = now_iso()
     digest = fingerprint(payload.identifier_kind, payload.identifier, secret)
-    await env.DB.prepare(
+    await worker_env.DB.prepare(
         """INSERT INTO investigations
            (id, identifier_kind, identifier_fingerprint, status, created_at, retention_class)
            VALUES (?, ?, ?, 'queued', ?, 'ephemeral')"""
@@ -96,7 +96,7 @@ async def create_investigation(payload: InvestigationRequest, request: Request):
 
 @app.get("/v1/investigations/{investigation_id}")
 async def read_investigation(investigation_id: str, request: Request):
-    db = d1(request)
+    db = d1()
     row = await db.prepare(
         """SELECT id, status, created_at, completed_at, expires_at, retention_class
            FROM investigations WHERE id = ?"""
@@ -191,9 +191,8 @@ async def on_scheduled(event, env, ctx):
 @app.get("/{path:path}", include_in_schema=False)
 async def frontend(path: str, request: Request):
     # Serve the static interface from the Workers Static Assets binding.
-    env = request.scope["env"]
     asset_path = path or "index.html"
-    asset_response = await env.ASSETS.fetch(f"https://assets.local/{asset_path}")
+    asset_response = await worker_env.ASSETS.fetch(f"https://assets.local/{asset_path}")
     return Response(
         content=await asset_response.bytes(),
         status_code=asset_response.status,
