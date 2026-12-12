@@ -24,10 +24,12 @@ In Cloudflare Dashboard, open **Workers & Pages > exposure-intelligence > Settin
 - Repository: `rdelomel/exposure-intelligence`
 - Production branch: `feature/cloudflare-native` (temporary while this MVP is under development)
 - Root directory: `/`
-- Build command: `uv run pywrangler d1 migrations apply DB --remote`
+- Build command: `uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
 - Deploy command: `uv run pywrangler deploy`
 
-Workers Builds provides `uv`; Pywrangler packages the Python dependencies for deployment. The build command applies any pending D1 migrations before deployment. The D1 migration command is safe to rerun because Wrangler tracks applied migrations.
+Use the exact D1 database name `exposure-intelligence-db` in the migration command, not the lowercase text `db`. Wrangler accepts a configured database name or binding; using the database name avoids case mismatches and accidental selection of another binding. The configured `migrations_dir` points Wrangler to `apps/cloudflare/migrations`.
+
+Workers Builds provides `uv`; Pywrangler packages the Python dependencies for deployment. The build command applies any pending D1 migrations before deployment. Wrangler tracks applied migrations, so rerunning this command does not reapply an already-recorded migration.
 
 ## First deployment and access controls
 
