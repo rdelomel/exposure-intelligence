@@ -74,3 +74,59 @@ Apply the migration through the existing Workers Builds migration command, then 
 ## Data minimisation
 
 The Worker stores HMAC-SHA-256 fingerprints for submitted identifiers, the investigation lifecycle, and minimal synthetic findings. Raw identifier values are not persisted. The HMAC secret is a Cloudflare Worker secret. Application code does not log submitted identifiers. Review Cloudflare account logging, observability, backup and retention settings before any real-user pilot.
+
+
+## Identity assurance and relationship adjudication (Phase 4)
+
+Migration `0004_identity_assurance_and_adjudication.sql` adds:
+- `identity_verification_challenges`: one-time challenge digests, expiry, attempt count and consumption timestamp. The raw code is never stored.
+- `identity_relationship_decisions`: append-only decision history recording prior/new status, confidence, evidence summary, source reference and timestamp.
+- `updated_at` on `identity_relationships`.
+
+### Synthetic email/phone ownership test
+
+This phase deliberately does not send email or SMS. It supports only synthetic fixtures while the application is private behind Cloudflare Access.
+
+1. Add a non-secret Worker variable `ENABLE_DEV_VERIFICATION_CODES=true` in **Settings > Variables and Secrets**. This enables the test-only code response. Do not enable it for a public or real-user deployment.
+2. Create a profile containing `alice@example.test` (or the reserved synthetic phone fixture `+61400000000`).
+3. Request a challenge:
+   `POST /v1/identity-profiles/{profile_id}/identifiers/{identifier_id}/verification-challenges`
+   with JSON `{"identifier_value":"alice@example.test"}`.
+4. The response includes `development_code` for this synthetic fixture only. It expires after 10 minutes and is limited to three challenge requests per identifier per hour.
+5. Submit `POST /v1/identity-verification/{challenge_id}/verify` with JSON `{"code":"123456"}` using the actual returned code. A challenge is single-use and permits at most five attempts.
+6. Read the profile again. The identifier should show `ownership_status: verified` and `verification_method: synthetic_email_or_phone_challenge`.
+
+Only email and phone support ownership challenges. Username and name are not proof-of-control channels. The API verifies control of one identifier; it does not prove that other identifiers in the same profile belong to the same person.
+
+### Relationship adjudication
+
+Create a relationship first using `POST /v1/identity-profiles/{profile_id}/relationships`. Then adjudicate it using:
+
+`POST /v1/identity-profiles/{profile_id}/relationships/{relationship_id}/adjudicate`
+
+Example body:
+
+```json
+{
+  "decision": "evidence_supported",
+  "confidence": 85,
+  "evidence_summary": "Synthetic test evidence links the two identifiers.",
+  "source_reference": "fixture:relationship-evidence-001"
+}
+```
+
+Supported decisions are `user_asserted`, `evidence_supported`, `verified`, `inferred` and `rejected`. Evidence-supported and verified decisions require both an evidence summary and source reference. Inferred decisions require a confidence score. A verified relationship additionally requires independently verified ownership of both linked identifiers. The decision is recorded in `identity_relationship_decisions`; the current relationship row is updated for efficient reads.
+
+The profile API reports identifier ownership assurance separately and does not infer that a whole profile represents one person merely because all identifiers are individually controlled. Relationship confidence is not exposure-match confidence or risk severity.
+
+### Production boundary
+
+The development code response is intentionally a test harness, not a delivery mechanism. Before any real-user use:
+- remove/disable `ENABLE_DEV_VERIFICATION_CODES`;
+- integrate a real email/SMS provider with delivery, abuse controls and provider-side secrets;
+- add application-level authentication and per-profile authorisation;
+- add robust rate limiting and monitoring across distributed requests;
+- review challenge delivery, privacy, retention and threat model;
+- replace synthetic evidence with source-permitted evidence and an explicit adjudication policy.
+
+Do not use real email addresses, phone numbers or personal identifiers in this development phase.
