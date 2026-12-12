@@ -3,6 +3,7 @@ from hashlib import sha256
 import hmac
 import json
 import re
+import secrets
 from typing import Protocol
 from uuid import uuid4
 
@@ -72,6 +73,21 @@ class IdentityRelationshipRequest(BaseModel):
     confidence: int | None = Field(default=None, ge=0, le=100)
     evidence_summary: str | None = Field(default=None, max_length=500)
     source_reference: str | None = Field(default=None, max_length=500)
+
+class VerificationChallengeRequest(BaseModel):
+    identifier_value: str = Field(min_length=1, max_length=320)
+
+
+class VerificationCodeRequest(BaseModel):
+    code: str = Field(pattern="^[0-9]{6}$")
+
+
+class RelationshipAdjudicationRequest(BaseModel):
+    decision: str = Field(pattern="^(user_asserted|evidence_supported|verified|inferred|rejected)$")
+    confidence: int | None = Field(default=None, ge=0, le=100)
+    evidence_summary: str | None = Field(default=None, max_length=500)
+    source_reference: str | None = Field(default=None, max_length=500)
+
 
 class SourceAdapter(Protocol):
     source_id: str
@@ -361,6 +377,198 @@ async def create_identity_relationship(profile_id: str, payload: IdentityRelatio
     }
 
 
+
+@app.post("/v1/identity-profiles/{profile_id}/identifiers/{identifier_id}/verification-challenges")
+async def create_verification_challenge(
+    profile_id: str, identifier_id: str, payload: VerificationChallengeRequest
+):
+    """Issue a short-lived development challenge for synthetic email/phone fixtures only."""
+    secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
+    dev_codes_enabled = str(getattr(worker_env, "ENABLE_DEV_VERIFICATION_CODES", "")).lower() == "true"
+    if not secret:
+        raise HTTPException(status_code=503, detail="Service configuration incomplete")
+    db = d1()
+    identifier = await db.prepare(
+        """SELECT id, identifier_kind, identifier_fingerprint
+           FROM identity_identifiers WHERE id = ? AND profile_id = ?"""
+    ).bind(identifier_id, profile_id).first()
+    if not identifier:
+        raise HTTPException(status_code=404, detail="Identifier not found")
+    kind = identifier["identifier_kind"]
+    if kind not in {"email", "phone"}:
+        raise HTTPException(status_code=422, detail="Only email and phone identifiers support ownership challenges")
+    value = normalise_identifier(kind, payload.identifier_value)
+    expected = fingerprint(kind, value, secret)
+    if not hmac.compare_digest(expected, identifier["identifier_fingerprint"]):
+        raise HTTPException(status_code=422, detail="Supplied value does not match this profile identifier")
+
+    synthetic = (kind == "email" and value.endswith(".test")) or (
+        kind == "phone" and re.sub(r"\\D", "", value) == "61400000000"
+    )
+    if not (dev_codes_enabled and synthetic):
+        raise HTTPException(
+            status_code=503,
+            detail="No email/SMS delivery provider is configured. Only explicitly enabled synthetic fixtures can be verified in this development build.",
+        )
+
+    recent = await db.prepare(
+        """SELECT COUNT(*) AS count FROM identity_verification_challenges
+           WHERE identifier_id = ? AND created_at >= ?"""
+    ).bind(identifier_id, (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()).first()
+    if recent["count"] >= 3:
+        raise HTTPException(status_code=429, detail="Challenge limit reached; try again later")
+
+    challenge_id = str(uuid4())
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    digest = hmac.new(
+        secret.encode(), f"identity-verification:v1:{challenge_id}:{code}".encode(), sha256
+    ).hexdigest()
+    created = datetime.now(timezone.utc)
+    expires = (created + timedelta(minutes=10)).isoformat()
+    await db.batch([
+        db.prepare(
+            """INSERT INTO identity_verification_challenges
+               (id, identifier_id, code_digest, attempts, expires_at, created_at)
+               VALUES (?, ?, ?, 0, ?, ?)"""
+        ).bind(challenge_id, identifier_id, digest, expires, created.isoformat()),
+        db.prepare(
+            """UPDATE identity_identifiers SET ownership_status = 'verification_pending'
+               WHERE id = ? AND ownership_status <> 'verified'"""
+        ).bind(identifier_id),
+    ])
+    return {
+        "challenge_id": challenge_id,
+        "channel": kind,
+        "expires_at": expires,
+        "development_code": code,
+        "message": "Development-only synthetic challenge. The code is returned here solely because no delivery provider is configured. Never enable this response for real identifiers.",
+    }
+
+
+@app.post("/v1/identity-verification/{challenge_id}/verify")
+async def verify_identifier_challenge(challenge_id: str, payload: VerificationCodeRequest):
+    secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
+    if not secret:
+        raise HTTPException(status_code=503, detail="Service configuration incomplete")
+    db = d1()
+    challenge = await db.prepare(
+        """SELECT c.id, c.identifier_id, c.code_digest, c.attempts,
+                  c.expires_at, c.consumed_at
+           FROM identity_verification_challenges c WHERE c.id = ?"""
+    ).bind(challenge_id).first()
+    if not challenge or challenge["consumed_at"]:
+        raise HTTPException(status_code=404, detail="Challenge not found or already used")
+    if challenge["expires_at"] <= now_iso():
+        await db.prepare(
+            "UPDATE identity_verification_challenges SET consumed_at = ? WHERE id = ?"
+        ).bind(now_iso(), challenge_id).run()
+        raise HTTPException(status_code=410, detail="Verification challenge expired")
+    if challenge["attempts"] >= 5:
+        raise HTTPException(status_code=429, detail="Verification attempt limit reached")
+    supplied = hmac.new(
+        secret.encode(),
+        f"identity-verification:v1:{challenge_id}:{payload.code}".encode(),
+        sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(supplied, challenge["code_digest"]):
+        attempts = challenge["attempts"] + 1
+        await db.prepare(
+            """UPDATE identity_verification_challenges
+               SET attempts = ?, consumed_at = CASE WHEN ? >= 5 THEN ? ELSE consumed_at END
+               WHERE id = ?"""
+        ).bind(attempts, attempts, now_iso(), challenge_id).run()
+        raise HTTPException(status_code=400, detail="Incorrect verification code")
+    verified_at = now_iso()
+    await db.batch([
+        db.prepare(
+            """UPDATE identity_verification_challenges SET consumed_at = ?
+               WHERE id = ? AND consumed_at IS NULL"""
+        ).bind(verified_at, challenge_id),
+        db.prepare(
+            """UPDATE identity_identifiers
+               SET ownership_status = 'verified', association_basis = 'verified_ownership',
+                   verified_at = ?, verification_method = 'synthetic_email_or_phone_challenge'
+               WHERE id = ?"""
+        ).bind(verified_at, challenge["identifier_id"]),
+    ])
+    return {
+        "status": "verified",
+        "ownership_status": "verified",
+        "verified_at": verified_at,
+        "message": "Control of this synthetic email/phone identifier was demonstrated. This does not prove that other identifiers in the profile belong to the same person.",
+    }
+
+
+@app.post("/v1/identity-profiles/{profile_id}/relationships/{relationship_id}/adjudicate")
+async def adjudicate_identity_relationship(
+    profile_id: str, relationship_id: str, payload: RelationshipAdjudicationRequest
+):
+    """Record an explicit evidence decision and append an immutable decision-history row."""
+    if payload.decision in {"evidence_supported", "verified"} and not (
+        payload.evidence_summary and payload.source_reference
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Evidence-supported and verified decisions require an evidence summary and source reference",
+        )
+    if payload.decision == "inferred" and payload.confidence is None:
+        raise HTTPException(status_code=422, detail="Inferred decisions require a confidence score")
+    db = d1()
+    relationship = await db.prepare(
+        """SELECT r.id, r.relationship_status, r.relationship_type,
+                  a.ownership_status AS from_ownership_status,
+                  b.ownership_status AS to_ownership_status
+           FROM identity_relationships r
+           JOIN identity_identifiers a ON a.id = r.from_identifier_id
+           JOIN identity_identifiers b ON b.id = r.to_identifier_id
+           WHERE r.id = ? AND a.profile_id = ? AND b.profile_id = ?"""
+    ).bind(relationship_id, profile_id, profile_id).first()
+    if not relationship:
+        raise HTTPException(status_code=404, detail="Relationship not found")
+    if payload.decision == "verified" and (
+        relationship["from_ownership_status"] != "verified"
+        or relationship["to_ownership_status"] != "verified"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="A relationship cannot be verified until both identifiers have independently verified ownership",
+        )
+    if payload.decision == "verified" and payload.confidence is None:
+        confidence = 100
+    else:
+        confidence = payload.confidence
+    changed_at = now_iso()
+    await db.batch([
+        db.prepare(
+            """INSERT INTO identity_relationship_decisions
+               (id, relationship_id, previous_status, new_status, confidence,
+                evidence_summary, source_reference, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
+        ).bind(
+            str(uuid4()), relationship_id, relationship["relationship_status"],
+            payload.decision, confidence, payload.evidence_summary,
+            payload.source_reference, changed_at,
+        ),
+        db.prepare(
+            """UPDATE identity_relationships
+               SET relationship_status = ?, confidence = ?, evidence_summary = ?,
+                   source_reference = ?, updated_at = ?
+               WHERE id = ?"""
+        ).bind(
+            payload.decision, confidence, payload.evidence_summary,
+            payload.source_reference, changed_at, relationship_id,
+        ),
+    ])
+    return {
+        "id": relationship_id,
+        "previous_status": relationship["relationship_status"],
+        "relationship_status": payload.decision,
+        "confidence": confidence,
+        "updated_at": changed_at,
+        "message": "Decision recorded with an append-only history entry. Verified relationships require independent ownership verification of both identifiers.",
+    }
+
+
 @app.get("/v1/identity-profiles/{profile_id}")
 async def read_identity_profile(profile_id: str):
     db = d1()
@@ -376,7 +584,7 @@ async def read_identity_profile(profile_id: str):
     ).bind(profile_id).all()
     relationships = await db.prepare(
         """SELECT r.id, r.relationship_type, r.relationship_status, r.confidence,
-                  r.evidence_summary, r.source_reference, r.created_at,
+                  r.evidence_summary, r.source_reference, r.created_at, r.updated_at,
                   a.identifier_kind AS from_identifier_kind,
                   b.identifier_kind AS to_identifier_kind
            FROM identity_relationships r
@@ -386,9 +594,14 @@ async def read_identity_profile(profile_id: str):
     ).bind(profile_id, profile_id).all()
     return {
         **dict(profile),
-        "identity_assurance": "verified" if identifiers.results and all(
-            item["ownership_status"] == "verified" for item in identifiers.results
-        ) else "unverified",
+        "identity_assurance": "not_established",
+        "ownership_assurance": (
+            "all_identifiers_verified" if identifiers.results and all(
+                item["ownership_status"] == "verified" for item in identifiers.results
+            ) else "partially_verified" if any(
+                item["ownership_status"] == "verified" for item in identifiers.results
+            ) else "unverified"
+        ),
         "identifiers": [dict(item) for item in identifiers.results],
         "relationships": [dict(item) for item in relationships.results],
     }
