@@ -41,6 +41,22 @@ Workers Builds provides `uv`; Pywrangler packages the Python dependencies for de
 6. Test `/health/live` and `/health/ready` while authenticated through Access.
 7. Submit the fictional `alice@example.test` fixture through the interface. Synthetic matching runs immediately in the request. Cron runs every five minutes only to clean up expired records.
 
+## Identity and relationship model (Phase 3)
+
+Migration `0003_identity_relationship_model.sql` adds:
+
+- `identity_profiles`: opaque profile IDs and lifecycle state; no person's name or raw identifier is stored.
+- `identity_identifiers`: identifier type plus keyed HMAC fingerprint, ownership state and the basis on which it was associated with a profile.
+- `identity_relationships`: explicit links between identifier records, with relationship type, status, confidence and optional evidence/source reference.
+
+The private MVP exposes:
+- `POST /v1/identity-profiles` with `{"identifiers":[{"kind":"email","value":"alice@example.test"},{"kind":"username","value":"alice-demo"}]}`
+- `GET /v1/identity-profiles/{profile_id}`
+
+Creating a profile records a `user_asserted_grouping` only. Every identifier starts as `unverified`; this does not prove ownership or that all identifiers belong to one person. The endpoint returns opaque IDs and status, never fingerprints or submitted values. Relationship records are not automatically created. Verification workflows and evidence adjudication are intentionally not implemented yet.
+
+Apply the migration through the existing Workers Builds migration command, then deploy. Test only with the fictional fixture values while the application remains behind Cloudflare Access.
+
 ## Important limitations
 
 - The current Worker is synthetic-only. It is not an operational breach-search service.
