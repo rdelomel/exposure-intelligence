@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from workers import asgi, handler, env as worker_env
+from workers import asgi, env as worker_env
 
 app = FastAPI(title="Exposure Intelligence", version="0.3.0")
 RESULT_TTL = timedelta(hours=4)
@@ -183,9 +183,6 @@ async def process_and_expire(env):
         ).bind(row["id"]).run()
 
 
-@handler
-async def on_scheduled(event, env, ctx):
-    await process_and_expire(env)
 
 
 @app.get("/{path:path}", include_in_schema=False)
@@ -200,5 +197,13 @@ async def frontend(path: str, request: Request):
     )
 
 
-# FastAPI ASGI entrypoint. The env bindings are exposed on request.scope["env"].
-Default = asgi.entrypoint(app)
+# Extend the ASGI entrypoint class so HTTP requests continue to be handled
+# by FastAPI while Cron events are handled by the Worker class method.
+ASGIEntrypoint = asgi.entrypoint(app)
+
+
+class Default(ASGIEntrypoint):
+    async def scheduled(self, controller, env, ctx):
+        print(f"Scheduled investigation processor started: {controller.cron}")
+        await process_and_expire(env)
+        print("Scheduled investigation processor completed")
