@@ -62,6 +62,17 @@ class InvestigationRequest(BaseModel):
 class IdentityProfileRequest(BaseModel):
     identifiers: list[IdentifierInput] = Field(min_length=1, max_length=MAX_IDENTIFIERS)
 
+
+
+class IdentityRelationshipRequest(BaseModel):
+    from_identifier_id: str
+    to_identifier_id: str
+    relationship_type: str = Field(pattern="^(same_person|associated_account|shared_contact|historical_use)$")
+    relationship_status: str = Field(pattern="^(user_asserted|evidence_supported|inferred|rejected)$")
+    confidence: int | None = Field(default=None, ge=0, le=100)
+    evidence_summary: str | None = Field(default=None, max_length=500)
+    source_reference: str | None = Field(default=None, max_length=500)
+
 class SourceAdapter(Protocol):
     source_id: str
 
@@ -298,6 +309,55 @@ async def create_identity_profile(payload: IdentityProfileRequest):
         "identity_assurance": "unverified",
         "message": "Identifiers were grouped at the user's request. Ownership and common-person identity have not been verified.",
         "identifiers": response_identifiers,
+    }
+
+
+
+@app.post("/v1/identity-profiles/{profile_id}/relationships")
+async def create_identity_relationship(profile_id: str, payload: IdentityRelationshipRequest):
+    if payload.from_identifier_id == payload.to_identifier_id:
+        raise HTTPException(status_code=422, detail="A relationship requires two different identifiers")
+    if payload.relationship_status == "evidence_supported" and not (
+        payload.evidence_summary and payload.source_reference
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Evidence-supported relationships require an evidence summary and source reference",
+        )
+    if payload.relationship_status == "inferred" and payload.confidence is None:
+        raise HTTPException(status_code=422, detail="Inferred relationships require a confidence score")
+
+    db = d1()
+    profile = await db.prepare(
+        "SELECT id FROM identity_profiles WHERE id = ?"
+    ).bind(profile_id).first()
+    if not profile:
+        raise HTTPException(status_code=404, detail="Identity profile not found")
+    pair = await db.prepare(
+        """SELECT COUNT(*) AS count FROM identity_identifiers
+           WHERE profile_id = ? AND id IN (?, ?)"""
+    ).bind(profile_id, payload.from_identifier_id, payload.to_identifier_id).first()
+    if pair["count"] != 2:
+        raise HTTPException(status_code=422, detail="Both identifiers must belong to this profile")
+
+    relationship_id, created_at = str(uuid4()), now_iso()
+    await db.prepare(
+        """INSERT INTO identity_relationships
+           (id, from_identifier_id, to_identifier_id, relationship_type,
+            relationship_status, confidence, evidence_summary, source_reference, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+    ).bind(
+        relationship_id, payload.from_identifier_id, payload.to_identifier_id,
+        payload.relationship_type, payload.relationship_status, payload.confidence,
+        payload.evidence_summary, payload.source_reference, created_at,
+    ).run()
+    return {
+        "id": relationship_id,
+        "relationship_type": payload.relationship_type,
+        "relationship_status": payload.relationship_status,
+        "confidence": payload.confidence,
+        "message": "Relationship recorded with its supplied evidence status. This does not verify ownership of either identifier.",
+        "created_at": created_at,
     }
 
 
