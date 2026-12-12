@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Exposure Intelligence · Private MVP</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+    body { max-width: 720px; margin: 8vh auto; padding: 0 1.25rem; }
+    main { border: 1px solid #8886; border-radius: 14px; padding: 1.5rem; }
+    label { display:block; margin:.9rem 0 .3rem; font-weight:600; }
+    input, select, button { box-sizing:border-box; width:100%; padding:.8rem; border-radius:8px; border:1px solid #8888; font:inherit; }
+    button { margin-top:1rem; cursor:pointer; font-weight:650; }
+    pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#8881; padding:1rem; border-radius:8px; }
+    small { color: #888; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Exposure Intelligence</h1>
+    <p>Private development environment · Synthetic data only</p>
+    <form id="investigation">
+      <label for="kind">Identifier type</label>
+      <select id="kind">
+        <option value="email">Email</option>
+        <option value="phone">Phone</option>
+        <option value="username">Username</option>
+        <option value="name">Name</option>
+      </select>
+      <label for="identifier">Identifier</label>
+      <input id="identifier" maxlength="320" autocomplete="off" required>
+      <button type="submit">Run synthetic investigation</button>
+    </form>
+    <p><small>Only fictional test fixtures are searched. Results expire four hours after processing.</small></p>
+    <pre id="output" aria-live="polite">Ready.</pre>
+  </main>
+<script>
+const form = document.querySelector("#investigation");
+const output = document.querySelector("#output");
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  output.textContent = "Submitting…";
+  try {
+    const response = await fetch("/v1/investigations", {
+      method: "POST",
+      headers: {"content-type":"application/json"},
+      body: JSON.stringify({
+        identifier_kind: document.querySelector("#kind").value,
+        identifier: document.querySelector("#identifier").value
+      })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Request failed");
+    output.textContent = JSON.stringify(result, null, 2) +
+      "\n\nThe scheduled worker checks queued investigations every five minutes. Refresh this page's result by querying the returned ID through the API.";
+  } catch (error) {
+    output.textContent = error.message;
+  }
+});
+</script>
+</body>
+</html>
