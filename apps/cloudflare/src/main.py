@@ -57,6 +57,11 @@ class InvestigationRequest(BaseModel):
     identifiers: list[IdentifierInput] = Field(min_length=1, max_length=MAX_IDENTIFIERS)
 
 
+
+
+class IdentityProfileRequest(BaseModel):
+    identifiers: list[IdentifierInput] = Field(min_length=1, max_length=MAX_IDENTIFIERS)
+
 class SourceAdapter(Protocol):
     source_id: str
 
@@ -249,6 +254,83 @@ async def create_investigation(payload: InvestigationRequest, request: Request):
             }
             for finding in findings
         ],
+    }
+
+
+
+@app.post("/v1/identity-profiles")
+async def create_identity_profile(payload: IdentityProfileRequest):
+    """Create a pseudonymous profile; grouping is not proof of identity."""
+    secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
+    if not secret:
+        raise HTTPException(status_code=503, detail="Service configuration incomplete")
+    normalised, seen = [], set()
+    for item in payload.identifiers:
+        value = normalise_identifier(item.kind, item.value)
+        key = (item.kind, value)
+        if key in seen:
+            continue
+        seen.add(key)
+        normalised.append({"kind": item.kind, "fingerprint": fingerprint(item.kind, value, secret)})
+    if not normalised:
+        raise HTTPException(status_code=422, detail="At least one unique identifier is required")
+    profile_id, created_at, db = str(uuid4()), now_iso(), d1()
+    statements = [db.prepare(
+        "INSERT INTO identity_profiles (id, status, created_at) VALUES (?, 'active', ?)"
+    ).bind(profile_id, created_at)]
+    response_identifiers = []
+    for item in normalised:
+        identifier_id = str(uuid4())
+        statements.append(db.prepare(
+            """INSERT INTO identity_identifiers
+               (id, profile_id, identifier_kind, identifier_fingerprint,
+                ownership_status, association_basis, created_at)
+               VALUES (?, ?, ?, ?, 'unverified', 'user_asserted_grouping', ?)"""
+        ).bind(identifier_id, profile_id, item["kind"], item["fingerprint"], created_at))
+        response_identifiers.append({
+            "id": identifier_id, "kind": item["kind"],
+            "ownership_status": "unverified",
+            "association_basis": "user_asserted_grouping",
+        })
+    await db.batch(statements)
+    return {
+        "id": profile_id, "status": "active", "created_at": created_at,
+        "identity_assurance": "unverified",
+        "message": "Identifiers were grouped at the user's request. Ownership and common-person identity have not been verified.",
+        "identifiers": response_identifiers,
+    }
+
+
+@app.get("/v1/identity-profiles/{profile_id}")
+async def read_identity_profile(profile_id: str):
+    db = d1()
+    profile = await db.prepare(
+        "SELECT id, status, created_at FROM identity_profiles WHERE id = ?"
+    ).bind(profile_id).first()
+    if not profile:
+        raise HTTPException(status_code=404, detail="Identity profile not found")
+    identifiers = await db.prepare(
+        """SELECT id, identifier_kind, ownership_status, association_basis,
+                  verified_at, verification_method, created_at
+           FROM identity_identifiers WHERE profile_id = ? ORDER BY created_at"""
+    ).bind(profile_id).all()
+    relationships = await db.prepare(
+        """SELECT r.id, r.relationship_type, r.relationship_status, r.confidence,
+                  r.evidence_summary, r.source_reference, r.created_at,
+                  a.identifier_kind AS from_identifier_kind,
+                  b.identifier_kind AS to_identifier_kind
+           FROM identity_relationships r
+           JOIN identity_identifiers a ON a.id = r.from_identifier_id
+           JOIN identity_identifiers b ON b.id = r.to_identifier_id
+           WHERE a.profile_id = ? OR b.profile_id = ? ORDER BY r.created_at"""
+    ).bind(profile_id, profile_id).all()
+    return {
+        **dict(profile),
+        "identity_assurance": "verified" if identifiers.results and all(
+            item["ownership_status"] == "verified" for item in identifiers.results
+        ) else "unverified",
+        "identifiers": [dict(item) for item in identifiers.results],
+        "relationships": [dict(item) for item in relationships.results],
     }
 
 
