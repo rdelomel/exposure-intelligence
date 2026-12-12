@@ -204,9 +204,9 @@ ASGIEntrypoint = asgi.entrypoint(app)
 
 class Default(ASGIEntrypoint):
     async def scheduled(self, controller, env, ctx):
-        # In Python WorkerEntrypoint classes, bindings are exposed on self.env.
-        # The scheduled env argument may be None in this ASGI-derived entrypoint.
-        runtime_env = self.env
+        # This ASGI-derived entrypoint does not reliably receive the scheduled
+        # event's env argument. Use the same workers.env binding proxy used by
+        # the working HTTP handlers (D1 and secrets are available there).
         print(f"Scheduled investigation processor started: {controller.cron}")
-        await process_and_expire(runtime_env)
+        await process_and_expire(worker_env)
         print("Scheduled investigation processor completed")
