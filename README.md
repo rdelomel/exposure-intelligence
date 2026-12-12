@@ -41,6 +41,28 @@ Requirements: Docker Compose.
 4. Check the API at [http://localhost:8000/health/live](http://localhost:8000/health/live).
 5. API documentation is available at [http://localhost:8000/docs](http://localhost:8000/docs).
 
+The API creates the local MVP tables on startup. To run the synthetic worker once in a second terminal:
+
+```bash
+docker compose --profile worker run --rm worker
+```
+
+Submit a synthetic investigation:
+
+```bash
+curl -X POST http://localhost:8000/v1/investigations \\
+  -H 'Content-Type: application/json' \\
+  -d '{"identifier_kind":"email","identifier":"alice@example.test"}'
+```
+
+Copy the returned `id`, run the worker command, then retrieve the result:
+
+```bash
+curl http://localhost:8000/v1/investigations/<INVESTIGATION_ID>
+```
+
+The only positive-match fixture is the fictional `alice@example.test` address. A completed free investigation expires four hours after processing. The worker deletes its findings and marks the investigation expired when it next runs.
+
 The readiness endpoint checks database connectivity. The liveness endpoint does not.
 
 ## Current scope
@@ -49,12 +71,14 @@ The readiness endpoint checks database connectivity. The liveness endpoint does 
 - SQLAlchemy data model for users, identifiers, investigations, sources, findings, monitoring subscriptions and audit events.
 - HMAC-based identifier fingerprint utility.
 - PostgreSQL local development dependency.
-- Worker placeholder and baseline tests.
+- Single-process worker for a synthetic fixture source, including four-hour result expiry.
+- API create/read endpoints for the synthetic investigation lifecycle.
+- SQLite-backed automated lifecycle tests (PostgreSQL remains the local runtime database).
 - Initial architecture, data-classification, retention and security documentation.
 
 ## Not implemented
 
-Authentication, identifier ownership verification, billing, real source adapters, production job scheduling, notifications, user-facing frontend, and production operational controls are not implemented. Do not use this scaffold to investigate real people or process real breach data.
+Authentication, identifier ownership verification, billing, real source adapters, production job scheduling, notifications, user-facing frontend, and production operational controls are not implemented. The investigation endpoints currently have no authentication or per-user authorisation and are for local synthetic development only. Do not expose them to the public internet or use them to investigate real people or process real breach data.
 
 ## Privacy and security principles
 
