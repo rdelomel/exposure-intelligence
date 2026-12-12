@@ -70,7 +70,7 @@ async def ready(request: Request):
         raise HTTPException(status_code=503, detail="Database unavailable")
 
 
-@app.post("/v1/investigations", status_code=202)
+@app.post("/v1/investigations")
 async def create_investigation(payload: InvestigationRequest, request: Request):
     if payload.identifier_kind not in ALLOWED_KINDS:
         raise HTTPException(status_code=422, detail="Unsupported identifier kind")
@@ -81,18 +81,68 @@ async def create_investigation(payload: InvestigationRequest, request: Request):
     investigation_id = str(uuid4())
     created_at = now_iso()
     digest = fingerprint(payload.identifier_kind, payload.identifier, secret)
-    await worker_env.DB.prepare(
+    db = d1()
+    await db.prepare(
         """INSERT INTO investigations
            (id, identifier_kind, identifier_fingerprint, status, created_at, retention_class)
-           VALUES (?, ?, ?, 'queued', ?, 'ephemeral')"""
+           VALUES (?, ?, ?, 'running', ?, 'ephemeral')"""
     ).bind(investigation_id, payload.identifier_kind, digest, created_at).run()
+
+    try:
+        findings = []
+        for record in SYNTHETIC_RECORDS:
+            if record["kind"] != payload.identifier_kind:
+                continue
+            candidate = fingerprint(record["kind"], record["value"], secret)
+            if hmac.compare_digest(candidate, digest):
+                findings.append(record)
+
+        completed = now_iso()
+        expires = (datetime.now(timezone.utc) + RESULT_TTL).isoformat()
+        statements = [
+            db.prepare(
+                """INSERT INTO findings
+                   (id, investigation_id, exposure_type, confidence, severity, evidence_summary, discovered_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)"""
+            ).bind(
+                str(uuid4()), investigation_id, finding["exposure_type"],
+                finding["confidence"], finding["severity"],
+                finding["summary"], completed
+            )
+            for finding in findings
+        ]
+        statements.append(
+            db.prepare(
+                """UPDATE investigations
+                   SET status = 'completed', completed_at = ?, expires_at = ?
+                   WHERE id = ? AND status = 'running'"""
+            ).bind(completed, expires, investigation_id)
+        )
+        await db.batch(statements)
+    except Exception:
+        await db.prepare(
+            "UPDATE investigations SET status = 'failed' WHERE id = ?"
+        ).bind(investigation_id).run()
+        raise HTTPException(status_code=500, detail="Investigation processing failed")
 
     return {
         "id": investigation_id,
-        "status": "queued",
-        "message": "Synthetic investigation queued.",
+        "status": "completed",
+        "created_at": created_at,
+        "completed_at": completed,
+        "expires_at": expires,
+        "retention_class": "ephemeral",
+        "findings": [
+            {
+                "exposure_type": finding["exposure_type"],
+                "confidence": finding["confidence"],
+                "severity": finding["severity"],
+                "evidence_summary": finding["summary"],
+                "discovered_at": completed,
+            }
+            for finding in findings
+        ],
     }
-
 
 @app.get("/v1/investigations/{investigation_id}")
 async def read_investigation(investigation_id: str, request: Request):
@@ -121,58 +171,8 @@ async def read_investigation(investigation_id: str, request: Request):
     }
 
 
-async def process_and_expire(env):
-    db = env.DB
-    secret = getattr(env, "IDENTIFIER_HMAC_KEY", None)
-    if not secret:
-        return
-
-    queued = await db.prepare(
-        """SELECT id, identifier_kind, identifier_fingerprint
-           FROM investigations WHERE status = 'queued'
-           ORDER BY created_at LIMIT 20"""
-    ).all()
-
-    for job in queued.results:
-        job_id = job["id"]
-        await db.prepare(
-            "UPDATE investigations SET status = 'running' WHERE id = ? AND status = 'queued'"
-        ).bind(job_id).run()
-        try:
-            statements = []
-            for record in SYNTHETIC_RECORDS:
-                if record["kind"] != job["identifier_kind"]:
-                    continue
-                candidate = fingerprint(record["kind"], record["value"], secret)
-                if hmac.compare_digest(candidate, job["identifier_fingerprint"]):
-                    statements.append(
-                        db.prepare(
-                            """INSERT INTO findings
-                               (id, investigation_id, exposure_type, confidence, severity, evidence_summary, discovered_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?)"""
-                        ).bind(
-                            str(uuid4()), job_id, record["exposure_type"],
-                            record["confidence"], record["severity"],
-                            record["summary"], now_iso()
-                        )
-                    )
-            completed = datetime.now(timezone.utc)
-            expires = (completed + RESULT_TTL).isoformat()
-            statements.append(
-                db.prepare(
-                    """UPDATE investigations
-                       SET status = 'completed', completed_at = ?, expires_at = ?
-                       WHERE id = ? AND status = 'running'"""
-                ).bind(completed.isoformat(), expires, job_id)
-            )
-            if statements:
-                await db.batch(statements)
-        except Exception:
-            await db.prepare(
-                "UPDATE investigations SET status = 'failed' WHERE id = ?"
-            ).bind(job_id).run()
-
-    # Delete findings before marking expired. This runs every five minutes.
+async def expire_results(db):
+    # Retention housekeeping only; investigations now run in the request.
     expired = await db.prepare(
         "SELECT id FROM investigations WHERE status = 'completed' AND expires_at <= ?"
     ).bind(now_iso()).all()
@@ -204,9 +204,7 @@ ASGIEntrypoint = asgi.entrypoint(app)
 
 class Default(ASGIEntrypoint):
     async def scheduled(self, controller, env, ctx):
-        # This ASGI-derived entrypoint does not reliably receive the scheduled
-        # event's env argument. Use the same workers.env binding proxy used by
-        # the working HTTP handlers (D1 and secrets are available there).
-        print(f"Scheduled investigation processor started: {controller.cron}")
-        await process_and_expire(worker_env)
-        print("Scheduled investigation processor completed")
+        # Cron is now responsible only for four-hour retention cleanup.
+        print(f"Scheduled retention cleanup started: {controller.cron}")
+        await expire_results(worker_env.DB)
+        print("Scheduled retention cleanup completed")
