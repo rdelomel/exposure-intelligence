@@ -54,4 +54,4 @@ Workers Builds provides `uv`; Pywrangler packages the Python dependencies for de
 
 ## Data minimisation
 
-The Worker stores only an HMAC-SHA-256 fingerprint of the submitted identifier, the investigation lifecycle, and minimal synthetic findings. The HMAC secret is a Cloudflare Worker secret. Application code does not log submitted identifiers. Review Cloudflare account logging, observability, backup and retention settings before any real-user pilot.
+The Worker stores HMAC-SHA-256 fingerprints for submitted identifiers, the investigation lifecycle, and minimal synthetic findings. Raw identifier values are not persisted. The HMAC secret is a Cloudflare Worker secret. Application code does not log submitted identifiers. Review Cloudflare account logging, observability, backup and retention settings before any real-user pilot.
