@@ -35,7 +35,7 @@ Workers Builds provides `uv`; Pywrangler packages the Python dependencies for de
 
 1. In **Workers & Pages > exposure-intelligence > Settings > Variables and Secrets**, add a secret named `IDENTIFIER_HMAC_KEY`. Use a cryptographically random value of at least 32 bytes. Do not commit it or send it in chat.
 2. Save the Workers Builds settings and trigger a deployment from the `feature/cloudflare-native` branch.
-3. Confirm the build log shows migrations `0001_initial.sql` and `0002_multi_identifier_findings.sql` applied and the Worker deployed.
+3. Confirm the build log shows migrations `0001_initial.sql` through `0004_identity_assurance_and_adjudication.sql` applied and the Worker deployed.
 4. Open **Workers & Pages > exposure-intelligence > Settings > Domains & Routes** and confirm the `workers.dev` hostname is enabled.
 5. Protect the Worker hostname with Cloudflare Access. Create a self-hosted application for the exact `workers.dev` hostname and an allow policy for your own email address only. Do not rely on the hostname being obscure; it is publicly routable unless Access protects it.
 6. Test `/health/live` and `/health/ready` while authenticated through Access.
@@ -56,7 +56,7 @@ The private MVP exposes:
 
 Creating a profile records a `user_asserted_grouping` only. Every identifier starts as `unverified`; this does not prove ownership or that all identifiers belong to one person. The endpoint returns opaque IDs and status, never fingerprints or submitted values.
 
-Relationships must be recorded explicitly between two identifiers already attached to the same profile. Supported types are `same_person`, `associated_account`, `shared_contact` and `historical_use`. Supported statuses are `user_asserted`, `evidence_supported`, `inferred` and `rejected`. Evidence-supported links require both an evidence summary and source reference; inferred links require a confidence score. The API deliberately does not permit a relationship to be marked `verified`. Ownership verification and evidence adjudication workflows are a later phase.
+Relationships must be recorded explicitly between two identifiers already attached to the same profile. Supported types are `same_person`, `associated_account`, `shared_contact` and `historical_use`. Supported statuses are `user_asserted`, `evidence_supported`, `inferred` and `rejected`. Evidence-supported links require both an evidence summary and source reference; inferred links require a confidence score. The API does not allow relationships to be marked `verified` at creation. Verification and adjudication are handled through the Phase 4 workflows below.
 
 Apply the migration through the existing Workers Builds migration command, then deploy. Test only with the fictional fixture values while the application remains behind Cloudflare Access.
 
