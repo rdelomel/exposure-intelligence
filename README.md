@@ -11,7 +11,7 @@ The active deployment path is Cloudflare-native:
 - **Runtime/API:** Python 3.13 Worker with FastAPI.
 - **Database:** Cloudflare D1 (SQLite-compatible).
 - **Frontend:** Cloudflare Workers Static Assets.
-- **Background processing:** Cron Trigger every five minutes.
+- **Retention cleanup:** Cron Trigger every five minutes; user-initiated synthetic matching runs immediately in the API request.
 - **Private access:** Cloudflare Access protecting the `workers.dev` hostname.
 - **Source control:** GitHub.
 
@@ -35,8 +35,8 @@ A `workers.dev` URL is publicly routable by default. It is not private until Clo
 
 - Submit an email, phone, username or name for a synthetic investigation.
 - The submitted value is converted to a keyed HMAC fingerprint; the raw identifier is not stored by the application.
-- A scheduled Worker processes queued investigations against fictional fixtures.
-- Completed free results expire four hours after processing.
+- Synthetic matching runs immediately when the user submits an investigation; no queue or polling is needed in this MVP.
+- Completed free results expire four hours after processing; Cron performs physical cleanup every five minutes.
 - Findings are deleted on expiry; retrieval also checks expiry.
 - The only positive fixtures are `alice@example.test` and `alice-demo`.
 
