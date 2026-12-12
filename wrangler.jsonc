@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "exposure-intelligence",
   "main": "apps/cloudflare/src/main.py",
-  "compatibility_date": "2026-12-13",
+  "compatibility_date": "2026-12-01",
   "compatibility_flags": ["python_workers"],
   "workers_dev": true,
   "preview_urls": false,
