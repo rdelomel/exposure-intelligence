@@ -35,7 +35,10 @@ A `workers.dev` URL is publicly routable by default. It is not private until Clo
 
 - Submit up to 10 email, phone, username or name identifiers in one synthetic investigation.
 - Each submitted value is normalised and converted to a keyed HMAC fingerprint; raw identifiers are not stored by the application.
-- Synthetic matching runs immediately when the user submits an investigation; no queue or polling is needed in this MVP.\n- Source adapters isolate source-specific matching; the current adapter searches fictional fixtures only.\n- Findings carry source provenance, match confidence, severity and remediation separately.\n- Identifiers submitted together are grouped for one investigation, not assumed to belong to the same person.
+- Synthetic matching runs immediately when the user submits an investigation; no queue or polling is needed in this MVP.
+- Source adapters isolate source-specific matching; the current adapter searches fictional fixtures only.
+- Findings carry source provenance, match confidence, severity and remediation separately.
+- Identifiers submitted together are grouped for one investigation, not assumed to belong to the same person.
 - Completed free results expire four hours after processing; Cron performs physical cleanup every five minutes.
 - Findings are deleted on expiry; retrieval also checks expiry.
 - The only positive fixtures are `alice@example.test` and `alice-demo`.
