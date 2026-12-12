@@ -389,12 +389,14 @@ async def create_verification_challenge(
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
     db = d1()
     identifier = await db.prepare(
-        """SELECT id, identifier_kind, identifier_fingerprint
+        """SELECT id, identifier_kind, identifier_fingerprint, ownership_status
            FROM identity_identifiers WHERE id = ? AND profile_id = ?"""
     ).bind(identifier_id, profile_id).first()
     if not identifier:
         raise HTTPException(status_code=404, detail="Identifier not found")
     kind = identifier["identifier_kind"]
+    if identifier["ownership_status"] == "verified":
+        raise HTTPException(status_code=409, detail="Identifier ownership is already verified")
     if kind not in {"email", "phone"}:
         raise HTTPException(status_code=422, detail="Only email and phone identifiers support ownership challenges")
     value = normalise_identifier(kind, payload.identifier_value)
