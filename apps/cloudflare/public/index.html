@@ -4,16 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
+  <meta name="color-scheme" content="light dark">
   <title>Exposure Intelligence · Private MVP</title>
   <style>
     :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-    body { max-width: 720px; margin: 8vh auto; padding: 0 1.25rem; }
-    main { border: 1px solid #8886; border-radius: 14px; padding: 1.5rem; }
-    label { display:block; margin:.9rem 0 .3rem; font-weight:600; }
-    input, select, button { box-sizing:border-box; width:100%; padding:.8rem; border-radius:8px; border:1px solid #8888; font:inherit; }
-    button { margin-top:1rem; cursor:pointer; font-weight:650; }
-    pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#8881; padding:1rem; border-radius:8px; }
-    small { color: #888; }
+    * { box-sizing: border-box; }
+    body { max-width: 760px; margin: 7vh auto; padding: 0 1.25rem; }
+    main { border: 1px solid #8886; border-radius: 16px; padding: clamp(1.25rem,4vw,2rem); }
+    h1 { margin-top: 0; }
+    label { display:block; margin:.9rem 0 .3rem; font-weight:650; }
+    input, select, button { width:100%; padding:.85rem; border-radius:9px; border:1px solid #8888; font:inherit; }
+    button { margin-top:1rem; cursor:pointer; font-weight:700; }
+    button:disabled { cursor:wait; opacity:.65; }
+    .muted { color:#888; }
+    .status { margin-top:1.2rem; padding:1rem; border-radius:10px; background:#8881; }
+    .status h2 { margin:.1rem 0 .5rem; font-size:1.1rem; }
+    .finding { margin-top:.8rem; padding:1rem; border:1px solid #8886; border-radius:10px; }
+    .finding h3 { margin:0 0 .5rem; }
+    .pill { display:inline-block; padding:.12rem .55rem; border-radius:999px; background:#8882; font-size:.85rem; }
+    .error { color:#d65b50; }
+    .meta { font-size:.9rem; overflow-wrap:anywhere; }
+    footer { margin-top:1rem; font-size:.85rem; }
   </style>
 </head>
 <body>
@@ -29,18 +40,105 @@
         <option value="name">Name</option>
       </select>
       <label for="identifier">Identifier</label>
-      <input id="identifier" maxlength="320" autocomplete="off" required>
-      <button type="submit">Run synthetic investigation</button>
+      <input id="identifier" maxlength="320" autocomplete="off" placeholder="Try alice@example.test" required>
+      <button id="submit" type="submit">Run synthetic investigation</button>
     </form>
-    <p><small>Only fictional test fixtures are searched. Results expire four hours after processing.</small></p>
-    <pre id="output" aria-live="polite">Ready.</pre>
+    <p class="muted"><small>Only fictional test fixtures are searched. Completed results expire four hours after processing.</small></p>
+    <section id="result" class="status" aria-live="polite" hidden></section>
+    <footer class="muted">Development build · No live breach or dark-web sources are connected.</footer>
   </main>
 <script>
 const form = document.querySelector("#investigation");
-const output = document.querySelector("#output");
+const button = document.querySelector("#submit");
+const result = document.querySelector("#result");
+let pollTimer;
+
+function showMessage(title, message, className = "") {
+  result.hidden = false;
+  result.replaceChildren();
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  const body = document.createElement("p");
+  body.textContent = message;
+  if (className) body.className = className;
+  result.append(heading, body);
+}
+
+function renderInvestigation(data) {
+  result.hidden = false;
+  result.replaceChildren();
+  const heading = document.createElement("h2");
+  heading.textContent = data.status === "completed" ? "Investigation completed" : "Investigation status";
+  const status = document.createElement("span");
+  status.className = "pill";
+  status.textContent = data.status;
+  result.append(heading, status);
+
+  const meta = document.createElement("p");
+  meta.className = "meta muted";
+  meta.textContent = "Investigation ID: " + data.id;
+  result.append(meta);
+
+  if (data.status === "completed") {
+    const findings = data.findings || [];
+    const count = document.createElement("p");
+    count.textContent = findings.length
+      ? findings.length + " synthetic finding(s) returned."
+      : "No matching synthetic exposures were found.";
+    result.append(count);
+
+    for (const finding of findings) {
+      const card = document.createElement("article");
+      card.className = "finding";
+      const title = document.createElement("h3");
+      title.textContent = finding.exposure_type.replaceAll("_", " ");
+      const severity = document.createElement("p");
+      severity.textContent = "Severity: " + finding.severity + " · Confidence: " + finding.confidence + "%";
+      const evidence = document.createElement("p");
+      evidence.textContent = finding.evidence_summary;
+      const discovered = document.createElement("p");
+      discovered.className = "meta muted";
+      discovered.textContent = "Discovered: " + finding.discovered_at;
+      card.append(title, severity, evidence, discovered);
+      result.append(card);
+    }
+    const expiry = document.createElement("p");
+    expiry.className = "meta muted";
+    expiry.textContent = "Expires: " + (data.expires_at || "Not specified");
+    result.append(expiry);
+  } else if (data.status === "failed") {
+    const note = document.createElement("p");
+    note.textContent = "The investigation could not be completed. Check Worker logs before retrying.";
+    result.append(note);
+  } else if (data.status === "expired") {
+    const note = document.createElement("p");
+    note.textContent = "This investigation has expired. Submit a new test to run another investigation.";
+    result.append(note);
+  } else {
+    const note = document.createElement("p");
+    note.textContent = "The scheduled worker is processing this investigation. This page checks automatically every 3 seconds.";
+    result.append(note);
+  }
+}
+
+async function pollInvestigation(id) {
+  const deadline = Date.now() + 2 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    const response = await fetch("/v1/investigations/" + encodeURIComponent(id), {cache:"no-store"});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Could not retrieve investigation");
+    renderInvestigation(data);
+    if (["completed", "failed", "expired"].includes(data.status)) return;
+  }
+  showMessage("Still processing", "The investigation has not completed after two minutes. You can leave this page and check again later.");
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  output.textContent = "Submitting…";
+  if (pollTimer) clearTimeout(pollTimer);
+  button.disabled = true;
+  showMessage("Submitting investigation", "Your request is being queued…");
   try {
     const response = await fetch("/v1/investigations", {
       method: "POST",
@@ -50,12 +148,14 @@ form.addEventListener("submit", async (event) => {
         identifier: document.querySelector("#identifier").value
       })
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Request failed");
-    output.textContent = JSON.stringify(result, null, 2) +
-      "\n\nThe scheduled worker checks queued investigations every five minutes. Refresh this page's result by querying the returned ID through the API.";
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Request failed");
+    renderInvestigation(data);
+    await pollInvestigation(data.id);
   } catch (error) {
-    output.textContent = error.message;
+    showMessage("Something went wrong", error.message, "error");
+  } finally {
+    button.disabled = false;
   }
 });
 </script>
