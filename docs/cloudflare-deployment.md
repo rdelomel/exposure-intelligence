@@ -11,21 +11,33 @@ This deployment path runs the MVP on Cloudflare without a local Docker host or e
 - `workers.dev` hostname protected by Cloudflare Access.
 - GitHub remains the source of truth.
 
-## First-time Cloudflare setup
+## Confirmed Cloudflare resources
 
-1. Install Node.js and the current Wrangler CLI on any machine with a browser/terminal, or use Cloudflare's browser-based tooling where available.
-2. Authenticate Wrangler: `npx wrangler login`.
-3. Create the D1 database: `npx wrangler d1 create exposure-intelligence`.
-4. Copy the returned database UUID into `wrangler.jsonc`, replacing `REPLACE_WITH_D1_DATABASE_ID`.
-5. Apply the schema: `npx wrangler d1 migrations apply exposure-intelligence --remote`.
-6. Set the HMAC secret: `npx wrangler secret put IDENTIFIER_HMAC_KEY`. Use a randomly generated secret of at least 32 bytes. Do not commit it.
-7. Deploy: `npx wrangler deploy`.
-8. In Cloudflare Dashboard, open Workers & Pages > exposure-intelligence > Settings / Domains & Routes and enable Cloudflare Access for the Worker's workers.dev URL. Set an allow policy for your own email address only. Protect the Worker itself so all its associated URLs are covered.
-9. Test `/health/live`, `/health/ready`, then submit the fictional `alice@example.test` fixture.
+- Worker: `exposure-intelligence`
+- D1 database: `exposure-intelligence-db`
+- D1 binding: `DB`
 
-## GitHub deployment
+## Configure Workers Builds
 
-Connect the repository to Cloudflare Workers Builds if you want automatic deployments. Configure the production branch deliberately; do not deploy the feature branch to a public hostname. Keep secrets in Cloudflare, not GitHub Actions variables or repository files.
+In Cloudflare Dashboard, open **Workers & Pages > exposure-intelligence > Settings > Build** and configure:
+
+- Repository: `rdelomel/exposure-intelligence`
+- Production branch: `feature/cloudflare-native` (temporary while this MVP is under development)
+- Root directory: `/`
+- Build command: `uv run pywrangler d1 migrations apply DB --remote`
+- Deploy command: `uv run pywrangler deploy`
+
+Workers Builds provides `uv`; Pywrangler packages the Python dependencies for deployment. The build command applies any pending D1 migrations before deployment. The D1 migration command is safe to rerun because Wrangler tracks applied migrations.
+
+## First deployment and access controls
+
+1. In **Workers & Pages > exposure-intelligence > Settings > Variables and Secrets**, add a secret named `IDENTIFIER_HMAC_KEY`. Use a cryptographically random value of at least 32 bytes. Do not commit it or send it in chat.
+2. Save the Workers Builds settings and trigger a deployment from the `feature/cloudflare-native` branch.
+3. Confirm the build log shows migration `0001_initial.sql` applied and the Worker deployed.
+4. Open **Workers & Pages > exposure-intelligence > Settings > Domains & Routes** and confirm the `workers.dev` hostname is enabled.
+5. Protect the Worker hostname with Cloudflare Access. Create a self-hosted application for the exact `workers.dev` hostname and an allow policy for your own email address only. Do not rely on the hostname being obscure; it is publicly routable unless Access protects it.
+6. Test `/health/live` and `/health/ready` while authenticated through Access.
+7. Submit the fictional `alice@example.test` fixture through the interface. The scheduled processor runs every five minutes, so allow up to that interval for the result to complete.
 
 ## Important limitations
 
@@ -34,8 +46,8 @@ Connect the repository to Cloudflare Workers Builds if you want automatic deploy
 - Four-hour expiry is enforced by the scheduled job and also checked when a result is retrieved. Physical deletion can therefore lag by up to one cron interval unless retrieval triggers it sooner.
 - D1 is SQLite-compatible, not PostgreSQL. This Cloudflare-native branch intentionally replaces the earlier SQLAlchemy/PostgreSQL runtime. If PostgreSQL becomes a requirement, use Cloudflare Hyperdrive with a separately hosted PostgreSQL database instead.
 - The existing Docker/SQLAlchemy scaffold remains in the repository as historical portable development work; this branch is the Cloudflare deployment path.
-- Cloudflare Access is essential. A workers.dev URL is publicly routable by default; the hostname alone is not private.
-- No user authentication, identifier ownership verification, per-user authorisation, billing, real source adapters, or monitoring subscriptions are implemented.
+- Cloudflare Access is essential. A `workers.dev` URL is publicly routable by default; the hostname alone is not private.
+- No application-level user authentication, identifier ownership verification, per-user authorisation, billing, real source adapters, or monitoring subscriptions are implemented. Access is currently intended only to protect a single-user development environment.
 - Do not use real personal identifiers or real breach data until those controls, source permissions, privacy assessment and security review are complete.
 
 ## Data minimisation
