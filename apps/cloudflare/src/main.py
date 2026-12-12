@@ -73,10 +73,10 @@ def normalise_identifier(kind: str, value: str) -> str:
     value = value.strip()
     if kind == "email":
         value = value.casefold()
-        if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", value):
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
             raise HTTPException(status_code=422, detail="Enter a valid email address")
     elif kind == "phone":
-        digits = re.sub(r"\\D", "", value)
+        digits = re.sub(r"\D", "", value)
         if not 7 <= len(digits) <= 15:
             raise HTTPException(status_code=422, detail="Enter a phone number with 7 to 15 digits")
         value = ("+" if value.startswith("+") else "") + digits
