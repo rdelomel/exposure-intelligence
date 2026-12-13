@@ -18,12 +18,12 @@ for monitoring, family consent and paid tiers.
    `DevDeliveryProvider` (synthetic fixtures, codes exposed in API when
    `ENVIRONMENT=development`) and fail-closed `NullDeliveryProvider`. Select via
    `DELIVERY_PROVIDER`. Real email/SMS adapters are not wired until APP 8 is reviewed.
-4. **Abuse controls.** Workers rate-limiting binding keyed on IP and on identifier
-   fingerprint for login, challenge and investigation endpoints; uniform responses so
-   login cannot be used to enumerate accounts.
-5. **Audit log.** Separate append-only table for security events (login, verify,
-   status change, delete). Survives profile expiry; holds no identifiers, only IDs and
-   fingerprints-by-reference.
+4. **Abuse controls. (Implemented.)** D1-backed fixed-window rate limits keyed on
+   HMAC(IP) and HMAC(account_id / fingerprint) for login, ownership challenges,
+   profiles and investigations. Login over-limit returns the same decoy shape.
+5. **Audit log. (Implemented.)** Append-only `audit_events` (login, logout, profile /
+   investigation create, ownership verified, rate-limit hits). No identifiers or codes;
+   30-day retention via cron.
 6. **Tests first.** Cross-account access matrix: for each route, account B gets 404 on
    account A's objects. Session fixation, expiry and revocation cases.
 
