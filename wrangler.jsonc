@@ -7,7 +7,7 @@
     "python_workers"
   ],
   "workers_dev": true,
-  // Run next to D1 (Oceania) instead of an arbitrary edge such as HKG.
+  // Smart Placement is a latency optimisation; it does not guarantee Worker or D1 data residency.
   "placement": {
     "mode": "smart"
   },
@@ -22,13 +22,13 @@
   "observability": {
     "logs": {
       "enabled": true,
-      "head_sampling_rate": 1,
-      "invocation_logs": true,
+      "head_sampling_rate": 0.25,
+      "invocation_logs": false,
       "persist": true
     },
     "traces": {
       "enabled": true,
-      "head_sampling_rate": 1,
+      "head_sampling_rate": 0.1,
       "persist": true
     },
     "diagnostics": {
