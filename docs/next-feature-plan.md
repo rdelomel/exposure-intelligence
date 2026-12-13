@@ -1,0 +1,42 @@
+# Next feature: accounts, sessions and object-level authorisation
+
+## Why this is next
+Everything built so far is guarded only by Cloudflare Access plus unguessable UUIDs.
+Any holder of a profile or investigation ID can read or change it. Real identifiers
+(or real sources) must not be connected until this exists. It is also the prerequisite
+for monitoring, family consent and paid tiers.
+
+## Scope (one PR per step, each independently testable)
+1. **Passwordless login. (Implemented in `feature/auth-sessions`; routes are not yet gated.)** Email one-time code -> session. Reuses the challenge engine
+   (HMAC digest, 10 min expiry, atomic attempt counter, single use). Session = random
+   256-bit token, stored hashed (HMAC) in D1, HttpOnly + Secure + SameSite=Strict cookie,
+   idle and absolute expiry, revocable.
+2. **Ownership.** `identity_profiles.account_id` (and investigations). Every profile,
+   relationship, challenge and investigation route resolves the session and checks
+   `account_id`. Return 404, not 403, for other people's objects.
+3. **Real delivery provider** behind a `DeliveryProvider` interface (dev provider stays
+   for `ENVIRONMENT=development` only). Provider choice needs the APP 8 check
+   (see below) before any real address is used.
+4. **Abuse controls.** Workers rate-limiting binding keyed on IP and on identifier
+   fingerprint for login, challenge and investigation endpoints; uniform responses so
+   login cannot be used to enumerate accounts.
+5. **Audit log.** Separate append-only table for security events (login, verify,
+   status change, delete). Survives profile expiry; holds no identifiers, only IDs and
+   fingerprints-by-reference.
+6. **Tests first.** Cross-account access matrix: for each route, account B gets 404 on
+   account A's objects. Session fixation, expiry and revocation cases.
+
+## Out of scope here
+Real breach sources, ads, billing, monitoring.
+
+## Parallel track (not code): decisions needed before real data
+- **Data residency / APP 8.** Traces showed colo HKG. D1 location hint and Worker
+  placement need setting (Oceania) and the email/SMS provider's region confirmed.
+- **Observability.** Persistent logs and traces at 100% sampling contradict the
+  four-hour promise once real data flows. Drop sampling and add log scrubbing before
+  go-live; no identifier or code may appear in a log line (none do today).
+- **Source licensing and legal advice** before any real feed. Licensed or consented
+  feeds only.
+- **Entity and insurance.** Separate Pty Ltd, cyber and PI cover, before real users.
+- **Streaming matcher** belongs in a container service, not a Worker (CPU/memory
+  limits). Design after auth lands.

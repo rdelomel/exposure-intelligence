@@ -1,0 +1,23 @@
+[project]
+name = "exposure-intelligence"
+version = "0.4.0"
+requires-python = ">=3.13"
+dependencies = [
+  "fastapi>=0.115,<1"
+]
+
+[dependency-groups]
+dev = [
+  "workers-py",
+  "workers-runtime-sdk",
+  "pytest",
+  "httpx"
+]
+
+# This repository is a Worker application, not an installable Python package.
+# The Worker entrypoint is selected by wrangler.jsonc. Disable setuptools'
+# automatic flat-layout discovery (which otherwise mistakes apps/ and
+# workers/ for multiple top-level Python packages when building a wheel).
+[tool.setuptools]
+packages = []
+py-modules = []
