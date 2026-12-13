@@ -71,7 +71,7 @@ def test_client_cannot_set_status_on_create(worker):
     assert r.json()["confidence"] is None
 
 
-def test_relationship_promoted_by_server_after_both_verified(worker):
+def test_verifying_both_channels_does_not_verify_same_person_relationship(worker):
     p = make_profile(worker)
     rel = relate(worker, p).json()
     assert rel["relationship_status"] == "user_asserted"
@@ -82,19 +82,18 @@ def test_relationship_promoted_by_server_after_both_verified(worker):
     ok, _ = verify(worker, p, p["identifiers"][1], PHONE)
     assert ok.status_code == 200
     final = worker.client.get(f"/v1/identity-profiles/{p['id']}").json()
-    assert final["relationships"][0]["relationship_status"] == "verified"
+    assert final["relationships"][0]["relationship_status"] == "user_asserted"
     assert final["ownership_assurance"] == "all_identifiers_verified"
     assert final["identity_assurance"] == "not_established"
-    row = worker.db.conn.execute(
-        "SELECT decided_by, previous_status, new_status FROM identity_relationship_decisions").fetchall()
-    assert [tuple(r) for r in row] == [("system", "user_asserted", "verified")]
+    # Channel control is not person-level relationship evidence.
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_relationship_decisions") == 0
 
 
-def test_relationship_created_after_verification_is_verified_immediately(worker):
+def test_relationship_created_after_channel_verification_remains_user_asserted(worker):
     p = make_profile(worker)
     verify(worker, p, p["identifiers"][0], EMAIL)
     verify(worker, p, p["identifiers"][1], PHONE)
-    assert relate(worker, p).json()["relationship_status"] == "verified"
+    assert relate(worker, p).json()["relationship_status"] == "user_asserted"
 
 
 def test_non_same_person_relationships_are_not_auto_verified(worker):
@@ -341,3 +340,52 @@ def test_investigation_rate_limit_returns_429(worker):
     )
     r = worker.client.post("/v1/investigations", json={"identifiers": [{"kind": "email", "value": EMAIL}]})
     assert r.status_code == 429
+
+
+def test_authenticated_mutations_reject_cross_origin_requests(worker):
+    p = make_profile(worker)
+    evil = {"origin": "https://attacker.example"}
+    profile_payload = {"identifiers": [{"kind": "email", "value": "bob@example.test"}]}
+    assert worker.client.post("/v1/identity-profiles", json=profile_payload, headers=evil).status_code == 403
+    assert worker.client.post("/v1/investigations", json={
+        "identifiers": [{"kind": "email", "value": EMAIL}]}, headers=evil).status_code == 403
+    a, b = p["identifiers"]
+    relationship = {
+        "from_identifier_id": a["id"], "to_identifier_id": b["id"],
+        "relationship_type": "same_person",
+    }
+    assert worker.client.post(
+        f"/v1/identity-profiles/{p['id']}/relationships", json=relationship, headers=evil
+    ).status_code == 403
+    challenge_url = f"/v1/identity-profiles/{p['id']}/identifiers/{a['id']}/verification-challenges"
+    assert worker.client.post(challenge_url, json={"identifier_value": EMAIL}, headers=evil).status_code == 403
+    challenge = worker.client.post(challenge_url, json={"identifier_value": EMAIL}).json()
+    verify_url = f"/v1/identity-verification/{challenge['challenge_id']}/verify"
+    assert worker.client.post(verify_url, json={"code": challenge["development_code"]}, headers=evil).status_code == 403
+    assert worker.client.post("/v1/auth/logout", headers=evil).status_code == 403
+
+
+def test_relationship_can_be_withdrawn_by_owning_account(worker):
+    p = make_profile(worker)
+    rel = relate(worker, p).json()
+    response = worker.client.delete(
+        f"/v1/identity-profiles/{p['id']}/relationships/{rel['id']}"
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "withdrawn"
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_relationships") == 0
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM audit_events WHERE event_type = 'relationship_withdrawn'"
+    ) == 1
+
+
+def test_other_account_cannot_withdraw_relationship(worker):
+    owner = ensure_logged_in(worker, EMAIL)
+    p = make_profile(worker)
+    rel = relate(worker, p).json()
+    worker.client.cookies.clear()
+    ensure_logged_in(worker, BOB_EMAIL)
+    response = worker.client.delete(
+        f"/v1/identity-profiles/{p['id']}/relationships/{rel['id']}"
+    )
+    assert response.status_code == 404
