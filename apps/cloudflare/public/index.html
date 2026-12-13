@@ -73,7 +73,17 @@
     </form>
     <p class="muted"><small>Enter up to 10 identifiers. Only fictional fixtures are searched. Results expire four hours after processing. Submitting identifiers together does not verify that they belong to the same person.</small></p>
     <section id="result" class="status" aria-live="polite" hidden></section>
-    <footer class="muted">Development build · No live breach or dark-web sources are connected.</footer>
+    <section class="status" aria-labelledby="webz-heading">
+      <h2 id="webz-heading">Webz.io API diagnostic</h2>
+      <p class="muted"><small>One-off exact email lookup against Webz.io. This test does not save findings. Webz.io's default search window is the last 365 days.</small></p>
+      <form id="webz-test">
+        <label for="webz-email">Email address to test</label>
+        <input id="webz-email" type="email" maxlength="320" autocomplete="off" required placeholder="Enter an email address you control">
+        <div class="actions"><button id="webz-submit" type="submit">Test Webz.io</button></div>
+      </form>
+      <div id="webz-output" aria-live="polite"></div>
+    </section>
+    <footer class="muted">Development build · Standard investigations currently use synthetic fixtures only. Webz.io is diagnostic-only and is not enabled as a production source.</footer>
   </main>
 <script>
 const form = document.querySelector("#investigation");
@@ -81,6 +91,10 @@ const button = document.querySelector("#submit");
 const addButton = document.querySelector("#add");
 const rows = document.querySelector("#identifiers");
 const result = document.querySelector("#result");
+const webzForm = document.querySelector("#webz-test");
+const webzEmail = document.querySelector("#webz-email");
+const webzSubmit = document.querySelector("#webz-submit");
+const webzOutput = document.querySelector("#webz-output");
 const MAX_IDENTIFIERS = 10;
 
 function updateRows() {
@@ -341,6 +355,40 @@ form.addEventListener("submit", async (event) => {
     updateRows();
   }
 });
+webzForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  webzSubmit.disabled = true;
+  webzOutput.textContent = "Querying Webz.io…";
+  try {
+    const response = await fetch("/v1/sources/webz/test", {
+      method: "POST",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify({kind: "email", value: webzEmail.value})
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) throw new Error("Sign in first.");
+    if (!response.ok) throw new Error(data.detail || "Webz.io diagnostic failed");
+    webzOutput.replaceChildren();
+    const heading = document.createElement("h3");
+    heading.textContent = data.status === "success"
+      ? (data.total_results === 0 ? "Webz.io returned zero records" : data.total_results + " record(s) reported")
+      : "Webz.io request error";
+    const summary = document.createElement("p");
+    summary.textContent = data.status === "success"
+      ? "HTTP " + data.http_status + " · Exact email · Default 365-day window · Historical index verified: " + data.total_results_verified + " · Requests left: " + data.requests_left
+      : "HTTP " + (data.http_status || "—") + " · " + (data.error_code || "Unknown error");
+    const preview = document.createElement("pre");
+    preview.style.whiteSpace = "pre-wrap";
+    preview.style.overflowWrap = "anywhere";
+    preview.textContent = JSON.stringify(data.preview || data, null, 2);
+    webzOutput.append(heading, summary, preview);
+  } catch (error) {
+    webzOutput.textContent = error.message;
+  } finally {
+    webzSubmit.disabled = false;
+  }
+});
+
 updateRows();
 </script>
 </body>
