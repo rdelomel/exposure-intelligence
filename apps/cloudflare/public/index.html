@@ -387,7 +387,7 @@ webzForm.addEventListener("submit", async (event) => {
       : "Webz.io request error";
     const summary = document.createElement("p");
     summary.textContent = data.status === "success"
-      ? "HTTP " + data.http_status + " · Exact email · Default 365-day window · Historical index verified: " + data.total_results_verified + " · Requests left: " + data.requests_left
+      ? "HTTP " + data.http_status + " · Exact email · Default 365-day window · Historical index verified: " + data.total_results_verified + " · " + (data.evidence_ingested || 0) + " metadata record(s) stored for four hours · Requests left: " + data.requests_left
       : "HTTP " + (data.http_status || "—") + " · " + (data.error_code || "Unknown error") + (Number.isInteger(data.attempts_remaining) ? " · " + data.attempts_remaining + " local attempt(s) remaining" : "");
     const preview = document.createElement("pre");
     preview.style.whiteSpace = "pre-wrap";
