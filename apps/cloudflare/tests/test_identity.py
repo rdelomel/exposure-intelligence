@@ -368,6 +368,14 @@ def test_authenticated_mutations_reject_cross_origin_requests(worker):
 def test_relationship_can_be_withdrawn_by_owning_account(worker):
     p = make_profile(worker)
     rel = relate(worker, p).json()
+    worker.db.conn.execute(
+        """INSERT INTO identity_relationship_decisions
+           (id, relationship_id, previous_status, new_status, confidence,
+            evidence_summary, source_reference, created_at, decided_by)
+           VALUES (?, ?, 'user_asserted', 'evidence_supported', 80,
+                   'Synthetic review note', 'fixture:relationship-review', ?, 'system')""",
+        ("decision-before-withdrawal", rel["id"], datetime.now(timezone.utc).isoformat()),
+    )
     response = worker.client.delete(
         f"/v1/identity-profiles/{p['id']}/relationships/{rel['id']}"
     )
@@ -380,7 +388,9 @@ def test_relationship_can_be_withdrawn_by_owning_account(worker):
     # Relationship decision history is retained; withdrawal is not destructive deletion.
     assert worker.db.scalar(
         "SELECT COUNT(*) FROM identity_relationship_decisions WHERE relationship_id = ?", rel["id"]
-    ) == 0
+    ) == 1
+    visible = worker.client.get(f"/v1/identity-profiles/{p['id']}").json()["relationships"][0]
+    assert visible["withdrawn_at"] is not None
     assert worker.db.scalar(
         "SELECT COUNT(*) FROM audit_events WHERE event_type = 'relationship_withdrawn'"
     ) == 1
