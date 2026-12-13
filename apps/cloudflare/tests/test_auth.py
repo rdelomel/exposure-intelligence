@@ -203,3 +203,34 @@ def test_login_success_writes_audit_event(worker):
     assert row is not None
     assert row["detail"] == "passwordless"
     assert row["account_id"]
+
+
+def test_rate_limit_upsert_never_exceeds_limit_under_parallel_calls(worker):
+    async def exercise():
+        import asyncio
+        key = "parallel-test-bucket"
+        results = await asyncio.gather(*[
+            worker.main.consume_rate_limit(worker.db, key, 5) for _ in range(40)
+        ])
+        return results
+    accepted = asyncio.run(exercise())
+    assert sum(accepted) == 5
+    assert worker.db.scalar(
+        "SELECT count FROM rate_limit_buckets WHERE bucket_key = ?",
+        "parallel-test-bucket",
+    ) == 5
+
+
+def test_rate_limit_resets_expired_window_atomically(worker):
+    old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    worker.db.conn.execute(
+        "INSERT INTO rate_limit_buckets (bucket_key, window_start, count) VALUES (?, ?, ?)",
+        ("expired-bucket", old, 99),
+    )
+    assert asyncio.run(worker.main.consume_rate_limit(worker.db, "expired-bucket", 3))
+    row = worker.db.conn.execute(
+        "SELECT count, window_start FROM rate_limit_buckets WHERE bucket_key = ?",
+        ("expired-bucket",),
+    ).fetchone()
+    assert row["count"] == 1
+    assert row["window_start"] > old
