@@ -738,7 +738,7 @@ async def submit_source_candidate(
 async def list_source_candidates(session=Depends(current_session)):
     rows = await d1().prepare(
         """SELECT candidate_id, display_name, source_type, operator_name, source_url,
-                  discovery_method, discovery_notes, assessment_status,
+                  discovery_method, discovery_notes, assessment_status, submitted_by_account_id,
                   proposed_identifier_kinds_json, proposed_purposes_json, created_at, updated_at
            FROM source_candidates ORDER BY created_at DESC"""
     ).all()
