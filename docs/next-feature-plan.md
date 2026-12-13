@@ -14,9 +14,10 @@ for monitoring, family consent and paid tiers.
 2. **Ownership.** `identity_profiles.account_id` (and investigations). Every profile,
    relationship, challenge and investigation route resolves the session and checks
    `account_id`. Return 404, not 403, for other people's objects.
-3. **Real delivery provider** behind a `DeliveryProvider` interface (dev provider stays
-   for `ENVIRONMENT=development` only). Provider choice needs the APP 8 check
-   (see below) before any real address is used.
+3. **Real delivery provider. (Implemented.)** `DeliveryProvider` interface with
+   `DevDeliveryProvider` (synthetic fixtures, codes exposed in API when
+   `ENVIRONMENT=development`) and fail-closed `NullDeliveryProvider`. Select via
+   `DELIVERY_PROVIDER`. Real email/SMS adapters are not wired until APP 8 is reviewed.
 4. **Abuse controls.** Workers rate-limiting binding keyed on IP and on identifier
    fingerprint for login, challenge and investigation endpoints; uniform responses so
    login cannot be used to enumerate accounts.

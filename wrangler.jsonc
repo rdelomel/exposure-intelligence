@@ -11,7 +11,8 @@
   // ENVIRONMENT to "production" (and drop the dev flag): dev codes fail closed otherwise.
   "vars": {
     "ENVIRONMENT": "development",
-    "ENABLE_DEV_VERIFICATION_CODES": "true"
+    "ENABLE_DEV_VERIFICATION_CODES": "true",
+    "DELIVERY_PROVIDER": "dev"
   },
   "preview_urls": false,
   "observability": {
