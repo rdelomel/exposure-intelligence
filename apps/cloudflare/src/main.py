@@ -171,6 +171,91 @@ def dev_codes_allowed() -> bool:
     )
 
 
+# ---------------------------------------------------------------------------------
+# Delivery providers (step 3).
+# Codes are issued server-side; a provider only *delivers* them. Real email/SMS
+# providers must not be wired until APP 8 (cross-border disclosure) is checked for
+# the provider's region. Until then only the dev provider is selectable.
+# ---------------------------------------------------------------------------------
+
+class DeliveryProvider(Protocol):
+    name: str
+
+    def can_deliver(self, channel: str, address: str) -> bool:
+        """Whether this provider will accept the destination (no side effects)."""
+        ...
+
+    async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
+        """Deliver a one-time code. Returns a small result dict (never log the code).
+
+        purpose is a short tag such as 'login' or 'ownership' for provider templates.
+        """
+        ...
+
+
+class DevDeliveryProvider:
+    """Returns the code in the API response for synthetic fixtures only.
+
+    Never sends network traffic. Enabled only when ENVIRONMENT=development and the
+    ENABLE_DEV_VERIFICATION_CODES flag is set. Addresses must be .test emails or the
+    synthetic AU phone fixture.
+    """
+
+    name = "dev"
+
+    def can_deliver(self, channel: str, address: str) -> bool:
+        if not dev_codes_allowed():
+            return False
+        if channel == "email":
+            return address.endswith(".test")
+        if channel == "phone":
+            return re.sub(r"\D", "", address) == "61400000000"
+        return False
+
+    async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
+        if not self.can_deliver(channel, address):
+            raise HTTPException(status_code=503, detail="Delivery not available for this destination")
+        # Code is returned to the caller for automated tests; never emailed.
+        return {
+            "provider": self.name,
+            "channel": channel,
+            "expose_code": True,
+            "code": code,
+            "message": "Development-only delivery. The code is returned in the API response because no real provider is configured.",
+        }
+
+
+class NullDeliveryProvider:
+    """Fail-closed provider: never delivers. Used when no real provider is configured
+    outside development, or when DELIVERY_PROVIDER is unset/unknown in production."""
+
+    name = "null"
+
+    def can_deliver(self, channel: str, address: str) -> bool:
+        return False
+
+    async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
+        raise HTTPException(
+            status_code=503,
+            detail="No delivery provider is configured. Codes cannot be sent to real addresses until a provider is selected and APP 8 is reviewed.",
+        )
+
+
+def get_delivery_provider() -> DeliveryProvider:
+    """Select the delivery provider from env. Defaults to dev in development, null otherwise.
+
+    To add a real provider later: implement DeliveryProvider, register it here under a
+    name, set DELIVERY_PROVIDER, and confirm the provider's region against APP 8.
+    """
+    choice = str(getattr(worker_env, "DELIVERY_PROVIDER", "") or "").strip().lower()
+    if not choice:
+        choice = "dev" if dev_codes_allowed() else "null"
+    if choice == "dev":
+        return DevDeliveryProvider()
+    # Future: "resend", "postmark", "twilio", etc.
+    return NullDeliveryProvider()
+
+
 async def get_active_profile(db, profile_id: str):
     profile = await db.prepare(
         "SELECT id, status, created_at, expires_at, retention_class FROM identity_profiles WHERE id = ?"
@@ -346,7 +431,8 @@ async def create_login_challenge(payload: LoginChallengeRequest, request: Reques
     recent = await db.prepare(
         "SELECT COUNT(*) AS count FROM auth_challenges WHERE email_fingerprint = ? AND created_at >= ?"
     ).bind(fp, (now - timedelta(hours=1)).isoformat()).first()
-    deliverable = dev_codes_allowed() and email.endswith(".test")  # no real provider yet
+    provider = get_delivery_provider()
+    deliverable = provider.can_deliver("email", email)
     if recent["count"] >= LOGIN_CHALLENGES_PER_HOUR or not deliverable:
         return response  # decoy: nothing stored, nothing sent
     code = f"{secrets.randbelow(1_000_000):06d}"
@@ -360,8 +446,10 @@ async def create_login_challenge(payload: LoginChallengeRequest, request: Reques
                VALUES (?, ?, ?, 0, ?, ?)"""
         ).bind(challenge_id, fp, login_code_digest(secret, challenge_id, code), expires, now.isoformat()),
     ])
-    # Development delivery only: no email provider is configured.
-    response["development_code"] = code
+    delivery = await provider.send_code("email", email, code, purpose="login")
+    if delivery.get("expose_code"):
+        response["development_code"] = delivery["code"]
+        response["delivery_provider"] = delivery["provider"]
     return response
 
 
@@ -690,13 +778,11 @@ async def create_verification_challenge(
     if not hmac.compare_digest(expected, identifier["identifier_fingerprint"]):
         raise HTTPException(status_code=422, detail="Supplied value does not match this profile identifier")
 
-    synthetic = (kind == "email" and value.endswith(".test")) or (
-        kind == "phone" and re.sub(r"\D", "", value) == "61400000000"
-    )
-    if not (dev_codes_allowed() and synthetic):
+    provider = get_delivery_provider()
+    if not provider.can_deliver(kind, value):
         raise HTTPException(
             status_code=503,
-            detail="No email/SMS delivery provider is configured. Only synthetic fixtures can be verified, and only in an explicitly development environment.",
+            detail="No delivery provider can send to this destination. Real addresses require a configured provider after APP 8 review.",
         )
 
     recent = await db.prepare(
@@ -729,13 +815,20 @@ async def create_verification_challenge(
                WHERE id = ? AND ownership_status <> 'verified'"""
         ).bind(identifier_id),
     ])
-    return {
+    delivery = await provider.send_code(kind, value, code, purpose="ownership")
+    result = {
         "challenge_id": challenge_id,
         "channel": kind,
         "expires_at": expires,
-        "development_code": code,
-        "message": "Development-only synthetic challenge. The code is returned here solely because no delivery provider is configured.",
+        "delivery_provider": delivery["provider"],
+        "message": delivery.get(
+            "message",
+            "A verification code has been sent if this destination can receive one.",
+        ),
     }
+    if delivery.get("expose_code"):
+        result["development_code"] = delivery["code"]
+    return result
 
 
 @app.post("/v1/identity-verification/{challenge_id}/verify")
