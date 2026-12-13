@@ -22,6 +22,8 @@
     .actions { display:flex; gap:.7rem; margin-top:1rem; }
     .actions button { flex:1; }
     .muted { color:#888; }
+    .session { margin: 0 0 1.1rem; padding: .9rem 1rem; border-radius: 10px; background: #8881; }
+    .session p { margin: .3rem 0; }
     .status { margin-top:1.2rem; padding:1rem; border-radius:10px; background:#8881; }
     .status h2 { margin:.1rem 0 .5rem; font-size:1.1rem; }
     .finding { margin-top:.8rem; padding:1rem; border:1px solid #8886; border-radius:10px; }
@@ -38,6 +40,23 @@
   <main>
     <h1>Exposure Intelligence</h1>
     <p>Private development environment · Synthetic data only</p>
+    <section id="session" class="session">
+      <p><strong>Sign in</strong> <span id="session-state" class="muted">checking…</span></p>
+      <form id="login">
+        <label for="login-email">Email</label>
+        <input id="login-email" type="email" autocomplete="username" value="alice@example.test" required>
+        <div class="actions">
+          <button id="send-code" type="submit">Send code</button>
+          <button id="logout" type="button">Log out</button>
+        </div>
+        <label for="login-code">Code</label>
+        <input id="login-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6-digit code">
+        <div class="actions">
+          <button id="verify-code" type="button">Verify code</button>
+        </div>
+      </form>
+      <p class="muted"><small>Development only: codes for .test addresses are returned by the API. Real addresses do not receive a code.</small></p>
+    </section>
     <form id="investigation">
       <div id="identifiers">
         <div class="identifier-row">
@@ -93,7 +112,7 @@ addButton.addEventListener("click", () => {
   const remove = document.createElement("button");
   remove.className = "remove";
   remove.type = "button";
-  remove.textContent = "×";
+  remove.textContent = "\u00d7";
   remove.setAttribute("aria-label", "Remove identifier");
   remove.addEventListener("click", () => { row.remove(); updateRows(); });
   row.append(kindWrap, valueWrap, remove);
@@ -180,33 +199,67 @@ function showError(message) {
   result.append(heading, body);
 }
 
-form.addEventListener("submit", async (event) => {
+const sessionState = document.querySelector("#session-state");
+const loginForm = document.querySelector("#login");
+const loginEmail = document.querySelector("#login-email");
+const loginCode = document.querySelector("#login-code");
+const verifyButton = document.querySelector("#verify-code");
+const logoutButton = document.querySelector("#logout");
+let challengeId = null;
+
+async function readJson(response) {
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || "Request failed");
+  return data;
+}
+
+async function refreshSession() {
+  const response = await fetch("/v1/auth/session");
+  if (response.status === 401) {
+    sessionState.textContent = "not signed in";
+    return null;
+  }
+  const data = await readJson(response);
+  sessionState.textContent = "signed in";
+  return data;
+}
+
+loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const identifiers = [...rows.querySelectorAll(".identifier-row")].map(row => ({
-    kind: row.querySelector(".kind").value,
-    value: row.querySelector(".value").value
-  }));
-  button.disabled = true;
-  addButton.disabled = true;
-  result.hidden = false;
-  result.textContent = "Running investigation…";
   try {
-    const response = await fetch("/v1/investigations", {
+    const data = await readJson(await fetch("/v1/auth/login-challenges", {
       method: "POST",
-      headers: {"content-type":"application/json"},
-      body: JSON.stringify({identifiers})
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Request failed");
-    renderInvestigation(data);
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify({email: loginEmail.value})
+    }));
+    challengeId = data.challenge_id;
+    if (data.development_code) loginCode.value = data.development_code;
+    sessionState.textContent = data.development_code ? "code ready" : "check your email";
   } catch (error) {
     showError(error.message);
-  } finally {
-    button.disabled = false;
-    updateRows();
   }
 });
-updateRows();
+
+verifyButton.addEventListener("click", async () => {
+  if (!challengeId) {
+    showError("Send a code first.");
+    return;
+  }
+  try {
+    await readJson(await fetch("/v1/auth/login-challenges/" + challengeId + "/verify", {
+      method: "POST",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify({code: loginCode.value})
+    }));
+    challengeId = null;
+    loginCode.value = "";
+    await refreshSession();
+  } catch (error) {
+    showError(error.message);
+  }
+});
+
+lougoutPlaceholder = true;
 </script>
 </body>
 </html>
