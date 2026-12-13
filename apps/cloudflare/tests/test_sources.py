@@ -144,8 +144,19 @@ def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker
     assert row["breach_name"] == "Test log"
     assert len(row["identifier_fingerprint"]) == 64
     assert "alice@example.test" not in str(dict(row))
+    # Exact email searches use Webz.io's /breaches/getEmail endpoint.
+    # The domain-oriented /breaches endpoint is not authorised for personal email domains.
+    from urllib.parse import urlparse, parse_qs
+    parsed = urlparse(calls[0][0])
+    assert parsed.path == "/breaches/getEmail"
+    query_params = parse_qs(parsed.query)
+    assert query_params["email"] == ["alice@example.test"]
+    assert query_params["sort_by"] == ["crawled"]
+    assert query_params["order_by"] == ["desc"]
+    assert query_params["size"] == ["5"]
+    assert int(query_params["crawled_from"][0]) > 0
     # Webz.io requires the token in the query string; it must never be returned to the browser.
-    assert "token=test-secret" in calls[0][0]
+    assert query_params["token"] == ["test-secret"]
     assert "test-secret" not in serialised
     assert calls[0][1]["method"] == "GET"
     assert calls[0][1]["headers"] == {"Accept": "application/json"}
