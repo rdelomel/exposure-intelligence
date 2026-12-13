@@ -77,3 +77,63 @@ def test_live_source_cannot_run_without_registry_approval(worker):
     live = next(s for s in payload["sources"] if s["source_id"] == "unreviewed-live-source")
     assert live["currently_eligible"] is False
     assert payload["live_sources_connected"] is False
+
+
+
+def test_webz_test_requires_authenticated_account(worker):
+    response = worker.client.post("/v1/sources/webz/test", json={
+        "kind": "email", "value": "alice@example.test"
+    })
+    assert response.status_code == 401
+
+
+def test_webz_test_reports_missing_secret_without_calling_provider(worker, monkeypatch):
+    ensure_login(worker)
+    monkeypatch.setattr(worker.main.worker_env, "WEBZ_API_KEY", None, raising=False)
+    response = worker.client.post("/v1/sources/webz/test", json={
+        "kind": "email", "value": "alice@example.test"
+    })
+    assert response.status_code == 503
+    assert "secret is not configured" in response.json()["detail"]
+
+
+def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker, monkeypatch):
+    ensure_login(worker)
+    class FakeResponse:
+        status = 200
+        async def json(self):
+            return {
+                "totalResults": 1, "moreResultsAvailable": 0,
+                "totalResultsVerified": True, "requestsLeft": 4,
+                "records": [{
+                    "uuid": "a" * 40, "type": "infostealer", "sub_type": "stealer_logs",
+                    "login_domain": "example.com", "crawled_date": "2026-12-01",
+                    "account_info": {"email": "alice@example.test", "password": "secret"},
+                    "device_info": {"ip_address": "203.0.113.10", "malware_family": "test"},
+                    "breach_info": {"breach_name": "Test log", "breach_date": "2026-11-30",
+                                    "compromised_assets": ["emails", "passwords"]},
+                    "publication_source_info": {"site_domain": "forum.example"},
+                }]
+            }
+    calls = []
+    async def fake_fetch(url, options):
+        calls.append((url, options))
+        return FakeResponse()
+    monkeypatch.setattr(worker.main, "fetch", fake_fetch)
+    monkeypatch.setattr(worker.main.worker_env, "WEBZ_API_KEY", "test-secret", raising=False)
+    response = worker.client.post("/v1/sources/webz/test", json={
+        "kind": "email", "value": "alice@example.test"
+    })
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "success"
+    assert result["total_results"] == 1
+    assert result["total_results_verified"] is True
+    assert result["persisted"] is False
+    serialised = str(result)
+    assert "alice@example.test" not in serialised
+    assert "secret" not in serialised
+    assert "203.0.113.10" not in serialised
+    assert "malware_family" not in serialised
+    assert "test-secret" not in calls[0][0]
+    assert "token=test-secret" in calls[0][0]
