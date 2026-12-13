@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
-from workers import asgi, env as worker_env
+from workers import asgi, env as worker_env, fetch
 from risk_interpretation import interpret, normalise_data_classes
 
 app = FastAPI(title="Exposure Intelligence", version="0.8.0")
@@ -107,6 +107,11 @@ class LoginChallengeRequest(BaseModel):
 
 class LoginVerifyRequest(BaseModel):
     code: str = Field(pattern="^[0-9]{6}$")
+
+
+class WebzTestRequest(BaseModel):
+    kind: str = Field(default="email", pattern="^email$")
+    value: str = Field(min_length=3, max_length=320)
 
 
 class SourceCandidateRequest(BaseModel):
@@ -702,6 +707,129 @@ def validate_adapter_match(match: dict) -> bool:
     # Never persist credential material or arbitrary adapter fields.
     forbidden = {"password", "credential", "cookie", "session", "token", "raw_record", "dump"}
     return not any(str(key).casefold() in forbidden for key in match)
+
+
+@app.post("/v1/sources/webz/test")
+async def test_webz_connector(
+    payload: WebzTestRequest, request: Request, session=Depends(current_session)
+):
+    """One-shot Webz.io diagnostic. Results are returned minimally and never persisted."""
+    require_same_origin(request)
+    secret = getattr(worker_env, "WEBZ_API_KEY", None)
+    if not secret:
+        raise HTTPException(status_code=503, detail="Webz.io API secret is not configured")
+    value = normalise_identifier("email", payload.value)
+    hmac_secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
+    if not hmac_secret:
+        raise HTTPException(status_code=503, detail="Service configuration incomplete")
+
+    db = d1()
+    account_key = _keyed(
+        hmac_secret, "exposure-intelligence:ratelimit-account:webz-test:v1",
+        session["account_id"]
+    )
+    if not await consume_rate_limit(db, account_key, 3):
+        raise HTTPException(status_code=429, detail="Webz.io test limit reached; try again later")
+
+    # Webz.io currently requires its token in the query string. Never log this URL.
+    from urllib.parse import urlencode
+    query = urlencode({"token": secret, "email": value})
+    url = f"https://api.webz.io/breaches?{query}"
+    started = datetime.now(timezone.utc)
+    try:
+        response = await fetch(
+            url,
+            {
+                "method": "GET",
+                "headers": {"Accept": "application/json"},
+                "cache": "no-store",
+                "redirect": "error",
+            },
+        )
+        status = int(response.status)
+        if status != 200:
+            error_map = {
+                400: "invalid_query_or_time_filter",
+                401: "invalid_token_or_missing_data_breaches_permission",
+                402: "email_or_domain_verification_required",
+                403: "domain_not_authorised_or_raw_mode_not_permitted",
+                404: "endpoint_or_token_resource_not_found",
+                429: "rate_limit_or_credit_exhausted",
+            }
+            await audit(
+                db, "webz_test_completed", account_id=session["account_id"],
+                object_type="source_test", detail=f"http_{status}"
+            )
+            return {
+                "provider": "webz.io", "status": "error", "http_status": status,
+                "error_code": error_map.get(status, "provider_request_failed"),
+                "duration_ms": int((datetime.now(timezone.utc) - started).total_seconds() * 1000),
+                "persisted": False,
+            }
+        payload_out = await response.json()
+        if not isinstance(payload_out, dict) or not isinstance(payload_out.get("records", []), list):
+            raise ValueError("Unexpected Webz.io response shape")
+    except Exception as exc:
+        # Do not expose exception text: it may contain the URL and API token.
+        await audit(
+            db, "webz_test_completed", account_id=session["account_id"],
+            object_type="source_test", detail=f"transport_{type(exc).__name__[:40]}"
+        )
+        return {
+            "provider": "webz.io", "status": "error",
+            "error_code": "provider_unreachable_or_invalid_response",
+            "error_class": type(exc).__name__[:80],
+            "persisted": False,
+        }
+
+    records = payload_out.get("records", [])
+    previews = []
+    for record in records[:10]:
+        if not isinstance(record, dict):
+            continue
+        breach = record.get("breach_info") if isinstance(record.get("breach_info"), dict) else {}
+        device = record.get("device_info") if isinstance(record.get("device_info"), dict) else {}
+        source = record.get("publication_source_info") if isinstance(record.get("publication_source_info"), dict) else {}
+        assets = breach.get("compromised_assets", [])
+        if not isinstance(assets, list):
+            assets = []
+        record_type = str(record.get("type") or "unknown")[:40]
+        previews.append({
+            "record_id": str(record.get("uuid") or breach.get("uuid") or "")[:80],
+            "record_type": record_type,
+            "sub_type": str(record.get("sub_type") or "")[:60],
+            "breach_name": str(breach.get("breach_name") or "")[:160],
+            "breach_domain": str(breach.get("breach_domain") or record.get("login_domain") or "")[:160],
+            "breach_date": str(breach.get("breach_date") or device.get("exfiltration_date") or "")[:40] or None,
+            "crawled_date": str(record.get("crawled_date") or "")[:40] or None,
+            "data_classes": [str(item)[:40] for item in assets[:20] if isinstance(item, str)],
+            "source_domain": str(source.get("site_domain") or "")[:160],
+            "published_date": str(source.get("published_date") or "")[:40] or None,
+            "is_premium": bool(source.get("is_premium", False)),
+        })
+
+    await audit(
+        db, "webz_test_completed", account_id=session["account_id"],
+        object_type="source_test",
+        detail=f"matches:{len(records)};verified:{payload_out.get('totalResultsVerified')}"
+    )
+    return {
+        "provider": "webz.io",
+        "status": "success",
+        "http_status": status,
+        "query_scope": "exact_email",
+        "time_window": "provider_default_last_365_days",
+        "total_results": payload_out.get("totalResults", len(records)),
+        "records_returned": len(records),
+        "more_results_available": payload_out.get("moreResultsAvailable", 0),
+        "total_results_verified": payload_out.get("totalResultsVerified"),
+        "requests_left": payload_out.get("requestsLeft"),
+        "duration_ms": int((datetime.now(timezone.utc) - started).total_seconds() * 1000),
+        "preview": previews,
+        "preview_limit": 10,
+        "persisted": False,
+        "notice": "Credential values, email addresses, device identifiers and raw source records are deliberately excluded. No findings were stored.",
+    }
 
 
 @app.post("/v1/source-candidates")
