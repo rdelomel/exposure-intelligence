@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 from typing import Optional, Protocol
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -279,33 +280,30 @@ def ip_bucket_key(secret: str, purpose: str, ip: str) -> str:
 
 
 async def consume_rate_limit(db, bucket_key: str, limit: int, window: timedelta = RATE_LIMIT_WINDOW) -> bool:
-    """Atomically increment a fixed window counter. Returns True if under the limit.
+    """Atomically consume one fixed-window request slot using a single D1 upsert.
 
-    When the window has expired the counter resets. Callers that receive False should
-    respond with the same shape as a successful-but-empty result where possible, so
-    rate limits cannot be used to probe accounts.
+    The conditional UPSERT serialises competing updates to the same bucket. When the
+    window expires it resets to one; at the ceiling the WHERE clause prevents another
+    increment and RETURNING yields no row.
     """
     now = datetime.now(timezone.utc)
-    window_start = (now - window).isoformat()
+    now_s = now.isoformat()
+    cutoff = (now - window).isoformat()
     row = await db.prepare(
-        "SELECT window_start, count FROM rate_limit_buckets WHERE bucket_key = ?"
-    ).bind(bucket_key).first()
-    if not row or row["window_start"] <= window_start:
-        await db.prepare(
-            """INSERT INTO rate_limit_buckets (bucket_key, window_start, count) VALUES (?, ?, 1)
-               ON CONFLICT(bucket_key) DO UPDATE SET window_start = excluded.window_start, count = 1"""
-        ).bind(bucket_key, now.isoformat()).run()
-        return True
-    if row["count"] >= limit:
-        return False
-    await db.prepare(
-        "UPDATE rate_limit_buckets SET count = count + 1 WHERE bucket_key = ? AND count < ?"
-    ).bind(bucket_key, limit).run()
-    # Re-read in case of a race that hit the ceiling.
-    updated = await db.prepare(
-        "SELECT count FROM rate_limit_buckets WHERE bucket_key = ?"
-    ).bind(bucket_key).first()
-    return bool(updated and updated["count"] <= limit)
+        """INSERT INTO rate_limit_buckets (bucket_key, window_start, count)
+           VALUES (?, ?, 1)
+           ON CONFLICT(bucket_key) DO UPDATE SET
+             window_start = CASE
+               WHEN rate_limit_buckets.window_start <= ? THEN excluded.window_start
+               ELSE rate_limit_buckets.window_start END,
+             count = CASE
+               WHEN rate_limit_buckets.window_start <= ? THEN 1
+               ELSE rate_limit_buckets.count + 1 END
+           WHERE rate_limit_buckets.window_start <= ?
+              OR rate_limit_buckets.count < ?
+           RETURNING count"""
+    ).bind(bucket_key, now_s, cutoff, cutoff, cutoff, limit).first()
+    return bool(row and row["count"] <= limit)
 
 
 async def audit(
@@ -338,39 +336,15 @@ async def get_active_profile(db, profile_id: str):
 
 
 async def evaluate_relationships(db, profile_id: str) -> None:
-    """Derive relationship status from server-held evidence. Never from request input.
+    """Keep identifier ownership separate from person-level relationship assurance.
 
-    A same_person relationship is promoted to 'verified' only when the ownership challenge
-    has been passed for BOTH identifiers in this profile. Everything else is left as it is.
+    Verifying control of two channels does not establish that they belong to the same
+    natural person. Relationship status therefore remains user_asserted until separate,
+    attributable relationship evidence has been reviewed under an explicit policy.
+    This function is intentionally non-promoting; it is retained as the hook for a
+    future evidence-review workflow.
     """
-    rows = await db.prepare(
-        """SELECT r.id, r.relationship_status
-           FROM identity_relationships r
-           JOIN identity_identifiers a ON a.id = r.from_identifier_id
-           JOIN identity_identifiers b ON b.id = r.to_identifier_id
-           WHERE a.profile_id = ? AND b.profile_id = ?
-             AND r.relationship_type = 'same_person'
-             AND r.relationship_status IN ('user_asserted', 'evidence_supported')
-             AND a.ownership_status = 'verified' AND b.ownership_status = 'verified'"""
-    ).bind(profile_id, profile_id).all()
-    for row in rows.results:
-        changed_at = now_iso()
-        summary = "Control of both identifiers was demonstrated by independent ownership challenges in this profile."
-        reference = "system:ownership-challenges"
-        await db.batch([
-            db.prepare(
-                """INSERT INTO identity_relationship_decisions
-                   (id, relationship_id, previous_status, new_status, confidence,
-                    evidence_summary, source_reference, created_at, decided_by)
-                   VALUES (?, ?, ?, 'verified', 100, ?, ?, ?, 'system')"""
-            ).bind(str(uuid4()), row["id"], row["relationship_status"], summary, reference, changed_at),
-            db.prepare(
-                """UPDATE identity_relationships
-                   SET relationship_status = 'verified', confidence = 100,
-                       evidence_summary = ?, source_reference = ?, updated_at = ?
-                   WHERE id = ? AND relationship_status = ?"""
-            ).bind(summary, reference, changed_at, row["id"], row["relationship_status"]),
-        ])
+    return None
 
 
 async def expire_investigation(db, investigation_id: str) -> None:
@@ -427,10 +401,31 @@ def login_code_digest(secret: str, challenge_id: str, code: str) -> str:
 
 
 def require_same_origin(request: Request) -> None:
-    """Reject cross-site browser requests on state-changing auth routes (defence in depth
-    behind SameSite=Strict)."""
+    """Require an exact same-origin HTTPS browser request for every state mutation.
+
+    SameSite cookies remain defence in depth. Comparing parsed scheme and authority
+    avoids accepting lookalike hosts or same-site sibling subdomains.
+    """
     origin = request.headers.get("origin")
-    if origin and origin.split("://", 1)[-1] != request.headers.get("host", ""):
+    if not origin:
+        raise HTTPException(status_code=403, detail="Origin header required")
+    try:
+        parsed = urlsplit(origin)
+        request_host = (request.headers.get("host") or "").casefold()
+        origin_host = parsed.netloc.casefold()
+        valid = (
+            parsed.scheme == request.url.scheme
+            and parsed.hostname is not None
+            and origin_host == request_host
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+            and not parsed.username
+            and not parsed.password
+        )
+    except ValueError:
+        valid = False
+    if not valid or request.headers.get("sec-fetch-site", "").lower() == "cross-site":
         raise HTTPException(status_code=403, detail="Cross-origin request refused")
 
 
@@ -620,6 +615,7 @@ async def ready(request: Request):
 async def create_investigation(
     payload: InvestigationRequest, request: Request, session=Depends(current_session)
 ):
+    require_same_origin(request)
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
@@ -753,6 +749,7 @@ async def create_identity_profile(
     payload: IdentityProfileRequest, request: Request, session=Depends(current_session)
 ):
     """Create a pseudonymous profile owned by the logged-in account; grouping is not proof of identity."""
+    require_same_origin(request)
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
@@ -807,9 +804,11 @@ async def create_identity_profile(
 
 @app.post("/v1/identity-profiles/{profile_id}/relationships")
 async def create_identity_relationship(
-    profile_id: str, payload: IdentityRelationshipRequest, session=Depends(current_session)
+    profile_id: str, payload: IdentityRelationshipRequest, request: Request,
+    session=Depends(current_session)
 ):
     """Record a user-asserted relationship. Status beyond 'user_asserted' is server-derived."""
+    require_same_origin(request)
     if payload.from_identifier_id == payload.to_identifier_id:
         raise HTTPException(status_code=422, detail="A relationship requires two different identifiers")
 
@@ -837,6 +836,9 @@ async def create_identity_relationship(
     current = await db.prepare(
         "SELECT relationship_status, confidence FROM identity_relationships WHERE id = ?"
     ).bind(relationship_id).first()
+    await audit(db, "relationship_created", account_id=session["account_id"],
+                object_type="relationship", object_id=relationship_id,
+                detail=payload.relationship_type)
     return {
         "id": relationship_id,
         "relationship_type": payload.relationship_type,
@@ -847,14 +849,41 @@ async def create_identity_relationship(
     }
 
 
+@app.delete("/v1/identity-profiles/{profile_id}/relationships/{relationship_id}")
+async def withdraw_identity_relationship(
+    profile_id: str, relationship_id: str, request: Request,
+    session=Depends(current_session)
+):
+    """Withdraw a user-asserted relationship and its decision history."""
+    require_same_origin(request)
+    db = d1()
+    await get_owned_profile(db, profile_id, session["account_id"])
+    row = await db.prepare(
+        """SELECT r.id FROM identity_relationships r
+           JOIN identity_identifiers a ON a.id = r.from_identifier_id
+           JOIN identity_identifiers b ON b.id = r.to_identifier_id
+           WHERE r.id = ? AND a.profile_id = ? AND b.profile_id = ?"""
+    ).bind(relationship_id, profile_id, profile_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Relationship not found")
+    await db.batch([
+        db.prepare("DELETE FROM identity_relationship_decisions WHERE relationship_id = ?").bind(relationship_id),
+        db.prepare("DELETE FROM identity_relationships WHERE id = ?").bind(relationship_id),
+    ])
+    await audit(db, "relationship_withdrawn", account_id=session["account_id"],
+                object_type="relationship", object_id=relationship_id, detail="user_withdrawn")
+    return {"status": "withdrawn", "id": relationship_id}
+
 @app.post("/v1/identity-profiles/{profile_id}/identifiers/{identifier_id}/verification-challenges")
 async def create_verification_challenge(
     profile_id: str,
     identifier_id: str,
     payload: VerificationChallengeRequest,
+    request: Request,
     session=Depends(current_session),
 ):
     """Issue a short-lived development challenge for synthetic email/phone fixtures only."""
+    require_same_origin(request)
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
@@ -937,8 +966,10 @@ async def create_verification_challenge(
 
 @app.post("/v1/identity-verification/{challenge_id}/verify")
 async def verify_identifier_challenge(
-    challenge_id: str, payload: VerificationCodeRequest, session=Depends(current_session)
+    challenge_id: str, payload: VerificationCodeRequest, request: Request,
+    session=Depends(current_session)
 ):
+    require_same_origin(request)
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
