@@ -20,7 +20,7 @@ In Cloudflare Dashboard, open **Workers & Pages > exposure-intelligence > Settin
 - Build command: `uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
 - Deploy command: `uv run pywrangler deploy`
 
-The build command applies pending migrations before deployment. The current migration set is `0001` through `0015`. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
+The build command applies pending migrations before deployment. The current migration set is `0001` through `0016`. Migration `0016` creates the metadata-only intelligence identifier index, exposure events, data-point assertions and evidence references. It does not enable any external source or collection job. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
 
 ## Secrets and development variables
 
@@ -96,3 +96,24 @@ Migration `0012_source_onboarding_ingestion_quality.sql` adds source discovery c
 Migration `0013_source_candidate_submitter.sql` attributes metadata-only source suggestions to the submitting application account.
 
 Migration `0014_finding_data_classes.sql` records controlled data categories reported by an approved source, without storing the exposed values. Migration `0015_source_test_evidence.sql` adds a separate four-hour, metadata-only evidence store for explicitly requested Webz personal diagnostics; it does not enable Webz as a standard investigation source.
+
+
+## Continuous intelligence architecture (not yet deployed)
+
+The hybrid design is documented in:
+- `docs/continuous-intelligence-architecture.md`
+- `docs/intelligence-data-model.md`
+- `docs/source-lane-a-assessment.md`
+
+Migration `0016_intelligence_repository.sql` adds the first metadata-only intelligence repository tables. The canonical evidence validator is `apps/cloudflare/src/intelligence_evidence.py`, with unit tests in `apps/cloudflare/tests/test_intelligence_evidence.py`.
+
+**Important:** migration 0016 has been committed but has not been confirmed applied to the remote D1 database. Apply it through the configured Workers Build migration command or the documented remote migration command, then verify the migration ledger before testing any repository integration.
+
+Cloudflare Containers are not yet configured in `wrangler.jsonc`. The current application is a Python Worker. Container deployment requires a Durable Object class and Container configuration; validate Python Worker interoperability and the Workers Builds image-build path before adding these bindings. The project owner does not have local Docker, so do not make a local-Docker deployment step a prerequisite. No live crawler, Queue consumer, Durable Object coordinator, FireIntel adapter or Tor collection is enabled by this commit.
+
+Cloudflare documentation:
+- [Containers configuration](https://developers.cloudflare.com/containers/configuration/wrangler/)
+- [Containers and Workers connections](https://developers.cloudflare.com/containers/configuration/workers-connections/)
+- [Python Workers](https://developers.cloudflare.com/workers/languages/python/)
+- [Queues](https://developers.cloudflare.com/queues/)
+- [Durable Objects](https://developers.cloudflare.com/durable-objects/)
