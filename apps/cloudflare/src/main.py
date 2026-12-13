@@ -849,6 +849,59 @@ async def test_webz_connector(
             "is_premium": bool(source.get("is_premium", False)),
         })
 
+    # Store only a short-lived, pseudonymous evidence summary for this explicitly
+    # requested personal diagnostic. Never persist provider payloads or exposed values.
+    identifier_fingerprint = fingerprint("email", value, hmac_secret)
+    category_map = {
+        "email": "email_address", "emails": "email_address", "email_address": "email_address",
+        "password": "password", "passwords": "password", "username": "username",
+        "usernames": "username", "phone": "phone_number", "phones": "phone_number",
+        "phone_numbers": "phone_number", "full_name": "full_name", "names": "full_name",
+        "date_of_birth": "date_of_birth", "dob": "date_of_birth",
+        "address": "physical_address", "addresses": "physical_address",
+        "physical_address": "physical_address", "payment_card": "payment_card",
+        "payment_cards": "payment_card", "credit_card": "payment_card",
+        "credit_cards": "payment_card", "bank_account": "bank_account",
+        "bank_accounts": "bank_account", "passport": "passport",
+        "drivers_licence": "drivers_licence", "government_id": "government_id",
+        "ip_address": "ip_address", "ip_addresses": "ip_address",
+    }
+    expires_at = (datetime.now(timezone.utc) + RESULT_TTL).isoformat()
+    evidence_statements = []
+    for record in records[:50]:
+        if not isinstance(record, dict):
+            continue
+        breach = record.get("breach_info") if isinstance(record.get("breach_info"), dict) else {}
+        assets = breach.get("compromised_assets", [])
+        if not isinstance(assets, list):
+            assets = []
+        classes = sorted({category_map[item.strip().casefold()] for item in assets
+                          if isinstance(item, str) and item.strip().casefold() in category_map})
+        record_ref = str(record.get("uuid") or breach.get("uuid") or "")[:80]
+        if not record_ref:
+            continue
+        evidence_statements.append(db.prepare(
+            """INSERT INTO source_test_evidence
+               (evidence_id, account_id, source_id, identifier_fingerprint, source_reference,
+                breach_name, breach_domain, breach_date, crawled_at, data_classes_json,
+                evidence_basis, created_at, expires_at)
+               VALUES (?, ?, 'webz-test', ?, ?, ?, ?, ?, ?, ?, 'provider_category_metadata', ?, ?)
+               ON CONFLICT(account_id, identifier_fingerprint, source_reference) DO UPDATE SET
+                 breach_name=excluded.breach_name, breach_domain=excluded.breach_domain,
+                 breach_date=excluded.breach_date, crawled_at=excluded.crawled_at,
+                 data_classes_json=excluded.data_classes_json,
+                 created_at=excluded.created_at, expires_at=excluded.expires_at"""
+        ).bind(
+            str(uuid4()), session["account_id"], identifier_fingerprint, record_ref,
+            str(breach.get("breach_name") or "")[:160],
+            str(breach.get("breach_domain") or record.get("login_domain") or "")[:160],
+            str(breach.get("breach_date") or "")[:40] or None,
+            str(record.get("crawled_date") or "")[:40] or None,
+            json.dumps(classes), now_iso(), expires_at
+        ))
+    if evidence_statements:
+        await db.batch(evidence_statements)
+
     await audit(
         db, "webz_test_completed", account_id=session["account_id"],
         object_type="source_test",
