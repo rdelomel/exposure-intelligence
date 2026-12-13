@@ -7,17 +7,22 @@ import secrets
 from typing import Protocol
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from workers import asgi, env as worker_env
 
-app = FastAPI(title="Exposure Intelligence", version="0.5.0")
+app = FastAPI(title="Exposure Intelligence", version="0.6.0")
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = RESULT_TTL
 STALE_JOB_AFTER = timedelta(hours=1)
 TOMBSTONE_TTL = timedelta(hours=24)
 MAX_CODE_ATTEMPTS = 5
+LOGIN_CODE_TTL = timedelta(minutes=10)
+LOGIN_CHALLENGES_PER_HOUR = 3
+SESSION_IDLE = timedelta(minutes=30)
+SESSION_ABSOLUTE = timedelta(hours=8)
+SESSION_COOKIE = "__Host-ei_session"
 ALLOWED_KINDS = {"email", "phone", "username", "name"}
 MAX_IDENTIFIERS = 10
 
@@ -81,6 +86,14 @@ class VerificationChallengeRequest(BaseModel):
 
 
 class VerificationCodeRequest(BaseModel):
+    code: str = Field(pattern="^[0-9]{6}$")
+
+
+class LoginChallengeRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class LoginVerifyRequest(BaseModel):
     code: str = Field(pattern="^[0-9]{6}$")
 
 
@@ -231,6 +244,172 @@ async def delete_profile(db, profile_id: str) -> None:
         db.prepare("DELETE FROM identity_identifiers WHERE profile_id = ?").bind(profile_id),
         db.prepare("DELETE FROM identity_profiles WHERE id = ?").bind(profile_id),
     ])
+
+
+# ---------------------------------------------------------------------------------
+# Accounts and sessions (passwordless email code). Step 1 of the auth plan:
+# existing profile/investigation routes are NOT yet restricted to the session owner.
+# ---------------------------------------------------------------------------------
+
+def _keyed(secret: str, purpose: str, value: str) -> str:
+    return hmac.new(secret.encode(), f"{purpose}:{value}".encode(), sha256).hexdigest()
+
+
+def account_fingerprint(secret: str, email: str) -> str:
+    # Separate domain from identifier fingerprints so the two can never be joined.
+    return _keyed(secret, "exposure-intelligence:account-email:v1", email)
+
+
+def session_digest(secret: str, token: str) -> str:
+    return _keyed(secret, "exposure-intelligence:session:v1", token)
+
+
+def login_code_digest(secret: str, challenge_id: str, code: str) -> str:
+    return _keyed(secret, "exposure-intelligence:login-code:v1", f"{challenge_id}:{code}")
+
+
+def require_same_origin(request: Request) -> None:
+    """Reject cross-site browser requests on state-changing auth routes (defence in depth
+    behind SameSite=Strict)."""
+    origin = request.headers.get("origin")
+    if origin and origin.split("://", 1)[-1] != request.headers.get("host", ""):
+        raise HTTPException(status_code=403, detail="Cross-origin request refused")
+
+
+def _secret() -> str:
+    secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
+    if not secret:
+        raise HTTPException(status_code=503, detail="Service configuration incomplete")
+    return secret
+
+
+async def current_session(request: Request):
+    """Dependency: resolve the session cookie to an active session, or 401."""
+    token = request.cookies.get(SESSION_COOKIE)
+    unauthenticated = HTTPException(status_code=401, detail="Authentication required")
+    if not token:
+        raise unauthenticated
+    db, now = d1(), datetime.now(timezone.utc)
+    row = await db.prepare(
+        """SELECT s.id, s.account_id, s.absolute_expires_at FROM sessions s JOIN accounts a ON a.id = s.account_id
+           WHERE s.token_digest = ? AND s.revoked_at IS NULL AND a.status = 'active'
+             AND s.idle_expires_at > ? AND s.absolute_expires_at > ?"""
+    ).bind(session_digest(_secret(), token), now.isoformat(), now.isoformat()).first()
+    if not row:
+        raise unauthenticated
+    idle = min(now + SESSION_IDLE, datetime.fromisoformat(row["absolute_expires_at"]))
+    await db.prepare(
+        "UPDATE sessions SET last_seen_at = ?, idle_expires_at = ? WHERE id = ?"
+    ).bind(now.isoformat(), idle.isoformat(), row["id"]).run()
+    return {"session_id": row["id"], "account_id": row["account_id"]}
+
+
+@app.post("/v1/auth/login-challenges")
+async def create_login_challenge(payload: LoginChallengeRequest, request: Request):
+    """Start a login. The response is identical whether or not a code was issued, so it
+    cannot be used to probe accounts, eligibility or rate-limit state."""
+    require_same_origin(request)
+    secret = _secret()
+    email = normalise_identifier("email", payload.email)
+    fp = account_fingerprint(secret, email)
+    db, now = d1(), datetime.now(timezone.utc)
+    challenge_id = str(uuid4())
+    expires = (now + LOGIN_CODE_TTL).isoformat()
+    response = {
+        "challenge_id": challenge_id,
+        "expires_at": expires,
+        "message": "If this address can receive a code, one has been sent.",
+    }
+    recent = await db.prepare(
+        "SELECT COUNT(*) AS count FROM auth_challenges WHERE email_fingerprint = ? AND created_at >= ?"
+    ).bind(fp, (now - timedelta(hours=1)).isoformat()).first()
+    deliverable = dev_codes_allowed() and email.endswith(".test")  # no real provider yet
+    if recent["count"] >= LOGIN_CHALLENGES_PER_HOUR or not deliverable:
+        return response  # decoy: nothing stored, nothing sent
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    await db.batch([
+        db.prepare(
+            "UPDATE auth_challenges SET consumed_at = ? WHERE email_fingerprint = ? AND consumed_at IS NULL"
+        ).bind(now.isoformat(), fp),
+        db.prepare(
+            """INSERT INTO auth_challenges
+               (id, email_fingerprint, code_digest, attempts, expires_at, created_at)
+               VALUES (?, ?, ?, 0, ?, ?)"""
+        ).bind(challenge_id, fp, login_code_digest(secret, challenge_id, code), expires, now.isoformat()),
+    ])
+    # Development delivery only: no email provider is configured.
+    response["development_code"] = code
+    return response
+
+
+@app.post("/v1/auth/login-challenges/{challenge_id}/verify")
+async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest, request: Request):
+    require_same_origin(request)
+    secret, db = _secret(), d1()
+    now = datetime.now(timezone.utc)
+    bad = HTTPException(status_code=400, detail="Incorrect or expired code")
+    claimed = await db.prepare(
+        """UPDATE auth_challenges SET attempts = attempts + 1
+           WHERE id = ? AND consumed_at IS NULL AND attempts < ? AND expires_at > ?
+           RETURNING email_fingerprint, code_digest, attempts"""
+    ).bind(challenge_id, MAX_CODE_ATTEMPTS, now.isoformat()).first()
+    if not claimed:
+        raise bad  # unknown, expired, used and locked all look the same
+    if not hmac.compare_digest(login_code_digest(secret, challenge_id, payload.code), claimed["code_digest"]):
+        if claimed["attempts"] >= MAX_CODE_ATTEMPTS:
+            await db.prepare(
+                "UPDATE auth_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL"
+            ).bind(now.isoformat(), challenge_id).run()
+        raise bad
+    consumed = await db.prepare(
+        "UPDATE auth_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL RETURNING id"
+    ).bind(now.isoformat(), challenge_id).first()
+    if not consumed:
+        raise bad
+
+    fp = claimed["email_fingerprint"]
+    account = await db.prepare("SELECT id, status FROM accounts WHERE email_fingerprint = ?").bind(fp).first()
+    if account and account["status"] != "active":
+        raise bad
+    if not account:
+        account = {"id": str(uuid4())}
+        await db.prepare(
+            "INSERT OR IGNORE INTO accounts (id, email_fingerprint, status, created_at) VALUES (?, ?, 'active', ?)"
+        ).bind(account["id"], fp, now.isoformat()).run()
+        account = await db.prepare("SELECT id FROM accounts WHERE email_fingerprint = ?").bind(fp).first()
+
+    token = secrets.token_urlsafe(32)
+    absolute = now + SESSION_ABSOLUTE
+    await db.batch([
+        db.prepare("UPDATE accounts SET last_login_at = ? WHERE id = ?").bind(now.isoformat(), account["id"]),
+        db.prepare(
+            """INSERT INTO sessions (id, account_id, token_digest, created_at, last_seen_at,
+                                     idle_expires_at, absolute_expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)"""
+        ).bind(str(uuid4()), account["id"], session_digest(secret, token), now.isoformat(),
+               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat()),
+    ])
+    response = JSONResponse({"status": "authenticated", "account_id": account["id"],
+                             "expires_at": absolute.isoformat()})
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=int(SESSION_ABSOLUTE.total_seconds()),
+        path="/", secure=True, httponly=True, samesite="strict",
+    )
+    return response
+
+
+@app.get("/v1/auth/session")
+async def read_session(session=Depends(current_session)):
+    return {"authenticated": True, "account_id": session["account_id"]}
+
+
+@app.post("/v1/auth/logout")
+async def logout(request: Request, session=Depends(current_session)):
+    require_same_origin(request)
+    await d1().prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now_iso(), session["session_id"]).run()
+    response = JSONResponse({"status": "logged_out"})
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    return response
 
 
 @app.get("/health/live")
@@ -697,6 +876,15 @@ async def expire_results(db):
     ).bind(now_s, (now - STALE_JOB_AFTER).isoformat()).all()
     for row in expired.results:
         await expire_investigation(db, row["id"])
+
+    # 2b. Sessions past absolute expiry or revoked >1h ago; spent or expired login codes.
+    await db.prepare(
+        "DELETE FROM sessions WHERE absolute_expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)"
+    ).bind(now_s, (now - timedelta(hours=1)).isoformat()).run()
+    await db.prepare(
+        # Keep rows for the 1h rate-limit window, even when consumed or superseded.
+        "DELETE FROM auth_challenges WHERE created_at <= ?"
+    ).bind((now - timedelta(hours=1)).isoformat()).run()
 
     # 3. Delete expired identity profiles with everything hanging off them.
     profiles = await db.prepare(

@@ -7,7 +7,7 @@ Any holder of a profile or investigation ID can read or change it. Real identifi
 for monitoring, family consent and paid tiers.
 
 ## Scope (one PR per step, each independently testable)
-1. **Passwordless login.** Email one-time code -> session. Reuses the challenge engine
+1. **Passwordless login. (Implemented in `feature/auth-sessions`; routes are not yet gated.)** Email one-time code -> session. Reuses the challenge engine
    (HMAC digest, 10 min expiry, atomic attempt counter, single use). Session = random
    256-bit token, stored hashed (HMAC) in D1, HttpOnly + Secure + SameSite=Strict cookie,
    idle and absolute expiry, revocable.

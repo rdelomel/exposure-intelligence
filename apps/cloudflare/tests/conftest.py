@@ -90,6 +90,6 @@ def worker(monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    client = TestClient(main.app)
+    client = TestClient(main.app, base_url="https://testserver")
     yield SimpleNamespace(client=client, env=env, db=env.DB, main=main)
     sys.modules.pop("main", None)
