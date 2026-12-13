@@ -116,7 +116,7 @@ def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker
                 }]
             }
     calls = []
-    async def fake_fetch(url, options):
+    async def fake_fetch(url, **options):
         calls.append((url, options))
         return FakeResponse()
     monkeypatch.setattr(worker.main, "fetch", fake_fetch)
@@ -138,5 +138,7 @@ def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker
     # Webz.io requires the token in the query string; it must never be returned to the browser.
     assert "token=test-secret" in calls[0][0]
     assert "test-secret" not in serialised
+    assert calls[0][1]["method"] == "GET"
+    assert calls[0][1]["headers"] == {"Accept": "application/json"}
     assert calls[0][1]["redirect"] == "manual"
     assert calls[0][1]["cache"] == "no-store"
