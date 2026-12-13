@@ -20,7 +20,7 @@ In Cloudflare Dashboard, open **Workers & Pages > exposure-intelligence > Settin
 - Build command: `uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
 - Deploy command: `uv run pywrangler deploy`
 
-The build command applies pending migrations before deployment. The current migration set is `0001` through `0011`. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
+The build command applies pending migrations before deployment. The current migration set is `0001` through `0012`. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
 
 ## Secrets and development variables
 
@@ -89,3 +89,6 @@ Do not add a production environment block pointing at the development D1 databas
 - Profiles and investigations use ephemeral four-hour retention; paid/persistent profile retention is not implemented.
 - The current matcher is synchronous and intended only for small synthetic fixtures.
 - Cloudflare Access is a perimeter control and does not replace application authentication, account authorisation or a privacy/legal review.
+
+
+Migration `0012_source_onboarding_ingestion_quality.sql` adds source discovery candidates, permission assessment records, ingestion run telemetry, source health events, evidence-quality measurements and source-specific retention policy records.
