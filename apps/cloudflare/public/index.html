@@ -28,6 +28,7 @@
     .status h2 { margin:.1rem 0 .5rem; font-size:1.1rem; }
     .finding { margin-top:.8rem; padding:1rem; border:1px solid #8886; border-radius:10px; }
     .finding h3 { margin:0 0 .5rem; text-transform:capitalize; }
+    .finding h3.plain { text-transform:none; }
     .pill { display:inline-block; padding:.12rem .55rem; border-radius:999px; background:#8882; font-size:.85rem; }
     .error { color:#d65b50; }
     .meta { font-size:.9rem; overflow-wrap:anywhere; }
@@ -121,6 +122,55 @@ addButton.addEventListener("click", () => {
   value.focus();
 });
 
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function renderInterpretation(info) {
+  if (!info || (!info.risks.length && !info.accounts.length)) return;
+  result.append(el("h3", "What this means"));
+  if (!info.risks.length) result.append(el("p", "No combined risks found from the matched sources.", "meta muted"));
+  for (const risk of info.risks) {
+    const card = el("article", undefined, "finding");
+    card.append(
+      el("h3", risk.title, "plain"),
+      el("p", "Risk: " + risk.severity + (risk.synthetic ? " \u00b7 synthetic test data" : "")),
+      el("p", risk.explanation),
+      el("p", "Based on: " + risk.basis.join(", ").replaceAll("_", " ") + " \u00b7 from " + risk.sources.join(", "), "meta muted")
+    );
+    result.append(card);
+  }
+  if (info.actions.length) {
+    result.append(el("h3", "Your action plan"));
+    const labels = {1: "Do now", 2: "Within 7 days", 3: "When you can"};
+    for (const action of info.actions) {
+      const card = el("article", undefined, "finding");
+      card.append(el("h3", action.title, "plain"), el("p", labels[action.priority] + (action.synthetic ? " \u00b7 synthetic test data" : ""), "meta"), el("p", action.why));
+      const list = el("ul");
+      for (const step of action.steps) list.append(el("li", step));
+      card.append(list);
+      for (const link of action.links) {
+        if (!link.url.startsWith("https://")) continue;
+        const a = el("a", link.label);
+        a.href = link.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+        const p = el("p", undefined, "meta"); p.append(a); card.append(p);
+      }
+      result.append(card);
+    }
+  }
+  if (info.accounts.length) {
+    result.append(el("h3", "Where your details appeared"));
+    for (const acct of info.accounts) {
+      result.append(el("p", acct.service + (acct.breach_date ? " (" + acct.breach_date + ")" : "") + " \u00b7 " + acct.status + ": " +
+        (acct.data_classes.join(", ").replaceAll("_", " ") || "no data classes reported"), "meta"));
+    }
+  }
+  result.append(el("p", info.methodology + " Guidance reviewed " + info.guidance_reviewed + ".", "meta muted"));
+}
+
 function renderInvestigation(data) {
   result.hidden = false;
   result.replaceChildren();
@@ -178,6 +228,8 @@ function renderInvestigation(data) {
     card.append(remediationHeading, list);
     result.append(card);
   }
+  renderInterpretation(data.interpretation);
+
   const expiry = document.createElement("p");
   expiry.className = "meta muted";
   expiry.textContent = "Investigation ID: " + data.id + " \u00b7 Expires: " + data.expires_at;
