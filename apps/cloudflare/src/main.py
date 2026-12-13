@@ -866,13 +866,15 @@ async def withdraw_identity_relationship(
     ).bind(relationship_id, profile_id, profile_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Relationship not found")
-    await db.batch([
-        db.prepare("DELETE FROM identity_relationship_decisions WHERE relationship_id = ?").bind(relationship_id),
-        db.prepare("DELETE FROM identity_relationships WHERE id = ?").bind(relationship_id),
-    ])
+    withdrawn_at = now_iso()
+    await db.prepare(
+        """UPDATE identity_relationships
+           SET withdrawn_at = ?, updated_at = ?
+           WHERE id = ? AND withdrawn_at IS NULL"""
+    ).bind(withdrawn_at, withdrawn_at, relationship_id).run()
     await audit(db, "relationship_withdrawn", account_id=session["account_id"],
                 object_type="relationship", object_id=relationship_id, detail="user_withdrawn")
-    return {"status": "withdrawn", "id": relationship_id}
+    return {"status": "withdrawn", "id": relationship_id, "withdrawn_at": withdrawn_at}
 
 @app.post("/v1/identity-profiles/{profile_id}/identifiers/{identifier_id}/verification-challenges")
 async def create_verification_challenge(
@@ -1071,6 +1073,7 @@ async def read_identity_profile(profile_id: str, session=Depends(current_session
     relationships = await db.prepare(
         """SELECT r.id, r.relationship_type, r.relationship_status, r.confidence,
                   r.evidence_summary, r.source_reference, r.created_at, r.updated_at,
+                  r.withdrawn_at,
                   a.identifier_kind AS from_identifier_kind,
                   b.identifier_kind AS to_identifier_kind
            FROM identity_relationships r
