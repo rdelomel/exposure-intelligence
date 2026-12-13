@@ -76,3 +76,40 @@ def test_evidence_quality_is_completeness_not_truth_score(worker):
         "date_quality": 0,
         "confidence_calibration_status": "fixture_only",
     }
+
+
+
+def test_source_candidate_submission_is_metadata_only_and_not_approval(worker):
+    ensure_login(worker)
+    response = worker.client.post("/v1/source-candidates", json={
+        "display_name": "Candidate intelligence API",
+        "source_type": "public",
+        "operator_name": "Example operator",
+        "source_url": "https://example.com/api",
+        "discovery_method": "official documentation",
+        "discovery_notes": "Assess API terms, permitted matching, retention and geography.",
+        "proposed_identifier_kinds": ["email"],
+        "proposed_purposes": ["investigation_matching"],
+    })
+    assert response.status_code == 200, response.text
+    candidate_id = response.json()["candidate_id"]
+    assert response.json()["assessment_status"] == "discovered"
+    candidate = worker.client.get("/v1/source-candidates").json()["candidates"][0]
+    assert candidate["candidate_id"] == candidate_id
+    assert candidate["assessment_status"] == "discovered"
+    assert candidate["proposed_identifier_kinds"] == ["email"]
+    assert candidate["submitted_by_account_id"]
+    assert worker.db.conn.execute(
+        "SELECT COUNT(*) FROM source_registry WHERE source_id = ?", (candidate_id,)
+    ).fetchone()[0] == 0
+
+
+def test_source_candidate_rejects_non_https_url(worker):
+    ensure_login(worker)
+    response = worker.client.post("/v1/source-candidates", json={
+        "display_name": "Bad URL candidate",
+        "source_type": "public",
+        "discovery_method": "manual review",
+        "source_url": "http://example.com/data",
+    })
+    assert response.status_code == 422
