@@ -1668,6 +1668,10 @@ async def expire_results(db):
     ).bind((now - RATE_LIMIT_WINDOW).isoformat()).run()
     # 2d. Audit events past retention (no identifiers stored; still time-bound).
     await db.prepare(
+        "DELETE FROM source_test_evidence WHERE expires_at <= ?"
+    ).bind(now_s).run()
+
+    await db.prepare(
         "DELETE FROM audit_events WHERE created_at <= ?"
     ).bind((now - AUDIT_RETENTION).isoformat()).run()
 
