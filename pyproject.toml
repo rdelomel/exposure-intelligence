@@ -9,7 +9,9 @@ dependencies = [
 [dependency-groups]
 dev = [
   "workers-py",
-  "workers-runtime-sdk"
+  "workers-runtime-sdk",
+  "pytest",
+  "httpx"
 ]
 
 # This repository is a Worker application, not an installable Python package.

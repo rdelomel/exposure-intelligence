@@ -7,6 +7,12 @@
     "python_workers"
   ],
   "workers_dev": true,
+  // Declared in code so deploys do not wipe them. A production deployment MUST set
+  // ENVIRONMENT to "production" (and drop the dev flag): dev codes fail closed otherwise.
+  "vars": {
+    "ENVIRONMENT": "development",
+    "ENABLE_DEV_VERIFICATION_CODES": "true"
+  },
   "preview_urls": false,
   "observability": {
     "logs": {

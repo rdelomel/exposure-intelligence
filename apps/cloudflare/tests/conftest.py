@@ -1,0 +1,95 @@
+"""Local harness: runs the Worker's FastAPI app against sqlite instead of Cloudflare D1.
+
+The `workers` module only exists inside the Cloudflare runtime, so it is stubbed here.
+FakeD1 mirrors the D1 calls the app uses: prepare().bind().first()/all()/run(), batch().
+"""
+import sqlite3
+import sys
+import types
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+MIGRATIONS = sorted((ROOT / "apps/cloudflare/migrations").glob("*.sql"))
+SRC = ROOT / "apps/cloudflare/src"
+
+
+class _Result:
+    def __init__(self, rows):
+        self.results = rows
+
+
+class _Statement:
+    def __init__(self, conn, sql):
+        self.conn, self.sql, self.params = conn, sql, ()
+
+    def bind(self, *params):
+        self.params = params
+        return self
+
+    def _rows(self):
+        cur = self.conn.execute(self.sql, self.params)
+        rows = [dict(r) for r in cur.fetchall()]
+        return rows
+
+    async def first(self):
+        rows = self._rows()
+        return rows[0] if rows else None
+
+    async def all(self):
+        return _Result(self._rows())
+
+    async def run(self):
+        self._rows()
+
+
+class FakeD1:
+    def __init__(self):
+        self.conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        for path in MIGRATIONS:
+            self.conn.executescript(path.read_text())
+
+    def prepare(self, sql):
+        return _Statement(self.conn, sql)
+
+    async def batch(self, statements):
+        # D1 batches are transactional: all succeed or none apply.
+        self.conn.execute("BEGIN")
+        try:
+            for st in statements:
+                st._rows()
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def scalar(self, sql, *params):
+        row = self.conn.execute(sql, params).fetchone()
+        return row[0] if row else None
+
+
+@pytest.fixture()
+def worker(monkeypatch):
+    env = SimpleNamespace(
+        DB=FakeD1(),
+        IDENTIFIER_HMAC_KEY="test-secret-test-secret-test-secret-00",
+        ENVIRONMENT="development",
+        ENABLE_DEV_VERIFICATION_CODES="true",
+    )
+    stub = types.ModuleType("workers")
+    stub.env = env
+    stub.asgi = SimpleNamespace(entrypoint=lambda app: type("ASGIEntrypoint", (), {}))
+    monkeypatch.setitem(sys.modules, "workers", stub)
+    monkeypatch.syspath_prepend(str(SRC))
+    sys.modules.pop("main", None)
+    import main  # noqa: WPS433
+
+    from fastapi.testclient import TestClient
+
+    client = TestClient(main.app)
+    yield SimpleNamespace(client=client, env=env, db=env.DB, main=main)
+    sys.modules.pop("main", None)

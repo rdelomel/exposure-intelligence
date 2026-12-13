@@ -130,3 +130,24 @@ The development code response is intentionally a test harness, not a delivery me
 - replace synthetic evidence with source-permitted evidence and an explicit adjudication policy.
 
 Do not use real email addresses, phone numbers or personal identifiers in this development phase.
+
+
+## Environment gate for development codes (v0.5.0)
+
+`ENVIRONMENT` and `ENABLE_DEV_VERIFICATION_CODES` are now declared in `wrangler.jsonc`
+(`vars`) so a deploy cannot silently drop them. Verification codes are only ever returned
+in an API response when **both** `ENVIRONMENT=development` and the flag are set, and only
+for synthetic fixtures. Any production deployment must set `ENVIRONMENT=production` and
+remove the flag; with `ENVIRONMENT` unset the gate fails closed.
+
+If you previously added these variables in the dashboard, remove the dashboard copies:
+the values in `wrangler.jsonc` take over on the next deploy.
+
+## Running the tests locally
+
+```
+uv run --group dev pytest apps/cloudflare/tests
+```
+
+The tests stub the Cloudflare `workers` module and run the app against sqlite using the
+real migrations, so no Cloudflare account or Docker is needed.
