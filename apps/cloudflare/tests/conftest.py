@@ -82,6 +82,9 @@ def worker(monkeypatch):
     )
     stub = types.ModuleType("workers")
     stub.env = env
+    async def _unconfigured_fetch(*args, **kwargs):
+        raise RuntimeError("Worker fetch is not configured in the local test harness")
+    stub.fetch = _unconfigured_fetch
     stub.asgi = SimpleNamespace(entrypoint=lambda app: type("ASGIEntrypoint", (), {}))
     monkeypatch.setitem(sys.modules, "workers", stub)
     monkeypatch.syspath_prepend(str(SRC))
