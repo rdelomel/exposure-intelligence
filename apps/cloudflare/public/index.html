@@ -269,9 +269,21 @@ const verifyButton = document.querySelector("#verify-code");
 const logoutButton = document.querySelector("#logout");
 let challengeId = null;
 
+function apiErrorMessage(data, fallback) {
+  const detail = data?.detail;
+  if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object") {
+    const parts = [detail.message || fallback];
+    if (Number.isInteger(detail.attempts_remaining)) parts.push(detail.attempts_remaining + " diagnostic attempt(s) remaining");
+    if (detail.resets_at) parts.push("Resets " + new Date(detail.resets_at).toLocaleString());
+    return parts.join(" · ");
+  }
+  return fallback;
+}
+
 async function readJson(response) {
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || "Request failed");
+  if (!response.ok) throw new Error(apiErrorMessage(data, "Request failed"));
   return data;
 }
 
@@ -367,7 +379,7 @@ webzForm.addEventListener("submit", async (event) => {
     });
     const data = await response.json().catch(() => ({}));
     if (response.status === 401) throw new Error("Sign in first.");
-    if (!response.ok) throw new Error(data.detail || "Webz.io diagnostic failed");
+    if (!response.ok) throw new Error(apiErrorMessage(data, "Webz.io diagnostic failed"));
     webzOutput.replaceChildren();
     const heading = document.createElement("h3");
     heading.textContent = data.status === "success"
@@ -376,7 +388,7 @@ webzForm.addEventListener("submit", async (event) => {
     const summary = document.createElement("p");
     summary.textContent = data.status === "success"
       ? "HTTP " + data.http_status + " · Exact email · Default 365-day window · Historical index verified: " + data.total_results_verified + " · Requests left: " + data.requests_left
-      : "HTTP " + (data.http_status || "—") + " · " + (data.error_code || "Unknown error");
+      : "HTTP " + (data.http_status || "—") + " · " + (data.error_code || "Unknown error") + (Number.isInteger(data.attempts_remaining) ? " · " + data.attempts_remaining + " local attempt(s) remaining" : "");
     const preview = document.createElement("pre");
     preview.style.whiteSpace = "pre-wrap";
     preview.style.overflowWrap = "anywhere";
