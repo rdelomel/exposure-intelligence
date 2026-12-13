@@ -2,46 +2,39 @@
 
 Privacy-first exposure investigation and monitoring platform, initially focused on Australian users.
 
-> **Status: private Cloudflare MVP.** The current Cloudflare deployment path uses synthetic data only. It does not connect to live breach, dark-web, or commercial intelligence sources.
+> **Status: private Cloudflare development MVP.** The application uses synthetic fixtures only. No live breach, dark-web or commercial intelligence sources are connected, and real email/SMS delivery is not configured.
 
-## Current deployment direction
+## Current architecture
 
-The active deployment path is Cloudflare-native:
-
-- **Runtime/API:** Python 3.13 Worker with FastAPI.
+- **Runtime/API:** Python 3.13 Worker using FastAPI and Cloudflare's ASGI adapter.
 - **Database:** Cloudflare D1 (SQLite-compatible).
 - **Frontend:** Cloudflare Workers Static Assets.
-- **Retention cleanup:** Cron Trigger every five minutes; user-initiated synthetic matching runs immediately in the API request.
-- **Private access:** Cloudflare Access protecting the `workers.dev` hostname.
-- **Source control:** GitHub.
+- **Retention:** four-hour expiry for ephemeral investigations and identity profiles; a five-minute Cron Trigger performs physical cleanup.
+- **Access:** Cloudflare Access protects the private development hostname; application passwordless sessions and account-level object authorisation are also implemented.
+- **Source control/deployment:** GitHub and Cloudflare Workers Builds.
 
-The previous PostgreSQL/SQLAlchemy Docker scaffold remains in the repository as portable development groundwork. The Cloudflare branch uses D1 to avoid an external database and application host.
+The earlier PostgreSQL/SQLAlchemy Docker scaffold remains as portable groundwork. It is not the active Cloudflare deployment path.
 
-## Cloudflare deployment
+## Implemented capabilities
 
-See [docs/cloudflare-deployment.md](docs/cloudflare-deployment.md) for the setup steps.
+- Passwordless email-code sign-in for synthetic `.test` addresses, with single-use challenges and hashed session tokens.
+- Secure `HttpOnly`, `Secure`, `SameSite=Strict` session cookie; idle and absolute expiry; server-side revocation.
+- Account ownership checks for profiles, investigations and their child resources. Foreign objects return 404.
+- Up to 10 identifiers per investigation: email, phone, username and name.
+- Keyed HMAC-SHA-256 fingerprints; raw identifier values are not stored by the application.
+- Explicit identity profiles and user-asserted relationships.
+- Separate identifier-channel ownership from person-level relationship assurance. Verifying control of two channels does **not** establish that they belong to the same person.
+- User withdrawal of a relationship, with an audit event.
+- Atomic D1 fixed-window rate limits, append-only application audit events and expiry cleanup.
+- Synthetic fixtures only: `alice@example.test` and `alice-demo`.
 
-At a high level:
+## Security and privacy boundary
 
-1. Create a D1 database and put its ID in `wrangler.jsonc`.
-2. Apply the D1 migration.
-3. Add the `IDENTIFIER_HMAC_KEY` as a Cloudflare Worker secret.
-4. Deploy with Wrangler or connect the repository to Cloudflare Workers Builds.
-5. Enable Cloudflare Access on the Worker and allow only your email address.
+This is still a development environment, not a public service. Development verification codes are returned only when both `ENVIRONMENT=development` and `ENABLE_DEV_VERIFICATION_CODES=true`, and only for synthetic destinations. The delivery interface fails closed outside that mode.
 
-A `workers.dev` URL is publicly routable by default. It is not private until Cloudflare Access is enabled and correctly configured.
+Do not submit real personal identifiers or process real breach data yet. Before a real-user pilot, complete the production-readiness gates in [docs/production-readiness.md](docs/production-readiness.md), including a privacy impact assessment, source-permission review, production isolation, data-location verification and independent security testing.
 
-## MVP behaviour
-
-- Submit up to 10 email, phone, username or name identifiers in one synthetic investigation.
-- Each submitted value is normalised and converted to a keyed HMAC fingerprint; raw identifiers are not stored by the application.
-- Synthetic matching runs immediately when the user submits an investigation; no queue or polling is needed in this MVP.
-- Source adapters isolate source-specific matching; the current adapter searches fictional fixtures only.
-- Findings carry source provenance, match confidence, severity and remediation separately.
-- Identifiers submitted together are grouped for one investigation, not assumed to belong to the same person.
-- Completed free results expire four hours after processing; Cron performs physical cleanup every five minutes.
-- Findings are deleted on expiry; retrieval also checks expiry.
-- The only positive fixtures are `alice@example.test` and `alice-demo`.
+Never collect or store passwords, session cookies, access tokens or whole stolen datasets. Public or Tor accessibility does not itself grant permission to collect, process, retain or republish personal information.
 
 ## Repository layout
 
@@ -52,23 +45,27 @@ apps/
     src/main.py        Cloudflare FastAPI Worker and D1 lifecycle
     public/            Static MVP interface
     migrations/        D1 SQL migrations
-  web/                 Frontend implementation notes
+    tests/             SQLite-backed tests using the real migrations
 workers/
-  intelligence/        Background processing boundary
+  intelligence/        Future background-processing boundary
 docs/
-  cloudflare-deployment.md
   architecture.md
+  cloudflare-deployment.md
   data-classification.md
+  next-feature-plan.md
+  production-readiness.md
   retention-policy.md
   security-baseline.md
-wrangler.jsonc         Cloudflare Workers deployment configuration
-pyproject.toml         Cloudflare Python Worker dependencies
+wrangler.jsonc         Cloudflare Workers configuration
+pyproject.toml         Python Worker dependencies
 ```
 
-## Security and privacy boundary
+## Tests
 
-This remains a synthetic-only development environment. The endpoints do not yet implement user authentication, identifier ownership verification, per-user authorisation, billing, or real source adapters. Cloudflare Access protects the development application perimeter; it does not replace application-level authentication and authorisation required for a public service.
+Run from a Python 3.13 environment with `uv`:
 
-Do not submit real personal identifiers or process real breach data until source permissions, a privacy impact assessment, threat modelling, ownership verification, application-level authorisation, deletion controls and independent security review are complete.
+```bash
+uv run --group dev pytest apps/cloudflare/tests
+```
 
-Never store passwords, session cookies, authentication tokens or entire stolen datasets. Public availability of a dataset does not itself grant permission to collect, process, retain or republish it.
+The test harness stubs the Cloudflare `workers` module and runs the FastAPI application against SQLite using the repository's actual D1 migration files. It does not replace a deployed Cloudflare smoke test.
