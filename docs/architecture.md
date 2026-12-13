@@ -36,6 +36,7 @@ The active Cloudflare deployment uses D1 (SQLite-compatible), not PostgreSQL. Th
 - Person-level relationships require separate evidence. Two individually controlled channels do not prove a common person.
 - Relationship states are explicit: user asserted, evidence supported, inferred, verified or rejected. The current MVP only records user assertions; it does not perform person-level adjudication.
 - Match confidence, relationship confidence and risk severity are separate concepts.
+- Source permission status, adapter connectivity and eligibility are separate; only the enabled synthetic fixture source can currently run.
 
 ## Investigation flow
 
