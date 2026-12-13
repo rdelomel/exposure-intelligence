@@ -20,7 +20,7 @@ In Cloudflare Dashboard, open **Workers & Pages > exposure-intelligence > Settin
 - Build command: `uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
 - Deploy command: `uv run pywrangler deploy`
 
-The build command applies pending migrations before deployment. The current migration set is `0001` through `0009`. Migration `0009` also reclassifies any legacy relationship that had been marked verified solely because both channels passed ownership challenges. Do not manually replay migrations that Cloudflare has already recorded.
+The build command applies pending migrations before deployment. The current migration set is `0001` through `0010`. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
 
 ## Secrets and development variables
 
