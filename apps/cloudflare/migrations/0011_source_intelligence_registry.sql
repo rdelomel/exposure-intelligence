@@ -70,9 +70,9 @@ INSERT INTO source_registry (
     '["development_testing","quality_assurance","investigation_matching"]',
     'Bundled fictional test fixtures; no external collection.',
     'Original synthetic test data; contains no real breach information.',
-    'https://example.invalid/synthetic-fixtures-terms',
-    'https://example.invalid/synthetic-fixtures',
-    'Not applicable', 'Cloudflare D1 configured region',
+    NULL,
+    NULL,
+    'Not applicable', 'Bundled with Worker deployment; no external source collection',
     'No external data collected. Findings inherit the four-hour ephemeral investigation TTL.',
     '{display_name} · synthetic test fixture · {source_reference}',
     '2026-12-13T00:00:00+00:00', '2099-12-31T00:00:00+00:00',
@@ -85,7 +85,7 @@ INSERT INTO source_review_events (
 ) VALUES (
     'source-review-synthetic-fixtures-v1', 'synthetic-fixtures', 'metadata_updated',
     'system-bootstrap', 'Original synthetic test data; no external source or personal data.',
-    'https://example.invalid/synthetic-fixtures-terms',
+    NULL,
     'Bootstrap record. This is not an approval for any external source.',
     '2026-12-13T00:00:00+00:00', '2099-12-31T00:00:00+00:00'
 );
