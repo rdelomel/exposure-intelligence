@@ -106,6 +106,17 @@ class LoginVerifyRequest(BaseModel):
     code: str = Field(pattern="^[0-9]{6}$")
 
 
+class SourceCandidateRequest(BaseModel):
+    display_name: str = Field(min_length=2, max_length=120)
+    source_type: str = Field(pattern="^(public|commercial|community|user_reported|dark_web)$")
+    operator_name: str = Field(default="", max_length=120)
+    source_url: str = Field(default="", max_length=500)
+    discovery_method: str = Field(min_length=3, max_length=80)
+    discovery_notes: str = Field(default="", max_length=1000)
+    proposed_identifier_kinds: list[str] = Field(default_factory=list, max_length=4)
+    proposed_purposes: list[str] = Field(default_factory=list, max_length=5)
+
+
 class SourceAdapter(Protocol):
     source_id: str
     source_type: str
@@ -683,6 +694,44 @@ def validate_adapter_match(match: dict) -> bool:
     # Never persist credential material or arbitrary adapter fields.
     forbidden = {"password", "credential", "cookie", "session", "token", "raw_record", "dump"}
     return not any(str(key).casefold() in forbidden for key in match)
+
+
+@app.post("/v1/source-candidates")
+async def submit_source_candidate(
+    payload: SourceCandidateRequest, request: Request, session=Depends(current_session)
+):
+    """Submit a metadata-only source suggestion; this does not approve or query it."""
+    require_same_origin(request)
+    allowed_kinds = {"email", "phone", "username", "name"}
+    allowed_purposes = {"investigation_matching", "development_testing", "quality_assurance", "monitoring"}
+    if any(kind not in allowed_kinds for kind in payload.proposed_identifier_kinds):
+        raise HTTPException(status_code=422, detail="Unsupported proposed identifier kind")
+    if any(purpose not in allowed_purposes for purpose in payload.proposed_purposes):
+        raise HTTPException(status_code=422, detail="Unsupported proposed purpose")
+    if payload.source_url:
+        parsed = urlsplit(payload.source_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise HTTPException(status_code=422, detail="Source URL must be an HTTPS URL")
+    candidate_id, created_at = str(uuid4()), now_iso()
+    await d1().prepare(
+        """INSERT INTO source_candidates
+           (candidate_id, display_name, source_type, operator_name, source_url,
+            discovery_method, discovery_notes, assessment_status,
+            proposed_identifier_kinds_json, proposed_purposes_json,
+            created_at, updated_at, submitted_by_account_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?, ?, ?, ?)"""
+    ).bind(
+        candidate_id, payload.display_name.strip(), payload.source_type,
+        payload.operator_name.strip() or None, payload.source_url.strip() or None,
+        payload.discovery_method.strip(), payload.discovery_notes.strip(),
+        json.dumps(sorted(set(payload.proposed_identifier_kinds))),
+        json.dumps(sorted(set(payload.proposed_purposes))),
+        created_at, created_at, session["account_id"],
+    ).run()
+    await audit(d1(), "source_candidate_submitted", account_id=session["account_id"],
+                object_type="source_candidate", object_id=candidate_id,
+                detail="metadata_only")
+    return {"candidate_id": candidate_id, "assessment_status": "discovered", "created_at": created_at}
 
 
 @app.get("/v1/source-candidates")
