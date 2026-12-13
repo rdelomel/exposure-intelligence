@@ -647,6 +647,83 @@ async def ready(request: Request):
         raise HTTPException(status_code=503, detail="Database unavailable")
 
 
+def assess_evidence_quality(match: dict) -> dict:
+    """Deterministic completeness checks, not a claim that evidence is true."""
+    evidence_fields = ("exposure_type", "summary", "confidence", "severity")
+    provenance_fields = ("source_reference",)
+    date_present = bool(match.get("breach_date"))
+    evidence = round(100 * sum(bool(match.get(k) is not None and match.get(k) != "") for k in evidence_fields) / len(evidence_fields))
+    provenance = round(100 * sum(bool(match.get(k)) for k in provenance_fields) / len(provenance_fields))
+    return {
+        "evidence_completeness": evidence,
+        "provenance_completeness": provenance,
+        "date_quality": 100 if date_present else 0,
+        # Confidence values are not statistically calibrated for the synthetic fixture.
+        "confidence_calibration_status": "fixture_only" if match.get("source_type") == "synthetic" else "uncalibrated",
+    }
+
+
+def validate_adapter_match(match: dict) -> bool:
+    """Reject malformed or over-broad adapter payloads before persistence."""
+    if not isinstance(match, dict):
+        return False
+    required = ("exposure_type", "summary", "confidence", "severity", "source_reference", "remediation")
+    if any(key not in match for key in required):
+        return False
+    if not isinstance(match["confidence"], int) or not 0 <= match["confidence"] <= 100:
+        return False
+    if match["severity"] not in {"low", "medium", "high", "critical"}:
+        return False
+    if not isinstance(match["summary"], str) or len(match["summary"]) > 1000:
+        return False
+    if not isinstance(match["source_reference"], str) or len(match["source_reference"]) > 256:
+        return False
+    if not isinstance(match["remediation"], list) or len(match["remediation"]) > 10:
+        return False
+    # Never persist credential material or arbitrary adapter fields.
+    forbidden = {"password", "credential", "cookie", "session", "token", "raw_record", "dump"}
+    return not any(str(key).casefold() in forbidden for key in match)
+
+
+@app.get("/v1/source-candidates")
+async def list_source_candidates(session=Depends(current_session)):
+    rows = await d1().prepare(
+        """SELECT candidate_id, display_name, source_type, operator_name, source_url,
+                  discovery_method, discovery_notes, assessment_status,
+                  proposed_identifier_kinds_json, proposed_purposes_json, created_at, updated_at
+           FROM source_candidates ORDER BY created_at DESC"""
+    ).all()
+    candidates = []
+    for row in rows.results:
+        item = dict(row)
+        item["proposed_identifier_kinds"] = json.loads(item.pop("proposed_identifier_kinds_json") or "[]")
+        item["proposed_purposes"] = json.loads(item.pop("proposed_purposes_json") or "[]")
+        candidates.append(item)
+    return {"candidates": candidates, "count": len(candidates)}
+
+
+@app.get("/v1/sources/operations")
+async def source_operations(session=Depends(current_session)):
+    db = d1()
+    rows = await db.prepare(
+        """SELECT s.source_id, s.display_name, s.permission_status, s.enabled,
+                  (SELECT status FROM source_health_events h WHERE h.source_id=s.source_id
+                   ORDER BY observed_at DESC LIMIT 1) AS latest_health,
+                  (SELECT observed_at FROM source_health_events h WHERE h.source_id=s.source_id
+                   ORDER BY observed_at DESC LIMIT 1) AS last_health_at,
+                  (SELECT status FROM source_ingestion_runs r WHERE r.source_id=s.source_id
+                   ORDER BY started_at DESC LIMIT 1) AS latest_run_status,
+                  (SELECT completed_at FROM source_ingestion_runs r WHERE r.source_id=s.source_id
+                   ORDER BY started_at DESC LIMIT 1) AS last_run_at,
+                  (SELECT AVG(evidence_completeness) FROM source_evidence_quality q
+                   WHERE q.source_id=s.source_id) AS avg_evidence_completeness,
+                  (SELECT AVG(provenance_completeness) FROM source_evidence_quality q
+                   WHERE q.source_id=s.source_id) AS avg_provenance_completeness
+           FROM source_registry s ORDER BY s.display_name"""
+    ).all()
+    return {"sources": [dict(row) for row in rows.results], "count": len(rows.results)}
+
+
 @app.get("/v1/sources")
 async def list_sources(session=Depends(current_session)):
     """Return the account-visible source catalogue, not raw source records or credentials."""
@@ -762,17 +839,66 @@ async def create_investigation(
                 registry = await eligible_source(db, adapter, item["kind"])
                 if not registry:
                     continue
-                for match in await adapter.search(item["kind"], item["fingerprint"], secret):
-                    item["matched"] = True
-                    findings.append({
-                        **match,
-                        # Registry is authoritative for source identity and classification.
-                        "source_id": registry["source_id"],
-                        "source_name": registry["display_name"],
-                        "source_type": registry["source_type"],
-                        "matched_identifier_id": item["id"],
-                        "matched_identifier_kind": item["kind"],
-                    })
+                run_id, run_started = str(uuid4()), now_iso()
+                await db.prepare(
+                    """INSERT INTO source_ingestion_runs
+                       (run_id, source_id, started_at, status, trigger_type)
+                       VALUES (?, ?, ?, 'running', 'investigation')"""
+                ).bind(run_id, registry["source_id"], run_started).run()
+                started_clock = datetime.now(timezone.utc)
+                try:
+                    matches = await adapter.search(item["kind"], item["fingerprint"], secret)
+                    accepted = []
+                    for match in matches:
+                        if not validate_adapter_match(match):
+                            continue
+                        accepted.append(match)
+                    duration_ms = int((datetime.now(timezone.utc) - started_clock).total_seconds() * 1000)
+                    run_status = "succeeded" if len(accepted) == len(matches) else "partial"
+                    await db.prepare(
+                        """UPDATE source_ingestion_runs SET completed_at=?, status=?,
+                           records_examined=?, matches_returned=?, matches_accepted=?, duration_ms=?
+                           WHERE run_id=?"""
+                    ).bind(now_iso(), run_status, 1, len(matches), len(accepted), duration_ms, run_id).run()
+                    await db.prepare(
+                        """INSERT INTO source_health_events
+                           (event_id, source_id, status, check_type, detail_code, observed_at, latency_ms)
+                           VALUES (?, ?, 'healthy', 'ingestion', ?, ?, ?)"""
+                    ).bind(str(uuid4()), registry["source_id"], run_status, now_iso(), duration_ms).run()
+                    for match in accepted:
+                        quality = assess_evidence_quality({**match, "source_type": registry["source_type"]})
+                        await db.prepare(
+                            """INSERT INTO source_evidence_quality
+                               (quality_id, source_id, run_id, evidence_completeness,
+                                provenance_completeness, date_quality,
+                                confidence_calibration_status, assessed_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
+                        ).bind(
+                            str(uuid4()), registry["source_id"], run_id,
+                            quality["evidence_completeness"], quality["provenance_completeness"],
+                            quality["date_quality"], quality["confidence_calibration_status"], now_iso()
+                        ).run()
+                        item["matched"] = True
+                        findings.append({
+                            **match,
+                            "source_id": registry["source_id"],
+                            "source_name": registry["display_name"],
+                            "source_type": registry["source_type"],
+                            "matched_identifier_id": item["id"],
+                            "matched_identifier_kind": item["kind"],
+                        })
+                except Exception as source_error:
+                    duration_ms = int((datetime.now(timezone.utc) - started_clock).total_seconds() * 1000)
+                    await db.prepare(
+                        """UPDATE source_ingestion_runs SET completed_at=?, status='failed',
+                           error_class=?, duration_ms=? WHERE run_id=?"""
+                    ).bind(now_iso(), type(source_error).__name__[:80], duration_ms, run_id).run()
+                    await db.prepare(
+                        """INSERT INTO source_health_events
+                           (event_id, source_id, status, check_type, detail_code, observed_at, latency_ms)
+                           VALUES (?, ?, 'unavailable', 'ingestion', 'adapter_error', ?, ?)"""
+                    ).bind(str(uuid4()), registry["source_id"], now_iso(), duration_ms).run()
+                    print(f"source adapter failed: {registry['source_id']}:{type(source_error).__name__}")
 
         completed = now_iso()
         for finding in findings:
