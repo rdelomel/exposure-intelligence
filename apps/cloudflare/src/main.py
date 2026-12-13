@@ -40,7 +40,7 @@ MAX_IDENTIFIERS = 10
 SYNTHETIC_RECORDS = [
     {
         "kind": "email", "value": "alice@example.test",
-        "source_id": "synthetic-fixture-001",
+        "source_id": "synthetic-fixtures",
         "source_name": "Exposure Intelligence synthetic fixture",
         "source_type": "synthetic", "source_reference": "fixture:email-alice-001",
         "exposure_type": "synthetic_test_exposure", "confidence": 99, "severity": "high",
@@ -53,7 +53,7 @@ SYNTHETIC_RECORDS = [
     },
     {
         "kind": "username", "value": "alice-demo",
-        "source_id": "synthetic-fixture-002",
+        "source_id": "synthetic-fixtures",
         "source_name": "Exposure Intelligence synthetic fixture",
         "source_type": "synthetic", "source_reference": "fixture:username-alice-002",
         "exposure_type": "synthetic_test_exposure", "confidence": 95, "severity": "low",
@@ -108,6 +108,7 @@ class LoginVerifyRequest(BaseModel):
 
 class SourceAdapter(Protocol):
     source_id: str
+    source_type: str
 
     async def search(self, kind: str, identifier_fingerprint: str, secret: str) -> list[dict]:
         """Return only permitted, minimal match evidence for one identifier."""
@@ -147,6 +148,7 @@ def fingerprint(kind: str, value: str, secret: str) -> str:
 
 class SyntheticFixtureAdapter:
     source_id = "synthetic-fixtures"
+    source_type = "synthetic"
 
     async def search(self, kind: str, identifier_fingerprint: str, secret: str) -> list[dict]:
         matches = []
@@ -162,6 +164,40 @@ class SyntheticFixtureAdapter:
 
 
 SOURCE_ADAPTERS: list[SourceAdapter] = [SyntheticFixtureAdapter()]
+
+
+async def eligible_source(db, adapter: SourceAdapter, identifier_kind: str):
+    """Return registry metadata only when the source is currently authorised to run.
+
+    Synthetic fixtures use the explicit synthetic_only state. Every future external
+    adapter must be approved, enabled, in-date, and have a documented permission basis
+    and terms URL. Unknown or stale sources fail closed.
+    """
+    row = await db.prepare(
+        """SELECT * FROM source_registry
+           WHERE source_id = ? AND enabled = 1"""
+    ).bind(adapter.source_id).first()
+    if not row or row["source_type"] != adapter.source_type:
+        return None
+    try:
+        supported = json.loads(row["supported_identifier_kinds_json"] or "[]")
+        purposes = json.loads(row["permitted_purposes_json"] or "[]")
+    except (TypeError, ValueError):
+        return None
+    if identifier_kind not in supported or "investigation_matching" not in purposes:
+        return None
+    if adapter.source_type == "synthetic":
+        return row if row["permission_status"] == "synthetic_only" else None
+    if row["permission_status"] != "approved":
+        return None
+    if not row["permission_basis"] or not row["terms_url"] or not row["last_reviewed_at"] or not row["review_due_at"]:
+        return None
+    try:
+        if datetime.fromisoformat(row["review_due_at"].replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+            return None
+    except (TypeError, ValueError):
+        return None
+    return row
 
 
 def d1():
@@ -611,6 +647,35 @@ async def ready(request: Request):
         raise HTTPException(status_code=503, detail="Database unavailable")
 
 
+@app.get("/v1/sources")
+async def list_sources(session=Depends(current_session)):
+    """Return the account-visible source catalogue, not raw source records or credentials."""
+    rows = await d1().prepare(
+        """SELECT source_id, display_name, source_type, operator_name, description,
+                  permission_status, enabled, supported_identifier_kinds_json,
+                  permitted_purposes_json, collection_method, permission_basis,
+                  terms_url, source_url, geographic_scope, data_location,
+                  retention_policy, attribution_template, last_reviewed_at, review_due_at
+           FROM source_registry ORDER BY source_type, display_name"""
+    ).all()
+    result = []
+    for row in rows.results:
+        item = dict(row)
+        item["enabled"] = bool(item["enabled"])
+        item["supported_identifier_kinds"] = json.loads(item.pop("supported_identifier_kinds_json") or "[]")
+        item["permitted_purposes"] = json.loads(item.pop("permitted_purposes_json") or "[]")
+        item["currently_eligible"] = bool(item["enabled"] and (
+            item["permission_status"] == "synthetic_only" or (
+                item["permission_status"] == "approved" and item["review_due_at"] and
+                datetime.fromisoformat(item["review_due_at"].replace("Z", "+00:00")) > datetime.now(timezone.utc)
+            )
+        ))
+        result.append(item)
+    return {"sources": result, "count": len(result), "live_sources_connected": any(
+        item["currently_eligible"] and item["source_type"] != "synthetic" for item in result
+    )}
+
+
 @app.post("/v1/investigations")
 async def create_investigation(
     payload: InvestigationRequest, request: Request, session=Depends(current_session)
@@ -678,10 +743,17 @@ async def create_investigation(
     try:
         for item in identifiers:
             for adapter in SOURCE_ADAPTERS:
+                registry = await eligible_source(db, adapter, item["kind"])
+                if not registry:
+                    continue
                 for match in await adapter.search(item["kind"], item["fingerprint"], secret):
                     item["matched"] = True
                     findings.append({
                         **match,
+                        # Registry is authoritative for source identity and classification.
+                        "source_id": registry["source_id"],
+                        "source_name": registry["display_name"],
+                        "source_type": registry["source_type"],
                         "matched_identifier_id": item["id"],
                         "matched_identifier_kind": item["kind"],
                     })
