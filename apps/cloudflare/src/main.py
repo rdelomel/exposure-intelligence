@@ -922,8 +922,10 @@ async def test_webz_connector(
         "duration_ms": int((datetime.now(timezone.utc) - started).total_seconds() * 1000),
         "preview": previews,
         "preview_limit": 10,
-        "persisted": False,
-        "notice": "Credential values, email addresses, device identifiers and raw source records are deliberately excluded. No findings were stored.",
+        "persisted": bool(evidence_statements),
+        "evidence_ingested": len(evidence_statements),
+        "evidence_expires_at": expires_at if evidence_statements else None,
+        "notice": "Only pseudonymous source metadata and controlled data categories were stored for four hours. Credential values, email addresses, device identifiers and raw source records were not stored.",
     }
 
 
