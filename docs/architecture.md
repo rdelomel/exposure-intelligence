@@ -1,66 +1,74 @@
 # Architecture
 
-## Logical view
+## Current deployed MVP
 
 ```text
-User
+Browser
   |
   v
-Cloudflare DNS / WAF / edge
-  |
-  +--> Cloudflare Pages (frontend)
+Cloudflare Access (private development perimeter)
   |
   v
-Container-hosted Python FastAPI
+Cloudflare Worker
+  |-- Python 3.13 + FastAPI (ASGI)
+  |-- Passwordless sessions and account-level authorisation
+  |-- CSRF/origin checks, rate limits and audit events
+  |-- Synchronous synthetic source adapter
+  |-- Workers Static Assets (UI)
   |
-  +--> PostgreSQL (system of record)
-  |
-  +--> PostgreSQL-backed job queue (initial approach)
-             |
-             v
-       Python intelligence worker
-             |
-             +--> approved source adapters
+  v
+Cloudflare D1
+  |-- Accounts and hashed sessions
+  |-- Identity profiles and identifier fingerprints
+  |-- Investigations and minimal synthetic findings
+  |-- Relationship decision history
+  |-- Rate-limit buckets and audit events
 ```
 
-## Components
+The active Cloudflare deployment uses D1 (SQLite-compatible), not PostgreSQL. The earlier PostgreSQL/SQLAlchemy container scaffold remains in the repository as portable groundwork, but it is not part of the deployed runtime.
 
-- **Cloudflare:** DNS, edge protection, WAF and static frontend hosting.
-- **FastAPI:** request validation, identity/session controls, investigation lifecycle and API authorisation.
-- **PostgreSQL:** users, verified identifiers, investigation state, source registry, minimal findings, subscriptions and audit events.
-- **Worker:** asynchronous parsing, matching, scheduled monitoring and expiry.
-- **GitHub:** source control and review workflow.
+## Identity and evidence boundaries
 
-Use a portable container for the Python API and worker. Do not force long-running parsing into Cloudflare Workers. Confirm data-processing regions, subprocessors and contractual terms for every hosting provider before production use; do not assume Australian data residency.
+- An account is the authenticated customer identity.
+- A profile is a user-managed grouping of identifiers; it is not proof that those identifiers belong to one natural person.
+- An identifier is represented by type and keyed HMAC fingerprint. Raw submitted values are not persisted.
+- Ownership verification demonstrates control of a supported channel at a point in time.
+- Person-level relationships require separate evidence. Two individually controlled channels do not prove a common person.
+- Relationship states are explicit: user asserted, evidence supported, inferred, verified or rejected. The current MVP only records user assertions; it does not perform person-level adjudication.
+- Match confidence, relationship confidence and risk severity are separate concepts.
 
-## Data flow
+## Investigation flow
 
-1. User submits an identifier and completes ownership verification where applicable.
-2. API applies rate limits, anti-enumeration controls and authorisation.
-3. API creates an investigation and queues work.
-4. Worker checks source permission metadata and processes approved sources.
-5. Matching is performed transiently where feasible.
-6. Only minimum permitted evidence is stored with provenance and confidence.
-7. Results are presented with remediation guidance.
-8. Free results expire automatically; paid retention follows a documented subscription policy.
+1. Browser authenticates through a passwordless development challenge.
+2. API resolves the session and scopes the operation to its account.
+3. API validates the same-origin request and applies rate limits.
+4. Identifiers are normalised and converted to keyed HMAC fingerprints.
+5. The synthetic fixture adapter checks each identifier transiently.
+6. Only minimal fixture findings and provenance are stored.
+7. The result is returned with confidence, severity, provenance and remediation separately.
+8. Four-hour expiry is enforced on retrieval and by the scheduled cleanup process.
 
-## Key design choices
+## Security controls
 
-- PostgreSQL-backed queue first; introduce Redis only when measured throughput justifies it.
-- HMAC-SHA-256 fingerprints for identifier lookup, using a secret held outside the database. Use domain separation and plan controlled key rotation.
-- Separate risk severity from match confidence.
-- Model a person separately from identifiers and relationships. Email/phone ownership can be verified; a name or username alone is not proof of identity.
-- Keep source adapters isolated so source-specific terms and retention constraints are enforceable.
+- Random session tokens are stored only as keyed digests; cookies are Secure, HttpOnly and SameSite=Strict.
+- Object-level access checks are applied to profiles, investigations and child resources.
+- All state-changing browser routes require an exact same-origin Origin header.
+- D1 rate limits use conditional atomic UPSERTs.
+- Audit events exclude raw identifiers, verification codes, credentials and finding content.
+- Development verification-code exposure is explicitly gated and restricted to synthetic destinations.
+- Cloudflare Access remains enabled for the private development hostname.
+
+## Future production architecture
+
+Do not add live sources to the current Worker. A future production design must first establish data residency, legal source permissions, APP/privacy controls, provider contracts and independent security assurance.
+
+Long-running parsing and large-scale matching should run in a separately operated processing service. Keep the Worker responsible for request validation, identity/session controls, orchestration and small bounded tasks. Source adapters must enforce source-specific collection, retention, attribution and display constraints.
 
 ## Deferred
 
-No Kubernetes, OpenSearch, paid AI service, commercial intelligence feed or bulk dataset warehouse in the initial MVP.
-
-
-## Phase 2: multi-identifier intelligence engine
-
-The Cloudflare MVP runs a synchronous synthetic investigation through a source-adapter boundary. A request may include up to 10 identifiers. Values are normalised and HMAC-fingerprinted; raw values are not persisted.
-
-Each submitted identifier is represented separately in `investigation_identifiers`. Findings retain a reference to the matched identifier and minimal source provenance. Submitting identifiers together is an investigation convenience only; it does not establish identity ownership or a relationship between those identifiers.
-
-The initial `SyntheticFixtureAdapter` is the only enabled adapter. A future adapter must pass the source-permission gate documented in `security-baseline.md` before it can be enabled.
+- Real breach, dark-web or commercial source adapters.
+- Real email/SMS delivery.
+- Persistent paid profiles and monitoring subscriptions.
+- Billing and advertising.
+- Large-scale streaming matching and bulk dataset storage.
+- Production database and Worker environment.
