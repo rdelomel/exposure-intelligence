@@ -26,10 +26,12 @@
       "invocation_logs": false,
       "persist": true
     },
+    // Webz.io authenticates via a query-string token; disable persisted traces so
+    // outbound request URLs cannot be retained in trace telemetry during evaluation.
     "traces": {
-      "enabled": true,
-      "head_sampling_rate": 0.1,
-      "persist": true
+      "enabled": false,
+      "head_sampling_rate": 0,
+      "persist": false
     },
     "diagnostics": {
       "enabled": true
