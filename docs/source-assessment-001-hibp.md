@@ -2,9 +2,22 @@
 
 Status: **recommendation, not approval.** Prepared 2026-12-13 from public documentation only. No provider has been contacted, no real identifier has been sent anywhere, and nothing here is legal advice. The decision, and the sign-off the source framework requires, stay with the founder after privacy/legal review.
 
+## Revised framing (founder feedback, 2026-12-13)
+
+The product is not a second HIBP. Its value is real, personal data points about the user and what to do about them: which of *their* accounts, credentials, sessions, phone numbers and personal details are exposed, and where. HIBP only knows "this email was in breach X". That makes HIBP the **commodity baseline layer**, not the core, and its "similar service" clause (below) is a reason not to build the core on it.
+
+Where the differentiated data points come from, in order of how soon they are usable:
+
+1. **Licensed identity-intelligence feeds** (infostealer, credential, session and PII exposure, with phone/username/name linkage). The only lawful route to dark-web-derived data for a startup is a contract with a provider that already holds it. Shown to the user as redacted signals ("credentials for service X appeared in an infostealer log dated Y; device likely infected"), never as passwords or records. See the RFI below.
+2. **Australian breach disclosures matched to the user's own services.** OAIC notifications, regulator and company notices (for example large Australian incidents) cross-referenced with services the user says they use. Public, citable, no stolen data handled.
+3. **User-consented first-party data.** With explicit consent the user can connect their own mailbox to discover which services hold their data (signup and receipt emails), then match those to known breaches. High value, but needs OAuth verification and a heavier security review. Later phase.
+4. **Other public footprint checks on the verified user's own identifiers.** Each needs its own terms review. No scraping.
+
+Not an option: running our own dark-web collection. Handling stolen data directly carries legal exposure (Privacy Act, Criminal Code identification-information offences) that a licence from an existing holder does not.
+
 ## Recommendation
 
-Start with **Have I Been Pwned (HIBP)**, narrowly scoped:
+Use **Have I Been Pwned (HIBP)** as the first, baseline adapter, narrowly scoped:
 
 - email identifiers only, and only emails whose ownership the user has already verified in this app;
 - on-demand lookups triggered by the user, never bulk or scheduled;
@@ -13,7 +26,26 @@ Start with **Have I Been Pwned (HIBP)**, narrowly scoped:
 
 Build and test the adapter against HIBP's **test key** and test addresses before buying anything. Do not build it until the written clarification in "Questions for HIBP" comes back.
 
-Defer SpyCloud, Constella and similar commercial feeds to a second assessment. Exclude the gray-market "breach search" sites outright.
+Run the commercial-provider RFI in parallel, because that is where the real product value is. Exclude the gray-market "breach search" sites outright.
+
+## RFI for commercial identity-intelligence providers (SpyCloud, Constella, Flare, Hudson Rock, Recorded Future and others)
+
+Send the same questions to each and compare the written answers:
+
+1. Consumer-facing rights: may results about an individual be shown to that individual in a free, ad-supported service? Any white-label, attribution or branding conditions?
+2. Lookup keys: email, phone (Australian numbers), username, name. Which, and how are matches scored?
+3. Response fields: can we receive a redacted signal (exposure type, domain, date, device-infection flag) with no plaintext passwords, cookies or tokens?
+4. Australian coverage and freshness: share of Australian identities, median age of infostealer data, update cadence.
+5. Provenance: how is the data obtained, and what is the legal basis they rely on? Will they warrant it in the contract?
+6. Retention: may we cache results for four hours? May we store monitoring state for paid users, and for how long?
+7. Pricing: per lookup and per monitored identity, minimum commitment, overage, sandbox or pilot terms.
+8. Data location, sub-processors, DPA, and breach-notification obligations in both directions.
+9. Correction and takedown: how do users dispute a finding, and how fast are removals propagated?
+10. False-positive rate and any labelled-data evaluation we can run in a sandbox.
+
+## Why start with HIBP at all
+
+It is cheap, Australian-operated, well documented, has a test key, and exercises the whole external-adapter path (verification gate, timeouts, budgets, attribution, retention) with the least legal risk, so the same controls are ready when a commercial feed is approved.
 
 ## Why HIBP first
 
