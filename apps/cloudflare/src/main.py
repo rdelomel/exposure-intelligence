@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from workers import asgi, env as worker_env
+from risk_interpretation import interpret, normalise_data_classes
 
 app = FastAPI(title="Exposure Intelligence", version="0.8.0")
 RESULT_TTL = timedelta(hours=4)
@@ -46,6 +47,7 @@ SYNTHETIC_RECORDS = [
         "exposure_type": "synthetic_test_exposure", "confidence": 99, "severity": "high",
         "summary": "Synthetic fixture match only; this is not a real breach record.",
         "breach_date": None,
+        "data_classes": ["email_address", "password", "phone_number", "date_of_birth"],
         "remediation": [
             "This is a fictional test result; no account action is required.",
             "In a live investigation, independently verify the source and affected service before taking action.",
@@ -59,6 +61,7 @@ SYNTHETIC_RECORDS = [
         "exposure_type": "synthetic_test_exposure", "confidence": 95, "severity": "low",
         "summary": "Synthetic fixture match only; this is not a real breach record.",
         "breach_date": None,
+        "data_classes": ["username", "email_address"],
         "remediation": [
             "This is a fictional test result; no account action is required.",
             "A username match alone does not establish that two accounts belong to the same person.",
@@ -691,6 +694,11 @@ def validate_adapter_match(match: dict) -> bool:
         return False
     if not isinstance(match["remediation"], list) or len(match["remediation"]) > 10:
         return False
+    if "data_classes" in match and (
+        not isinstance(match["data_classes"], list) or len(match["data_classes"]) > 40
+        or not all(isinstance(c, str) and len(c) <= 40 for c in match["data_classes"])
+    ):
+        return False
     # Never persist credential material or arbitrary adapter fields.
     forbidden = {"password", "credential", "cookie", "session", "token", "raw_record", "dump"}
     return not any(str(key).casefold() in forbidden for key in match)
@@ -957,8 +965,8 @@ async def create_investigation(
                        (id, investigation_id, exposure_type, confidence, severity,
                         evidence_summary, discovered_at, source_id, source_name,
                         source_type, source_reference, breach_date,
-                        matched_identifier_id, remediation_json)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                        matched_identifier_id, remediation_json, data_classes_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
                 ).bind(
                     str(uuid4()), investigation_id, finding["exposure_type"],
                     finding["confidence"], finding["severity"], finding["summary"],
@@ -966,6 +974,7 @@ async def create_investigation(
                     finding["source_type"], finding["source_reference"],
                     finding["breach_date"], finding["matched_identifier_id"],
                     json.dumps(finding["remediation"]),
+                    json.dumps(normalise_data_classes(finding.get("data_classes"))),
                 )
             )
         statements.append(
@@ -1000,9 +1009,11 @@ async def create_investigation(
                 "breach_date": finding["breach_date"],
                 "matched_identifier_kind": finding["matched_identifier_kind"],
                 "remediation": finding["remediation"],
+                "data_classes": normalise_data_classes(finding.get("data_classes")),
             }
             for finding in findings
         ],
+        "interpretation": interpret(findings),
     }
 
 
@@ -1376,7 +1387,7 @@ async def read_investigation(
         """SELECT f.id, f.exposure_type, f.confidence, f.severity, f.evidence_summary,
                   f.discovered_at, f.source_name, f.source_type, f.source_reference,
                   f.breach_date, ii.identifier_kind AS matched_identifier_kind,
-                  f.remediation_json
+                  f.remediation_json, f.data_classes_json
            FROM findings f
            LEFT JOIN investigation_identifiers ii ON ii.id = f.matched_identifier_id
            WHERE f.investigation_id = ?"""
@@ -1390,12 +1401,14 @@ async def read_investigation(
     for item in findings_result.results:
         finding = dict(item)
         finding["remediation"] = json.loads(finding.pop("remediation_json") or "[]")
+        finding["data_classes"] = json.loads(finding.pop("data_classes_json") or "[]")
         findings.append(finding)
     public = {k: v for k, v in dict(row).items() if k != "account_id"}
     return {
         **public,
         "identifiers": [dict(item) for item in identifier_result.results],
         "findings": findings,
+        "interpretation": interpret(findings),
     }
 
 
