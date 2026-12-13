@@ -391,6 +391,10 @@ def test_relationship_can_be_withdrawn_by_owning_account(worker):
     ) == 1
     visible = worker.client.get(f"/v1/identity-profiles/{p['id']}").json()["relationships"][0]
     assert visible["withdrawn_at"] is not None
+    repeated = worker.client.delete(
+        f"/v1/identity-profiles/{p['id']}/relationships/{rel['id']}"
+    )
+    assert repeated.status_code == 404
     assert worker.db.scalar(
         "SELECT COUNT(*) FROM audit_events WHERE event_type = 'relationship_withdrawn'"
     ) == 1
