@@ -55,3 +55,12 @@ Use a portable container for the Python API and worker. Do not force long-runnin
 ## Deferred
 
 No Kubernetes, OpenSearch, paid AI service, commercial intelligence feed or bulk dataset warehouse in the initial MVP.
+
+
+## Phase 2: multi-identifier intelligence engine
+
+The Cloudflare MVP runs a synchronous synthetic investigation through a source-adapter boundary. A request may include up to 10 identifiers. Values are normalised and HMAC-fingerprinted; raw values are not persisted.
+
+Each submitted identifier is represented separately in `investigation_identifiers`. Findings retain a reference to the matched identifier and minimal source provenance. Submitting identifiers together is an investigation convenience only; it does not establish identity ownership or a relationship between those identifiers.
+
+The initial `SyntheticFixtureAdapter` is the only enabled adapter. A future adapter must pass the source-permission gate documented in `security-baseline.md` before it can be enabled.

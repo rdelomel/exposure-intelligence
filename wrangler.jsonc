@@ -1,0 +1,45 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "exposure-intelligence",
+  "main": "apps/cloudflare/src/main.py",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "python_workers"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true
+    },
+    "diagnostics": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "directory": "./apps/cloudflare/public/",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "exposure-intelligence-db",
+      "database_id": "2449e586-cc55-4cd3-8c00-334bbe0a0a4a",
+      "migrations_dir": "apps/cloudflare/migrations"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  }
+}
