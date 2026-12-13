@@ -389,3 +389,33 @@ def test_other_account_cannot_withdraw_relationship(worker):
         f"/v1/identity-profiles/{p['id']}/relationships/{rel['id']}"
     )
     assert response.status_code == 404
+
+
+def test_migration_reclassifies_old_channel_only_verified_relationships(worker):
+    from pathlib import Path
+    p = make_profile(worker)
+    a, b = p["identifiers"]
+    relationship_id = "legacy-channel-only-link"
+    worker.db.conn.execute(
+        """INSERT INTO identity_relationships
+           (id, from_identifier_id, to_identifier_id, relationship_type,
+            relationship_status, confidence, evidence_summary, source_reference, created_at)
+           VALUES (?, ?, ?, 'same_person', 'verified', 100,
+                   'Both channels verified', 'system:ownership-challenges', ?)""",
+        (relationship_id, a["id"], b["id"], datetime.now(timezone.utc).isoformat()),
+    )
+    migration_path = Path(__file__).resolve().parents[1] / "migrations" / "0009_relationship_assurance_reclassification.sql"
+    worker.db.conn.executescript(migration_path.read_text())
+    row = worker.db.conn.execute(
+        "SELECT relationship_status, confidence, source_reference FROM identity_relationships WHERE id = ?",
+        (relationship_id,),
+    ).fetchone()
+    assert tuple(row) == (
+        "user_asserted", None, "system:relationship-assurance-reclassification"
+    )
+    history = worker.db.conn.execute(
+        """SELECT previous_status, new_status, decided_by
+           FROM identity_relationship_decisions WHERE relationship_id = ?""",
+        (relationship_id,),
+    ).fetchone()
+    assert tuple(history) == ("verified", "user_asserted", "system")
