@@ -361,6 +361,30 @@ async def consume_rate_limit(db, bucket_key: str, limit: int, window: timedelta 
     return bool(row and row["count"] <= limit)
 
 
+async def release_rate_limit(db, bucket_key: str) -> None:
+    """Return a reserved slot when the provider request never produced an HTTP response."""
+    await db.prepare(
+        """UPDATE rate_limit_buckets SET count = CASE WHEN count > 0 THEN count - 1 ELSE 0 END
+           WHERE bucket_key = ? AND window_start > ?"""
+    ).bind(bucket_key, (datetime.now(timezone.utc) - RATE_LIMIT_WINDOW).isoformat()).run()
+
+
+async def rate_limit_status(db, bucket_key: str, limit: int) -> dict:
+    row = await db.prepare(
+        "SELECT window_start, count FROM rate_limit_buckets WHERE bucket_key = ?"
+    ).bind(bucket_key).first()
+    now = datetime.now(timezone.utc)
+    if not row:
+        return {"attempts_remaining": limit, "resets_at": None}
+    start = datetime.fromisoformat(row["window_start"].replace("Z", "+00:00"))
+    if start <= now - RATE_LIMIT_WINDOW:
+        return {"attempts_remaining": limit, "resets_at": None}
+    return {
+        "attempts_remaining": max(0, limit - int(row["count"])),
+        "resets_at": (start + RATE_LIMIT_WINDOW).isoformat(),
+    }
+
+
 async def audit(
     db,
     event_type: str,
@@ -728,8 +752,13 @@ async def test_webz_connector(
         hmac_secret, "exposure-intelligence:ratelimit-account:webz-test:v1",
         session["account_id"]
     )
-    if not await consume_rate_limit(db, account_key, 3):
-        raise HTTPException(status_code=429, detail="Webz.io test limit reached; try again later")
+    diagnostic_limit = 3
+    if not await consume_rate_limit(db, account_key, diagnostic_limit):
+        limit_status = await rate_limit_status(db, account_key, diagnostic_limit)
+        raise HTTPException(status_code=429, detail={
+            "message": "Webz.io diagnostic limit reached. No provider request was made.",
+            **limit_status,
+        })
 
     # Webz.io currently requires its token in the query string. Never log this URL.
     from urllib.parse import urlencode
@@ -778,6 +807,9 @@ async def test_webz_connector(
         if not isinstance(payload_out, dict) or not isinstance(payload_out.get("records", []), list):
             raise ValueError("Unexpected Webz.io response shape")
     except Exception as exc:
+        # No HTTP response means the request did not demonstrably reach Webz.io.
+        # Refund the local diagnostic slot so runtime/transport failures do not exhaust it.
+        await release_rate_limit(db, account_key)
         # Do not expose exception text: it may contain the URL and API token.
         await audit(
             db, "webz_test_completed", account_id=session["account_id"],
@@ -826,6 +858,7 @@ async def test_webz_connector(
         "provider": "webz.io",
         "status": "success",
         "http_status": status,
+        **(await rate_limit_status(db, account_key, diagnostic_limit)),
         "query_scope": "exact_email",
         "time_window": "provider_default_last_365_days",
         "total_results": payload_out.get("totalResults", len(records)),
