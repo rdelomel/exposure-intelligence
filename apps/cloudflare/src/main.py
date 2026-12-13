@@ -738,14 +738,15 @@ async def test_webz_connector(
     started = datetime.now(timezone.utc)
     stage = "request"
     try:
+        # Python Workers exposes the Fetch options as keyword arguments.
+        # Passing a JavaScript-style options dict as the second positional argument
+        # can fail at the Python-to-JavaScript FFI boundary with TypeError.
         response = await fetch(
             url,
-            {
-                "method": "GET",
-                "headers": {"Accept": "application/json"},
-                "cache": "no-store",
-                "redirect": "manual",
-            },
+            method="GET",
+            headers={"Accept": "application/json"},
+            cache="no-store",
+            redirect="manual",
         )
         status = int(response.status)
         if status != 200:
