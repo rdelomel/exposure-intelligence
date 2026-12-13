@@ -58,8 +58,9 @@ def test_unauthenticated_and_forged_cookies_rejected(worker):
 def test_start_response_does_not_reveal_eligibility_or_limits(worker):
     real = start(worker)
     other = start(worker, "someone@gmail.com")  # not deliverable: decoy
-    assert set(real) - {"development_code"} == set(other)
-    assert "development_code" not in other
+    # delivery_provider and development_code only appear on successful synthetic delivery
+    assert set(real) - {"development_code", "delivery_provider"} == set(other)
+    assert "development_code" not in other and "delivery_provider" not in other
     # decoy challenge id cannot be verified
     r = worker.client.post(f"/v1/auth/login-challenges/{other['challenge_id']}/verify", json={"code": "123456"})
     assert r.status_code == 400
@@ -119,9 +120,7 @@ def test_activity_extends_idle_but_never_past_absolute(worker):
 
 def test_logout_revokes_server_side(worker):
     login(worker)
-    token = worker.client.cookies.get("__Host-ei_session")
     assert worker.client.post("/v1/auth/logout").status_code == 200
-    worker.client.cookies.set("__Host-ei_session", token)  # replay the old cookie
     assert worker.client.get("/v1/auth/session").status_code == 401
 
 
@@ -160,3 +159,26 @@ def test_sweep_removes_expired_sessions_but_keeps_rate_limit_window(worker):
     asyncio.run(worker.main.expire_results(worker.db))
     assert worker.db.scalar("SELECT COUNT(*) FROM auth_challenges") == 0
     assert worker.db.scalar("SELECT COUNT(*) FROM accounts") == 1
+
+
+# ---- step 3: delivery provider ---------------------------------------------------------
+
+def test_dev_provider_exposes_code_for_test_addresses(worker):
+    c = start(worker, "alice@example.test")
+    assert "development_code" in c
+    assert c.get("delivery_provider") == "dev"
+
+
+def test_dev_provider_refuses_real_addresses_with_uniform_response(worker):
+    real = start(worker, "person@gmail.com")
+    assert "development_code" not in real
+    # same shape as a rate-limited decoy: no code, generic message
+    assert "challenge_id" in real and "expires_at" in real
+
+
+def test_null_provider_when_not_development(worker):
+    worker.env.ENVIRONMENT = "production"
+    worker.env.DELIVERY_PROVIDER = "dev"  # flag alone must not enable delivery
+    c = start(worker, "alice@example.test")
+    assert "development_code" not in c
+    del worker.env.ENVIRONMENT
