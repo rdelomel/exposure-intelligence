@@ -28,6 +28,9 @@ The earlier PostgreSQL/SQLAlchemy Docker scaffold remains as portable groundwork
 - Migration `0009` corrects legacy relationships that were incorrectly marked verified based only on channel ownership.
 - Atomic D1 fixed-window rate limits, append-only application audit events and expiry cleanup.
 - Synthetic fixtures only: `alice@example.test` and `alice-demo`.
+- Governed source registry with permission status, permitted purposes, supported identifiers, retention, attribution and review dates.
+- Source adapters fail closed unless their registry entry is enabled and eligible; only the synthetic fixture adapter is connected.
+- Authenticated source catalogue at `GET /v1/sources`.
 
 ## Security and privacy boundary
 
