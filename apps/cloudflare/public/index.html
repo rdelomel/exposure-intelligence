@@ -75,7 +75,7 @@
     <section id="result" class="status" aria-live="polite" hidden></section>
     <section class="status" aria-labelledby="webz-heading">
       <h2 id="webz-heading">Webz.io API diagnostic</h2>
-      <p class="muted"><small>One-off exact email lookup against Webz.io. This test does not save findings. Webz.io's default search window is the last 365 days.</small></p>
+      <p class="muted"><small>One-off exact email lookup against Webz.io. This test stores a four-hour, metadata-only evidence summary for your account; it never stores exposed values or raw provider records. Webz.io's default search window is the last 365 days.</small></p>
       <form id="webz-test">
         <label for="webz-email">Email address to test</label>
         <input id="webz-email" type="email" maxlength="320" autocomplete="off" required placeholder="Enter an email address you control">
@@ -83,7 +83,7 @@
       </form>
       <div id="webz-output" aria-live="polite"></div>
     </section>
-    <footer class="muted">Development build · Standard investigations currently use synthetic fixtures only. Webz.io is diagnostic-only and is not enabled as a production source.</footer>
+    <footer class="muted">Development build · Webz.io personal testing is isolated from standard investigations and is not enabled as a production source.</footer>
   </main>
 <script>
 const form = document.querySelector("#investigation");
