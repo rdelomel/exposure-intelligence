@@ -10,6 +10,7 @@
 - [x] Atomic rate-limit consumption.
 - [x] Audit events for security-relevant account/profile/investigation actions.
 - [x] Separate identifier-channel ownership from person-level relationship assurance.
+- [x] Reclassify legacy relationships previously marked verified from channel control alone.
 - [ ] Review authentication threat model and test account recovery, email compromise and session revocation.
 - [ ] Establish a documented relationship-evidence standard, human review, appeal/correction and withdrawal process.
 - [ ] Complete independent application security review and penetration test.
