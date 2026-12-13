@@ -24,7 +24,7 @@ The earlier PostgreSQL/SQLAlchemy Docker scaffold remains as portable groundwork
 - Keyed HMAC-SHA-256 fingerprints; raw identifier values are not stored by the application.
 - Explicit identity profiles and user-asserted relationships.
 - Separate identifier-channel ownership from person-level relationship assurance. Verifying control of two channels does **not** establish that they belong to the same person.
-- User withdrawal of a relationship, with an audit event.
+- User withdrawal of a relationship, with an audit event and preserved decision history.
 - Migration `0009` corrects legacy relationships that were incorrectly marked verified based only on channel ownership.
 - Atomic D1 fixed-window rate limits, append-only application audit events and expiry cleanup.
 - Synthetic fixtures only: `alice@example.test` and `alice-demo`.
