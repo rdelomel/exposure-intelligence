@@ -20,6 +20,7 @@
 - Submitting identifiers together creates a user-asserted grouping only.
 - A relationship remains `user_asserted` until a future evidence-review process has attributable evidence and an approved decision policy. No automatic promotion occurs.
 - Relationship withdrawal is supported and audited.
+- Migration `0009` reclassifies legacy `same_person` links that were automatically marked verified from channel-control checks alone.
 
 ### C — Production foundations
 
