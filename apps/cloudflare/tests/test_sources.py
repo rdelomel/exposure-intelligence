@@ -135,5 +135,6 @@ def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker
     assert "secret" not in serialised
     assert "203.0.113.10" not in serialised
     assert "malware_family" not in serialised
-    assert "test-secret" not in calls[0][0]
+    # Webz.io requires the token in the query string; it must never be returned to the browser.
     assert "token=test-secret" in calls[0][0]
+    assert "test-secret" not in serialised
