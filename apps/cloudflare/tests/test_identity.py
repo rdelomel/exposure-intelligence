@@ -1,12 +1,33 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
+from test_auth import login
+
 EMAIL, PHONE = "alice@example.test", "+61400000000"
+BOB_EMAIL = "bob@example.test"
 
 
-def make_profile(w, identifiers=None):
+def ensure_logged_in(w, email=EMAIL):
+    """Idempotent: log in if the client has no active session cookie."""
+    if w.client.cookies.get("__Host-ei_session"):
+        me = w.client.get("/v1/auth/session")
+        if me.status_code == 200:
+            return me.json()["account_id"]
+    return login(w, email).json()["account_id"]
+
+
+def make_profile(w, identifiers=None, email=EMAIL):
+    ensure_logged_in(w, email)
     r = w.client.post("/v1/identity-profiles", json={"identifiers": identifiers or [
         {"kind": "email", "value": EMAIL}, {"kind": "phone", "value": PHONE}]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def make_investigation(w, identifiers=None, email=EMAIL):
+    ensure_logged_in(w, email)
+    r = w.client.post("/v1/investigations", json={"identifiers": identifiers or [
+        {"kind": "email", "value": EMAIL}]})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -185,8 +206,7 @@ def test_profile_expiry_deletes_everything_and_hides_profile(worker):
 
 
 def test_investigation_expiry_blanks_fingerprint_and_purges_stale_jobs(worker):
-    r = worker.client.post("/v1/investigations", json={"identifiers": [{"kind": "email", "value": EMAIL}]})
-    inv = r.json()
+    inv = make_investigation(worker)
     assert inv["status"] == "completed" and len(inv["findings"]) == 1
     past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     worker.db.conn.execute("UPDATE investigations SET expires_at = ?", (past,))
@@ -210,11 +230,11 @@ def test_investigation_expiry_blanks_fingerprint_and_purges_stale_jobs(worker):
 # ---- existing behaviour still holds --------------------------------------------------------
 
 def test_synthetic_investigation_matches_and_misses(worker):
-    hit = worker.client.post("/v1/investigations", json={"identifiers": [
-        {"kind": "email", "value": EMAIL}, {"kind": "username", "value": "alice-demo"}]}).json()
+    hit = make_investigation(worker, identifiers=[
+        {"kind": "email", "value": EMAIL}, {"kind": "username", "value": "alice-demo"}])
     assert sorted(f["severity"] for f in hit["findings"]) == ["high", "low"]
-    miss = worker.client.post("/v1/investigations", json={"identifiers": [
-        {"kind": "email", "value": "nobody@example.test"}]}).json()
+    miss = make_investigation(worker, identifiers=[
+        {"kind": "email", "value": "nobody@example.test"}])
     assert miss["findings"] == []
 
 
@@ -224,3 +244,68 @@ def test_cross_profile_identifiers_are_rejected(worker):
         "from_identifier_id": p1["identifiers"][0]["id"],
         "to_identifier_id": p2["identifiers"][0]["id"], "relationship_type": "same_person"})
     assert r.status_code == 422
+
+
+# ---- step 2: ownership / access matrix -----------------------------------------------------
+
+def test_unauthenticated_profile_and_investigation_routes_are_401(worker):
+    assert worker.client.post("/v1/identity-profiles", json={
+        "identifiers": [{"kind": "email", "value": EMAIL}]}).status_code == 401
+    assert worker.client.post("/v1/investigations", json={
+        "identifiers": [{"kind": "email", "value": EMAIL}]}).status_code == 401
+    assert worker.client.get("/v1/identity-profiles/any-id").status_code == 401
+    assert worker.client.get("/v1/investigations/any-id").status_code == 401
+
+
+def test_account_b_cannot_read_or_mutate_account_a_objects(worker):
+    # Account A creates a profile and an investigation
+    alice_id = ensure_logged_in(worker, EMAIL)
+    profile = make_profile(worker)
+    inv = make_investigation(worker)
+    profile_id, inv_id = profile["id"], inv["id"]
+    identifier_id = profile["identifiers"][0]["id"]
+
+    # Switch to account B
+    worker.client.cookies.clear()
+    bob_id = ensure_logged_in(worker, BOB_EMAIL)
+    assert bob_id != alice_id
+
+    # Reads return 404 (not 403)
+    assert worker.client.get(f"/v1/identity-profiles/{profile_id}").status_code == 404
+    assert worker.client.get(f"/v1/investigations/{inv_id}").status_code == 404
+
+    # Mutations return 404
+    assert worker.client.post(f"/v1/identity-profiles/{profile_id}/relationships", json={
+        "from_identifier_id": identifier_id,
+        "to_identifier_id": profile["identifiers"][1]["id"],
+        "relationship_type": "same_person",
+    }).status_code == 404
+    assert worker.client.post(
+        f"/v1/identity-profiles/{profile_id}/identifiers/{identifier_id}/verification-challenges",
+        json={"identifier_value": EMAIL},
+    ).status_code == 404
+
+    # Owner can still read after switching back
+    worker.client.cookies.clear()
+    ensure_logged_in(worker, EMAIL)
+    assert worker.client.get(f"/v1/identity-profiles/{profile_id}").status_code == 200
+    assert worker.client.get(f"/v1/investigations/{inv_id}").status_code == 200
+
+
+def test_profile_and_investigation_are_tagged_with_account_id(worker):
+    ensure_logged_in(worker, EMAIL)
+    account_id = worker.client.get("/v1/auth/session").json()["account_id"]
+    profile = make_profile(worker)
+    inv = make_investigation(worker)
+    row_p = worker.db.conn.execute(
+        "SELECT account_id FROM identity_profiles WHERE id = ?", (profile["id"],)
+    ).fetchone()
+    row_i = worker.db.conn.execute(
+        "SELECT account_id FROM investigations WHERE id = ?", (inv["id"],)
+    ).fetchone()
+    assert row_p["account_id"] == account_id
+    assert row_i["account_id"] == account_id
+    # account_id is never returned in the API payload
+    assert "account_id" not in profile
+    assert "account_id" not in inv
+    assert "account_id" not in worker.client.get(f"/v1/identity-profiles/{profile['id']}").json()
