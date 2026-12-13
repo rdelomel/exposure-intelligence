@@ -67,7 +67,7 @@ INSERT INTO source_registry (
     'synthetic-fixtures', 'Exposure Intelligence synthetic fixtures', 'synthetic',
     'Exposure Intelligence', 'Fictional records used only to validate matching and provenance.',
     'synthetic_only', 1, '["email","username"]',
-    '["development_testing","quality_assurance"]',
+    '["development_testing","quality_assurance","investigation_matching"]',
     'Bundled fictional test fixtures; no external collection.',
     'Original synthetic test data; contains no real breach information.',
     'https://example.invalid/synthetic-fixtures-terms',
