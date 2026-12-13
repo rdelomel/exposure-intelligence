@@ -127,3 +127,43 @@ Proposed change, small and testable with the synthetic adapter first:
 - [Breachsense: HIBP alternatives](https://www.breachsense.com/alternatives/have-i-been-pwned/) (vendor-authored)
 
 Facts above come from pages fetched on 2026-12-12 and 2026-12-13. Pricing and terms change; re-check before relying on them.
+
+
+## Revalidation addendum — 2026-12-14
+
+The official API documentation, subscription page and Terms of Use were rechecked on 2026-12-14. This addendum supersedes any conflicting plan or terms interpretation above; it does not constitute approval.
+
+### Confirmed API and commercial position
+
+- The current API is v3. Authenticated email searches require an API key and an identifying `User-Agent`.
+- Direct email search sends the full email address in the request path to HIBP. It is available on Core, Pro and High RPM.
+- K-anonymity email search is explicitly Pro / High RPM only. The documented method is: trim whitespace, lowercase the email, SHA-1 hash it, send the first **six** hexadecimal characters, then match the returned suffix locally. This is a SHA-1 lookup protocol, not a substitute for our keyed HMAC fingerprint.
+- Current published entry prices are Core 1 US$4.39/month (US$52.68/year billed annually), Core 3 US$36.99/month (US$443.88/year), and Pro 1 US$379/month (US$4,548/year). The plan finder currently lists Pro as the first tier with k-anonymity. Reconfirm the exact tier, rate limit and checkout currency before purchase.
+- HIBP provides a test key and integration-test email addresses. Use only those for adapter tests; the test key is not a general free production key.
+- The breach-account API returns breach names by default. Full breach metadata is a separate lookup. The public API excludes sensitive and retired breaches; unverified breaches are included by default unless explicitly filtered. The adapter should initially request/filter conservatively and preserve provider flags rather than flattening them into a binary "compromised" assertion.
+- HIBP's API documentation states breach and paste API data is CC BY 4.0 and requires visible attribution wherever the data is represented. Pwned Passwords has separate terms and is not part of this source adapter.
+
+### Terms clarification
+
+The current Terms of Use are dated **27 October 2026**. They retain the restriction against building or operating a breach database, breach search engine or substantially similar service.
+
+The current terms also contain an express clarification: under a **Paid Service that includes email-address search**, a subscriber may query individual email addresses supplied by, or relating to, its own users, customers or clients and display results to them within its own product or service, including a paid offering, provided the other restrictions (including similar-service, solicitation and attribution restrictions) are met.
+
+This is more specific than the earlier summary, but it does not remove the central product-fit question. We still need HIBP's written confirmation that Exposure Intelligence's proposed consumer-facing product and its free/ad-supported tier fit the permitted use. We must not infer that buying Pro automatically authorises every product model or every use of results. The solicitation restriction and the "substantially the same functionality" restriction remain material.
+
+### Updated decision
+
+**Status remains: candidate / conditional — not approved, not enabled.**
+
+1. The low-cost Core plan does not provide k-anonymity. Using it would disclose the full email address to HIBP and is not the preferred privacy design.
+2. The privacy-preserving HIBP route appears to require Pro, currently published from US$379/month billed annually. That is a material cost for an early MVP and should not be purchased until HIBP confirms the use case.
+3. Do not implement a live HIBP adapter or send real user identifiers yet. Continue only with synthetic tests and adapter-boundary work that does not make provider calls.
+4. Ask HIBP to confirm in writing: (a) our exact consumer product and free/ad-supported tier; (b) whether a Pro subscription is sufficient for user-supplied, user-verified email lookups; (c) four-hour transient result caching; (d) required attribution; and (e) data processing, region and cross-border details.
+5. If HIBP's answer is restrictive or the Pro cost is uneconomic, keep it as a research/benchmark source and prioritise an RFI for licensed identity-intelligence providers. Do not weaken the no-raw-identifier principle merely to fit a cheaper plan.
+
+### Sources rechecked
+
+- API v3: https://haveibeenpwned.com/API/V3
+- Subscription and plan comparison: https://haveibeenpwned.com/Subscription
+- Terms of Use (last updated 27 October 2026): https://haveibeenpwned.com/TermsOfUse
+- HIBP test API guidance: https://support.haveibeenpwned.com/hc/en-au/articles/10388846218511-Do-you-provide-free-trials-sample-data-or-free-API-Keys
