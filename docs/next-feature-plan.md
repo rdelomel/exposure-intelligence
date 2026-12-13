@@ -1,43 +1,46 @@
-# Next feature: accounts, sessions and object-level authorisation
+# Delivery plan and implementation status
 
-## Why this is next
-Everything built so far is guarded only by Cloudflare Access plus unguessable UUIDs.
-Any holder of a profile or investigation ID can read or change it. Real identifiers
-(or real sources) must not be connected until this exists. It is also the prerequisite
-for monitoring, family consent and paid tiers.
+## Completed on main
 
-## Scope (one PR per step, each independently testable)
-1. **Passwordless login. (Implemented in `feature/auth-sessions`; routes are not yet gated.)** Email one-time code -> session. Reuses the challenge engine
-   (HMAC digest, 10 min expiry, atomic attempt counter, single use). Session = random
-   256-bit token, stored hashed (HMAC) in D1, HttpOnly + Secure + SameSite=Strict cookie,
-   idle and absolute expiry, revocable.
-2. **Ownership.** `identity_profiles.account_id` (and investigations). Every profile,
-   relationship, challenge and investigation route resolves the session and checks
-   `account_id`. Return 404, not 403, for other people's objects.
-3. **Real delivery provider. (Implemented.)** `DeliveryProvider` interface with
-   `DevDeliveryProvider` (synthetic fixtures, codes exposed in API when
-   `ENVIRONMENT=development`) and fail-closed `NullDeliveryProvider`. Select via
-   `DELIVERY_PROVIDER`. Real email/SMS adapters are not wired until APP 8 is reviewed.
-4. **Abuse controls. (Implemented.)** D1-backed fixed-window rate limits keyed on
-   HMAC(IP) and HMAC(account_id / fingerprint) for login, ownership challenges,
-   profiles and investigations. Login over-limit returns the same decoy shape.
-5. **Audit log. (Implemented.)** Append-only `audit_events` (login, logout, profile /
-   investigation create, ownership verified, rate-limit hits). No identifiers or codes;
-   30-day retention via cron.
-6. **Tests first.** Cross-account access matrix: for each route, account B gets 404 on
-   account A's objects. Session fixation, expiry and revocation cases.
+### A — Security and identity hardening
 
-## Out of scope here
-Real breach sources, ads, billing, monitoring.
+- Passwordless login challenges are single-use, time-limited and stored as keyed digests.
+- Sessions use random tokens stored as HMAC digests, secure cookies, idle/absolute expiry and server-side revocation.
+- Profiles and investigations are scoped to the authenticated account; related child-resource mutations verify ownership and return 404 for foreign objects.
+- Every state-changing browser route requires an exact same-origin request. SameSite cookies remain defence in depth.
+- D1 fixed-window rate limits use a single conditional UPSERT with `RETURNING`, avoiding read/update/read races.
+- Relationship creation is audited. Users can withdraw their own relationships; withdrawals remove associated decision-history rows.
+- The development code response is gated by both development environment and explicit opt-in. Unknown providers fail closed.
 
-## Parallel track (not code): decisions needed before real data
-- **Data residency / APP 8.** Traces showed colo HKG. D1 location hint and Worker
-  placement need setting (Oceania) and the email/SMS provider's region confirmed.
-- **Observability.** Persistent logs and traces at 100% sampling contradict the
-  four-hour promise once real data flows. Drop sampling and add log scrubbing before
-  go-live; no identifier or code may appear in a log line (none do today).
-- **Source licensing and legal advice** before any real feed. Licensed or consented
-  feeds only.
-- **Entity and insurance.** Separate Pty Ltd, cyber and PI cover, before real users.
-- **Streaming matcher** belongs in a container service, not a Worker (CPU/memory
-  limits). Design after auth lands.
+### B — Identity evidence model
+
+- Identifier ownership and person-level identity assurance are distinct.
+- Email/phone challenge success proves control of that channel at that time; it does not prove common-person identity.
+- Username and name values are not ownership proof.
+- Submitting identifiers together creates a user-asserted grouping only.
+- A relationship remains `user_asserted` until a future evidence-review process has attributable evidence and an approved decision policy. No automatic promotion occurs.
+- Relationship withdrawal is supported and audited.
+
+### C — Production foundations
+
+- Observability sampling has been reduced and automatic invocation logs disabled. Application log messages must remain content-free.
+- Smart Placement is documented as a performance optimisation, not a data-residency guarantee.
+- Deployment, retention, security and data-classification documentation is aligned with the current implementation.
+- Production readiness is tracked separately in [production-readiness.md](production-readiness.md).
+
+## Still required before real users or real intelligence sources
+
+1. Create a separate production Worker and D1 database. Do not point production at the current development database.
+2. Confirm the actual D1 database location/jurisdiction in Cloudflare. Smart Placement does not establish Australian data residency.
+3. Configure production variables and secrets; remove development verification-code exposure. The current Wrangler configuration remains explicitly development-only.
+4. Integrate a real email/SMS provider only after provider-region, privacy and contractual review.
+5. Complete a privacy impact assessment, data-flow inventory, threat model, legal/source-permission review and independent penetration test.
+6. Define reviewed relationship-evidence standards, challenge/appeal handling and human adjudication before any relationship is presented as verified.
+7. Design persistent monitoring and paid retention only after consent, cancellation, deletion and subscription requirements are specified.
+8. Keep real breach sources, ads, billing and monitoring out of the current MVP.
+
+## Engineering constraints
+
+- The current matcher is synchronous and synthetic-only. Long-running parsing or large-scale matching belongs in a separately operated service, not an oversized Worker request.
+- The current D1 schema is SQLite-compatible. PostgreSQL is not part of the deployed Cloudflare MVP.
+- Four-hour expiry is a product target enforced on reads and by the cleanup trigger. Physical deletion can lag the scheduled sweep; provider backups and Cloudflare platform retention require separate review.
