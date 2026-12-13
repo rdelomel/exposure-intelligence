@@ -760,10 +760,20 @@ async def test_webz_connector(
             **limit_status,
         })
 
-    # Webz.io currently requires its token in the query string. Never log this URL.
+    # Webz.io's account-enabled exact-email lookup is /breaches/getEmail.
+    # /breaches is the domain-search endpoint and rejects personal email domains.
+    # Keep the provider token in the query string, but never log or return this URL.
     from urllib.parse import urlencode
-    query = urlencode({"token": secret, "email": value})
-    url = f"https://api.webz.io/breaches?{query}"
+    crawled_from_ms = int((datetime.now(timezone.utc) - timedelta(days=365)).timestamp() * 1000)
+    query = urlencode({
+        "token": secret,
+        "email": value,
+        "crawled_from": crawled_from_ms,
+        "sort_by": "crawled",
+        "order_by": "desc",
+        "size": 5,
+    })
+    url = f"https://api.webz.io/breaches/getEmail?{query}"
     started = datetime.now(timezone.utc)
     stage = "request"
     try:
