@@ -247,8 +247,9 @@ async def delete_profile(db, profile_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------------
-# Accounts and sessions (passwordless email code). Step 1 of the auth plan:
-# existing profile/investigation routes are NOT yet restricted to the session owner.
+# Accounts and sessions (passwordless email code).
+# Step 2: profile and investigation routes require a session and enforce ownership
+# (foreign objects return 404, never 403).
 # ---------------------------------------------------------------------------------
 
 def _keyed(secret: str, purpose: str, value: str) -> str:
@@ -302,6 +303,28 @@ async def current_session(request: Request):
         "UPDATE sessions SET last_seen_at = ?, idle_expires_at = ? WHERE id = ?"
     ).bind(now.isoformat(), idle.isoformat(), row["id"]).run()
     return {"session_id": row["id"], "account_id": row["account_id"]}
+
+
+async def get_owned_profile(db, profile_id: str, account_id: str):
+    """Active profile belonging to this account, or 404 (never 403)."""
+    profile = await db.prepare(
+        """SELECT id, status, created_at, expires_at, retention_class, account_id
+           FROM identity_profiles WHERE id = ? AND account_id = ?"""
+    ).bind(profile_id, account_id).first()
+    if not profile or (profile["expires_at"] and profile["expires_at"] <= now_iso()):
+        raise HTTPException(status_code=404, detail="Identity profile not found or expired")
+    return profile
+
+
+async def get_owned_investigation(db, investigation_id: str, account_id: str):
+    """Investigation belonging to this account, or 404 (never 403)."""
+    row = await db.prepare(
+        """SELECT id, status, created_at, completed_at, expires_at, retention_class, account_id
+           FROM investigations WHERE id = ? AND account_id = ?"""
+    ).bind(investigation_id, account_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Investigation not found or expired")
+    return row
 
 
 @app.post("/v1/auth/login-challenges")
@@ -427,7 +450,9 @@ async def ready(request: Request):
 
 
 @app.post("/v1/investigations")
-async def create_investigation(payload: InvestigationRequest, request: Request):
+async def create_investigation(
+    payload: InvestigationRequest, request: Request, session=Depends(current_session)
+):
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
@@ -465,9 +490,9 @@ async def create_investigation(payload: InvestigationRequest, request: Request):
     statements.append(
         db.prepare(
             """INSERT INTO investigations
-               (id, identifier_kind, identifier_fingerprint, status, created_at, retention_class)
-               VALUES (?, ?, ?, 'running', ?, 'ephemeral')"""
-        ).bind(investigation_id, first["kind"], first["fingerprint"], created_at)
+               (id, identifier_kind, identifier_fingerprint, status, created_at, retention_class, account_id)
+               VALUES (?, ?, ?, 'running', ?, 'ephemeral', ?)"""
+        ).bind(investigation_id, first["kind"], first["fingerprint"], created_at, session["account_id"])
     )
     for item in identifiers:
         statements.append(
@@ -546,8 +571,10 @@ async def create_investigation(payload: InvestigationRequest, request: Request):
 
 
 @app.post("/v1/identity-profiles")
-async def create_identity_profile(payload: IdentityProfileRequest):
-    """Create a pseudonymous profile; grouping is not proof of identity."""
+async def create_identity_profile(
+    payload: IdentityProfileRequest, session=Depends(current_session)
+):
+    """Create a pseudonymous profile owned by the logged-in account; grouping is not proof of identity."""
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
@@ -564,9 +591,9 @@ async def create_identity_profile(payload: IdentityProfileRequest):
     profile_id, created_at, db = str(uuid4()), now_iso(), d1()
     profile_expires = (datetime.now(timezone.utc) + PROFILE_TTL).isoformat()
     statements = [db.prepare(
-        """INSERT INTO identity_profiles (id, status, created_at, expires_at, retention_class)
-           VALUES (?, 'active', ?, ?, 'ephemeral')"""
-    ).bind(profile_id, created_at, profile_expires)]
+        """INSERT INTO identity_profiles (id, status, created_at, expires_at, retention_class, account_id)
+           VALUES (?, 'active', ?, ?, 'ephemeral', ?)"""
+    ).bind(profile_id, created_at, profile_expires, session["account_id"])]
     response_identifiers = []
     for item in normalised:
         identifier_id = str(uuid4())
@@ -593,13 +620,15 @@ async def create_identity_profile(payload: IdentityProfileRequest):
 
 
 @app.post("/v1/identity-profiles/{profile_id}/relationships")
-async def create_identity_relationship(profile_id: str, payload: IdentityRelationshipRequest):
+async def create_identity_relationship(
+    profile_id: str, payload: IdentityRelationshipRequest, session=Depends(current_session)
+):
     """Record a user-asserted relationship. Status beyond 'user_asserted' is server-derived."""
     if payload.from_identifier_id == payload.to_identifier_id:
         raise HTTPException(status_code=422, detail="A relationship requires two different identifiers")
 
     db = d1()
-    await get_active_profile(db, profile_id)
+    await get_owned_profile(db, profile_id, session["account_id"])
     pair = await db.prepare(
         """SELECT COUNT(*) AS count FROM identity_identifiers
            WHERE profile_id = ? AND id IN (?, ?)"""
@@ -634,14 +663,17 @@ async def create_identity_relationship(profile_id: str, payload: IdentityRelatio
 
 @app.post("/v1/identity-profiles/{profile_id}/identifiers/{identifier_id}/verification-challenges")
 async def create_verification_challenge(
-    profile_id: str, identifier_id: str, payload: VerificationChallengeRequest
+    profile_id: str,
+    identifier_id: str,
+    payload: VerificationChallengeRequest,
+    session=Depends(current_session),
 ):
     """Issue a short-lived development challenge for synthetic email/phone fixtures only."""
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
     db = d1()
-    await get_active_profile(db, profile_id)
+    await get_owned_profile(db, profile_id, session["account_id"])
     identifier = await db.prepare(
         """SELECT id, identifier_kind, identifier_fingerprint, ownership_status
            FROM identity_identifiers WHERE id = ? AND profile_id = ?"""
@@ -707,12 +739,24 @@ async def create_verification_challenge(
 
 
 @app.post("/v1/identity-verification/{challenge_id}/verify")
-async def verify_identifier_challenge(challenge_id: str, payload: VerificationCodeRequest):
+async def verify_identifier_challenge(
+    challenge_id: str, payload: VerificationCodeRequest, session=Depends(current_session)
+):
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
     db = d1()
     now = now_iso()
+
+    # Ownership: challenge must belong to an identifier on a profile owned by this account.
+    owned = await db.prepare(
+        """SELECT c.identifier_id FROM identity_verification_challenges c
+           JOIN identity_identifiers i ON i.id = c.identifier_id
+           JOIN identity_profiles p ON p.id = i.profile_id
+           WHERE c.id = ? AND p.account_id = ?"""
+    ).bind(challenge_id, session["account_id"]).first()
+    if not owned:
+        raise HTTPException(status_code=404, detail="Challenge not found or already used")
 
     # Atomically claim one attempt. Concurrent guesses cannot exceed MAX_CODE_ATTEMPTS.
     claimed = await db.prepare(
@@ -786,9 +830,9 @@ async def verify_identifier_challenge(challenge_id: str, payload: VerificationCo
 
 
 @app.get("/v1/identity-profiles/{profile_id}")
-async def read_identity_profile(profile_id: str):
+async def read_identity_profile(profile_id: str, session=Depends(current_session)):
     db = d1()
-    profile = await get_active_profile(db, profile_id)
+    profile = await get_owned_profile(db, profile_id, session["account_id"])
     identifiers = await db.prepare(
         """SELECT id, identifier_kind, ownership_status, association_basis,
                   verified_at, verification_method, created_at
@@ -804,8 +848,10 @@ async def read_identity_profile(profile_id: str):
            JOIN identity_identifiers b ON b.id = r.to_identifier_id
            WHERE a.profile_id = ? OR b.profile_id = ? ORDER BY r.created_at"""
     ).bind(profile_id, profile_id).all()
+    # Never expose account_id in the public profile payload.
+    public = {k: v for k, v in dict(profile).items() if k != "account_id"}
     return {
-        **dict(profile),
+        **public,
         "identity_assurance": "not_established",
         "ownership_assurance": (
             "all_identifiers_verified" if identifiers.results and all(
@@ -820,14 +866,11 @@ async def read_identity_profile(profile_id: str):
 
 
 @app.get("/v1/investigations/{investigation_id}")
-async def read_investigation(investigation_id: str, request: Request):
+async def read_investigation(
+    investigation_id: str, request: Request, session=Depends(current_session)
+):
     db = d1()
-    row = await db.prepare(
-        """SELECT id, status, created_at, completed_at, expires_at, retention_class
-           FROM investigations WHERE id = ?"""
-    ).bind(investigation_id).first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Investigation not found or expired")
+    row = await get_owned_investigation(db, investigation_id, session["account_id"])
     if row["expires_at"] and row["expires_at"] <= now_iso():
         await expire_investigation(db, investigation_id)
         raise HTTPException(status_code=404, detail="Investigation not found or expired")
@@ -851,8 +894,9 @@ async def read_investigation(investigation_id: str, request: Request):
         finding = dict(item)
         finding["remediation"] = json.loads(finding.pop("remediation_json") or "[]")
         findings.append(finding)
+    public = {k: v for k, v in dict(row).items() if k != "account_id"}
     return {
-        **dict(row),
+        **public,
         "identifiers": [dict(item) for item in identifier_result.results],
         "findings": findings,
     }
