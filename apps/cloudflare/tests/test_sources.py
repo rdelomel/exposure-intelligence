@@ -129,12 +129,21 @@ def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker
     assert result["status"] == "success"
     assert result["total_results"] == 1
     assert result["total_results_verified"] is True
-    assert result["persisted"] is False
+    assert result["persisted"] is True
+    assert result["evidence_ingested"] == 1
     serialised = str(result)
     assert "alice@example.test" not in serialised
     assert "secret" not in serialised
     assert "203.0.113.10" not in serialised
     assert "malware_family" not in serialised
+    row = worker.db.conn.execute(
+        "SELECT data_classes_json, breach_name, identifier_fingerprint FROM source_test_evidence"
+    ).fetchone()
+    assert row is not None
+    assert set(__import__("json").loads(row["data_classes_json"])) == {"email_address", "password"}
+    assert row["breach_name"] == "Test log"
+    assert len(row["identifier_fingerprint"]) == 64
+    assert "alice@example.test" not in str(dict(row))
     # Webz.io requires the token in the query string; it must never be returned to the browser.
     assert "token=test-secret" in calls[0][0]
     assert "test-secret" not in serialised
