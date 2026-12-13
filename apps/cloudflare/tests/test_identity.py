@@ -373,7 +373,14 @@ def test_relationship_can_be_withdrawn_by_owning_account(worker):
     )
     assert response.status_code == 200
     assert response.json()["status"] == "withdrawn"
-    assert worker.db.scalar("SELECT COUNT(*) FROM identity_relationships") == 0
+    row = worker.db.conn.execute(
+        "SELECT withdrawn_at FROM identity_relationships WHERE id = ?", (rel["id"],)
+    ).fetchone()
+    assert row["withdrawn_at"] is not None
+    # Relationship decision history is retained; withdrawal is not destructive deletion.
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM identity_relationship_decisions WHERE relationship_id = ?", rel["id"]
+    ) == 0
     assert worker.db.scalar(
         "SELECT COUNT(*) FROM audit_events WHERE event_type = 'relationship_withdrawn'"
     ) == 1
