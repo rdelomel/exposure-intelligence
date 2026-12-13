@@ -664,16 +664,32 @@ async def list_sources(session=Depends(current_session)):
         item["enabled"] = bool(item["enabled"])
         item["supported_identifier_kinds"] = json.loads(item.pop("supported_identifier_kinds_json") or "[]")
         item["permitted_purposes"] = json.loads(item.pop("permitted_purposes_json") or "[]")
-        item["currently_eligible"] = bool(item["enabled"] and (
-            item["permission_status"] == "synthetic_only" or (
-                item["permission_status"] == "approved" and item["review_due_at"] and
-                datetime.fromisoformat(item["review_due_at"].replace("Z", "+00:00")) > datetime.now(timezone.utc)
+        adapter_connected = any(adapter.source_id == item["source_id"] for adapter in SOURCE_ADAPTERS)
+        if item["source_type"] == "synthetic":
+            policy_eligible = item["permission_status"] == "synthetic_only"
+        else:
+            try:
+                review_in_date = bool(
+                    item["review_due_at"] and
+                    datetime.fromisoformat(item["review_due_at"].replace("Z", "+00:00")) > datetime.now(timezone.utc)
+                )
+            except (TypeError, ValueError):
+                review_in_date = False
+            policy_eligible = bool(
+                item["permission_status"] == "approved" and item["permission_basis"]
+                and item["terms_url"] and item["last_reviewed_at"] and review_in_date
             )
-        ))
+        item["adapter_connected"] = adapter_connected
+        item["currently_eligible"] = bool(item["enabled"] and policy_eligible)
+        item["active_for_matching"] = bool(item["currently_eligible"] and adapter_connected)
         result.append(item)
-    return {"sources": result, "count": len(result), "live_sources_connected": any(
-        item["currently_eligible"] and item["source_type"] != "synthetic" for item in result
-    )}
+    return {
+        "sources": result,
+        "count": len(result),
+        "live_sources_connected": any(
+            item["active_for_matching"] and item["source_type"] != "synthetic" for item in result
+        ),
+    }
 
 
 @app.post("/v1/investigations")
