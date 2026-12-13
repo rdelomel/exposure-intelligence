@@ -182,3 +182,24 @@ def test_null_provider_when_not_development(worker):
     c = start(worker, "alice@example.test")
     assert "development_code" not in c
     del worker.env.ENVIRONMENT
+
+
+# ---- steps 4–5: rate limits and audit --------------------------------------------------
+
+def test_login_ip_rate_limit_returns_decoy(worker):
+    # Exhaust IP budget (20/hour). Each successful .test delivery also consumes IP budget.
+    for i in range(20):
+        start(worker, f"user{i}@example.test")
+    decoy = start(worker, "last@example.test")
+    assert "development_code" not in decoy
+    assert "challenge_id" in decoy
+
+
+def test_login_success_writes_audit_event(worker):
+    login(worker)
+    row = worker.db.conn.execute(
+        "SELECT event_type, account_id, detail FROM audit_events WHERE event_type = 'login_success'"
+    ).fetchone()
+    assert row is not None
+    assert row["detail"] == "passwordless"
+    assert row["account_id"]

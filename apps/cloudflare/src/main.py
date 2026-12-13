@@ -4,7 +4,7 @@ import hmac
 import json
 import re
 import secrets
-from typing import Protocol
+from typing import Optional, Protocol
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from workers import asgi, env as worker_env
 
-app = FastAPI(title="Exposure Intelligence", version="0.6.0")
+app = FastAPI(title="Exposure Intelligence", version="0.8.0")
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = RESULT_TTL
 STALE_JOB_AFTER = timedelta(hours=1)
@@ -20,6 +20,14 @@ TOMBSTONE_TTL = timedelta(hours=24)
 MAX_CODE_ATTEMPTS = 5
 LOGIN_CODE_TTL = timedelta(minutes=10)
 LOGIN_CHALLENGES_PER_HOUR = 3
+LOGIN_CHALLENGES_PER_IP_HOUR = 20
+OWNERSHIP_CHALLENGES_PER_HOUR = 3
+OWNERSHIP_CHALLENGES_PER_ACCOUNT_HOUR = 20
+INVESTIGATIONS_PER_ACCOUNT_HOUR = 20
+INVESTIGATIONS_PER_IP_HOUR = 40
+PROFILES_PER_ACCOUNT_HOUR = 20
+RATE_LIMIT_WINDOW = timedelta(hours=1)
+AUDIT_RETENTION = timedelta(days=30)
 SESSION_IDLE = timedelta(minutes=30)
 SESSION_ABSOLUTE = timedelta(hours=8)
 SESSION_COOKIE = "__Host-ei_session"
@@ -256,6 +264,70 @@ def get_delivery_provider() -> DeliveryProvider:
     return NullDeliveryProvider()
 
 
+def client_ip(request: Request) -> str:
+    """Best-effort client IP. Prefer CF-Connecting-IP on Cloudflare."""
+    return (
+        request.headers.get("cf-connecting-ip")
+        or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        or (request.client.host if request.client else "")
+        or "unknown"
+    )
+
+
+def ip_bucket_key(secret: str, purpose: str, ip: str) -> str:
+    return _keyed(secret, f"exposure-intelligence:ratelimit-ip:{purpose}:v1", ip)
+
+
+async def consume_rate_limit(db, bucket_key: str, limit: int, window: timedelta = RATE_LIMIT_WINDOW) -> bool:
+    """Atomically increment a fixed window counter. Returns True if under the limit.
+
+    When the window has expired the counter resets. Callers that receive False should
+    respond with the same shape as a successful-but-empty result where possible, so
+    rate limits cannot be used to probe accounts.
+    """
+    now = datetime.now(timezone.utc)
+    window_start = (now - window).isoformat()
+    row = await db.prepare(
+        "SELECT window_start, count FROM rate_limit_buckets WHERE bucket_key = ?"
+    ).bind(bucket_key).first()
+    if not row or row["window_start"] <= window_start:
+        await db.prepare(
+            """INSERT INTO rate_limit_buckets (bucket_key, window_start, count) VALUES (?, ?, 1)
+               ON CONFLICT(bucket_key) DO UPDATE SET window_start = excluded.window_start, count = 1"""
+        ).bind(bucket_key, now.isoformat()).run()
+        return True
+    if row["count"] >= limit:
+        return False
+    await db.prepare(
+        "UPDATE rate_limit_buckets SET count = count + 1 WHERE bucket_key = ? AND count < ?"
+    ).bind(bucket_key, limit).run()
+    # Re-read in case of a race that hit the ceiling.
+    updated = await db.prepare(
+        "SELECT count FROM rate_limit_buckets WHERE bucket_key = ?"
+    ).bind(bucket_key).first()
+    return bool(updated and updated["count"] <= limit)
+
+
+async def audit(
+    db,
+    event_type: str,
+    *,
+    account_id: Optional[str] = None,
+    object_type: Optional[str] = None,
+    object_id: Optional[str] = None,
+    detail: Optional[str] = None,
+) -> None:
+    """Append a security event. Never pass raw identifiers or codes into detail."""
+    await db.prepare(
+        """INSERT INTO audit_events
+           (id, event_type, account_id, object_type, object_id, detail, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)"""
+    ).bind(
+        str(uuid4()), event_type, account_id, object_type, object_id, detail, now_iso()
+    ).run()
+
+
+
 async def get_active_profile(db, profile_id: str):
     profile = await db.prepare(
         "SELECT id, status, created_at, expires_at, retention_class FROM identity_profiles WHERE id = ?"
@@ -433,7 +505,11 @@ async def create_login_challenge(payload: LoginChallengeRequest, request: Reques
     ).bind(fp, (now - timedelta(hours=1)).isoformat()).first()
     provider = get_delivery_provider()
     deliverable = provider.can_deliver("email", email)
-    if recent["count"] >= LOGIN_CHALLENGES_PER_HOUR or not deliverable:
+    ip_ok = await consume_rate_limit(
+        db, ip_bucket_key(secret, "login", client_ip(request)), LOGIN_CHALLENGES_PER_IP_HOUR
+    )
+    if recent["count"] >= LOGIN_CHALLENGES_PER_HOUR or not deliverable or not ip_ok:
+        await audit(db, "login_challenge_decoy", detail="rate_limit_or_undeliverable")
         return response  # decoy: nothing stored, nothing sent
     code = f"{secrets.randbelow(1_000_000):06d}"
     await db.batch([
@@ -500,6 +576,7 @@ async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest,
         ).bind(str(uuid4()), account["id"], session_digest(secret, token), now.isoformat(),
                now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat()),
     ])
+    await audit(db, "login_success", account_id=account["id"], object_type="session", detail="passwordless")
     response = JSONResponse({"status": "authenticated", "account_id": account["id"],
                              "expires_at": absolute.isoformat()})
     response.set_cookie(
@@ -517,7 +594,9 @@ async def read_session(session=Depends(current_session)):
 @app.post("/v1/auth/logout")
 async def logout(request: Request, session=Depends(current_session)):
     require_same_origin(request)
-    await d1().prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now_iso(), session["session_id"]).run()
+    db = d1()
+    await db.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now_iso(), session["session_id"]).run()
+    await audit(db, "logout", account_id=session["account_id"], object_type="session", object_id=session["session_id"])
     response = JSONResponse({"status": "logged_out"})
     response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     return response
@@ -545,6 +624,15 @@ async def create_investigation(
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
 
+    db = d1()
+    account_key = _keyed(secret, "exposure-intelligence:ratelimit-account:investigation:v1", session["account_id"])
+    if not await consume_rate_limit(db, account_key, INVESTIGATIONS_PER_ACCOUNT_HOUR):
+        await audit(db, "investigation_rate_limited", account_id=session["account_id"], detail="account")
+        raise HTTPException(status_code=429, detail="Investigation limit reached; try again later")
+    if not await consume_rate_limit(db, ip_bucket_key(secret, "investigation", client_ip(request)), INVESTIGATIONS_PER_IP_HOUR):
+        await audit(db, "investigation_rate_limited", account_id=session["account_id"], detail="ip")
+        raise HTTPException(status_code=429, detail="Investigation limit reached; try again later")
+
     normalised = []
     seen = set()
     for item in payload.identifiers:
@@ -562,7 +650,6 @@ async def create_investigation(
     investigation_id = str(uuid4())
     created_at = now_iso()
     expires = (datetime.now(timezone.utc) + RESULT_TTL).isoformat()
-    db = d1()
     identifiers = []
     statements = []
 
@@ -635,6 +722,9 @@ async def create_investigation(
         print(f"investigation failed: {type(exc).__name__}")
         raise HTTPException(status_code=500, detail="Investigation processing failed")
 
+    await audit(db, "investigation_created", account_id=session["account_id"],
+                object_type="investigation", object_id=investigation_id,
+                detail=f"findings:{len(findings)}")
     return {
         "id": investigation_id, "status": "completed",
         "created_at": created_at, "completed_at": completed, "expires_at": expires,
@@ -660,12 +750,17 @@ async def create_investigation(
 
 @app.post("/v1/identity-profiles")
 async def create_identity_profile(
-    payload: IdentityProfileRequest, session=Depends(current_session)
+    payload: IdentityProfileRequest, request: Request, session=Depends(current_session)
 ):
     """Create a pseudonymous profile owned by the logged-in account; grouping is not proof of identity."""
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
+    db = d1()
+    account_key = _keyed(secret, "exposure-intelligence:ratelimit-account:profile:v1", session["account_id"])
+    if not await consume_rate_limit(db, account_key, PROFILES_PER_ACCOUNT_HOUR):
+        await audit(db, "profile_rate_limited", account_id=session["account_id"], detail="account")
+        raise HTTPException(status_code=429, detail="Profile creation limit reached; try again later")
     normalised, seen = [], set()
     for item in payload.identifiers:
         value = normalise_identifier(item.kind, item.value)
@@ -676,7 +771,7 @@ async def create_identity_profile(
         normalised.append({"kind": item.kind, "fingerprint": fingerprint(item.kind, value, secret)})
     if not normalised:
         raise HTTPException(status_code=422, detail="At least one unique identifier is required")
-    profile_id, created_at, db = str(uuid4()), now_iso(), d1()
+    profile_id, created_at = str(uuid4()), now_iso()
     profile_expires = (datetime.now(timezone.utc) + PROFILE_TTL).isoformat()
     statements = [db.prepare(
         """INSERT INTO identity_profiles (id, status, created_at, expires_at, retention_class, account_id)
@@ -697,6 +792,9 @@ async def create_identity_profile(
             "association_basis": "user_asserted_grouping",
         })
     await db.batch(statements)
+    await audit(db, "profile_created", account_id=session["account_id"],
+                object_type="profile", object_id=profile_id,
+                detail=f"identifiers:{len(response_identifiers)}")
     return {
         "id": profile_id, "status": "active", "created_at": created_at,
         "expires_at": profile_expires, "retention_class": "ephemeral",
@@ -784,6 +882,12 @@ async def create_verification_challenge(
             status_code=503,
             detail="No delivery provider can send to this destination. Real addresses require a configured provider after APP 8 review.",
         )
+
+    account_rl = _keyed(secret, "exposure-intelligence:ratelimit-account:ownership:v1", session["account_id"])
+    if not await consume_rate_limit(db, account_rl, OWNERSHIP_CHALLENGES_PER_ACCOUNT_HOUR):
+        await audit(db, "ownership_challenge_rate_limited", account_id=session["account_id"],
+                    object_type="profile", object_id=profile_id, detail="account")
+        raise HTTPException(status_code=429, detail="Challenge limit reached; try again later")
 
     recent = await db.prepare(
         """SELECT COUNT(*) AS count FROM identity_verification_challenges
@@ -914,6 +1018,8 @@ async def verify_identifier_challenge(
     ).bind(claimed["identifier_id"]).first()
     if owner:
         await evaluate_relationships(db, owner["profile_id"])
+    await audit(db, "ownership_verified", account_id=session["account_id"],
+                object_type="identifier", object_id=claimed["identifier_id"], detail="challenge_ok")
     return {
         "status": "verified",
         "ownership_status": "verified",
@@ -1022,6 +1128,14 @@ async def expire_results(db):
         # Keep rows for the 1h rate-limit window, even when consumed or superseded.
         "DELETE FROM auth_challenges WHERE created_at <= ?"
     ).bind((now - timedelta(hours=1)).isoformat()).run()
+    # 2c. Rate-limit buckets whose window is outside the retention window.
+    await db.prepare(
+        "DELETE FROM rate_limit_buckets WHERE window_start <= ?"
+    ).bind((now - RATE_LIMIT_WINDOW).isoformat()).run()
+    # 2d. Audit events past retention (no identifiers stored; still time-bound).
+    await db.prepare(
+        "DELETE FROM audit_events WHERE created_at <= ?"
+    ).bind((now - AUDIT_RETENTION).isoformat()).run()
 
     # 3. Delete expired identity profiles with everything hanging off them.
     profiles = await db.prepare(

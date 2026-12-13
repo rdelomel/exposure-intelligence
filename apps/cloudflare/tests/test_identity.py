@@ -309,3 +309,35 @@ def test_profile_and_investigation_are_tagged_with_account_id(worker):
     assert "account_id" not in profile
     assert "account_id" not in inv
     assert "account_id" not in worker.client.get(f"/v1/identity-profiles/{profile['id']}").json()
+
+
+# ---- steps 4–5: rate limits and audit on identity routes ------------------------------
+
+def test_profile_create_writes_audit_event(worker):
+    p = make_profile(worker)
+    row = worker.db.conn.execute(
+        "SELECT event_type, object_id, detail FROM audit_events WHERE event_type = 'profile_created'"
+    ).fetchone()
+    assert row is not None
+    assert row["object_id"] == p["id"]
+    assert row["detail"].startswith("identifiers:")
+
+
+def test_investigation_rate_limit_returns_429(worker):
+    ensure_logged_in(worker)
+    # Lower the limit in DB by pre-seeding the bucket at the ceiling.
+    secret = worker.env.IDENTIFIER_HMAC_KEY
+    import hmac
+    from hashlib import sha256
+    key = hmac.new(secret.encode(), f"exposure-intelligence:ratelimit-account:investigation:v1:{worker.client.get('/v1/auth/session').json()['account_id']}".encode(), sha256).hexdigest()
+    # Use the same keying as the app via _keyed purpose form
+    account_id = worker.client.get("/v1/auth/session").json()["account_id"]
+    # Call the app helper
+    bucket = worker.main._keyed(secret, "exposure-intelligence:ratelimit-account:investigation:v1", account_id)
+    from datetime import datetime, timezone
+    worker.db.conn.execute(
+        "INSERT INTO rate_limit_buckets (bucket_key, window_start, count) VALUES (?, ?, ?)",
+        (bucket, datetime.now(timezone.utc).isoformat(), 20),
+    )
+    r = worker.client.post("/v1/investigations", json={"identifiers": [{"kind": "email", "value": EMAIL}]})
+    assert r.status_code == 429
