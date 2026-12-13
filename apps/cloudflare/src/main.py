@@ -736,6 +736,7 @@ async def test_webz_connector(
     query = urlencode({"token": secret, "email": value})
     url = f"https://api.webz.io/breaches?{query}"
     started = datetime.now(timezone.utc)
+    stage = "request"
     try:
         response = await fetch(
             url,
@@ -743,7 +744,7 @@ async def test_webz_connector(
                 "method": "GET",
                 "headers": {"Accept": "application/json"},
                 "cache": "no-store",
-                "redirect": "error",
+                "redirect": "manual",
             },
         )
         status = int(response.status)
@@ -766,6 +767,12 @@ async def test_webz_connector(
                 "duration_ms": int((datetime.now(timezone.utc) - started).total_seconds() * 1000),
                 "persisted": False,
             }
+        if 300 <= status < 400:
+            return {
+                "provider": "webz.io", "status": "error", "http_status": status,
+                "error_code": "unexpected_provider_redirect", "persisted": False,
+            }
+        stage = "response_json"
         payload_out = await response.json()
         if not isinstance(payload_out, dict) or not isinstance(payload_out.get("records", []), list):
             raise ValueError("Unexpected Webz.io response shape")
@@ -777,7 +784,8 @@ async def test_webz_connector(
         )
         return {
             "provider": "webz.io", "status": "error",
-            "error_code": "provider_unreachable_or_invalid_response",
+            "error_code": "provider_unreachable_or_invalid_response" if stage == "request" else "provider_response_invalid",
+            "error_stage": stage,
             "error_class": type(exc).__name__[:80],
             "persisted": False,
         }
