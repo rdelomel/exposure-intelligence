@@ -142,3 +142,37 @@ def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker
     assert calls[0][1]["headers"] == {"Accept": "application/json"}
     assert calls[0][1]["redirect"] == "manual"
     assert calls[0][1]["cache"] == "no-store"
+
+
+
+def test_webz_local_transport_failure_does_not_consume_diagnostic_slot(worker, monkeypatch):
+    ensure_login(worker)
+    monkeypatch.setattr(worker.main.worker_env, "WEBZ_API_KEY", "test-secret", raising=False)
+
+    async def failed_fetch(url, **options):
+        raise TypeError("simulated local Fetch binding failure")
+
+    monkeypatch.setattr(worker.main, "fetch", failed_fetch)
+    first = worker.client.post("/v1/sources/webz/test", json={
+        "kind": "email", "value": "alice@example.test"
+    })
+    assert first.status_code == 200
+    assert first.json()["error_code"] == "provider_unreachable_or_invalid_response"
+
+    class FakeResponse:
+        status = 200
+        async def json(self):
+            return {"records": [], "totalResults": 0, "requestsLeft": 4}
+
+    async def successful_fetch(url, **options):
+        return FakeResponse()
+
+    monkeypatch.setattr(worker.main, "fetch", successful_fetch)
+    second = worker.client.post("/v1/sources/webz/test", json={
+        "kind": "email", "value": "alice@example.test"
+    })
+    assert second.status_code == 200, second.text
+    result = second.json()
+    assert result["status"] == "success"
+    assert result["attempts_remaining"] == 2
+    assert result["resets_at"]
