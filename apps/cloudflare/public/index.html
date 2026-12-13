@@ -228,6 +228,15 @@ function renderInvestigation(data) {
     card.append(remediationHeading, list);
     result.append(card);
   }
+  const skipText = {
+    owner_not_verified: "Verify ownership of this identifier to check it against this source.",
+    circuit_open: "This source is temporarily unavailable.",
+    budget_exhausted: "This source's usage limit was reached; try again later."
+  };
+  for (const skipped of data.skipped_sources || []) {
+    result.append(el("p", skipped.source_name + " was not queried for " + skipped.identifier_kind + ": " +
+      (skipText[skipped.reason] || "not available."), "meta muted"));
+  }
   renderInterpretation(data.interpretation);
 
   const expiry = document.createElement("p");

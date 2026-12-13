@@ -13,6 +13,8 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from workers import asgi, env as worker_env
 from risk_interpretation import interpret, normalise_data_classes
+import source_controls
+from source_controls import MAX_MATCHES_PER_LOOKUP
 
 app = FastAPI(title="Exposure Intelligence", version="0.8.0")
 RESULT_TTL = timedelta(hours=4)
@@ -121,10 +123,22 @@ class SourceCandidateRequest(BaseModel):
 
 
 class SourceAdapter(Protocol):
+    """Contract for a source adapter. Optional attributes (all default to the safe value):
+
+    requires_verified_owner  bool   Only query identifiers the account has verified. Default False
+                                    (synthetic only). Every real external adapter must set True.
+    timeout_s / max_retries         Per-attempt timeout and retries for TransientSourceError.
+    hourly_budget                   Max calls per hour across all accounts (None = unlimited).
+    account_hourly_budget           Max calls per hour per account (None = unlimited).
+    derive_query(kind, value)       Sync, pure. Builds the transient lookup token (for example a
+                                    hash prefix) from the normalised value. The handler passes
+                                    only the result to `search`; the value itself never reaches
+                                    adapter network code, logs or storage.
+    """
     source_id: str
     source_type: str
 
-    async def search(self, kind: str, identifier_fingerprint: str, secret: str) -> list[dict]:
+    async def search(self, kind: str, identifier_fingerprint: str, secret: str, query: str | None = None) -> list[dict]:
         """Return only permitted, minimal match evidence for one identifier."""
         ...
 
@@ -178,6 +192,41 @@ class SyntheticFixtureAdapter:
 
 
 SOURCE_ADAPTERS: list[SourceAdapter] = [SyntheticFixtureAdapter()]
+
+
+async def identifier_owner_verified(db, account_id: str, kind: str, identifier_fingerprint: str) -> bool:
+    """True if this account has verified ownership of this identifier in a live profile."""
+    row = await db.prepare(
+        """SELECT 1 AS ok FROM identity_identifiers i
+           JOIN identity_profiles p ON p.id = i.profile_id
+           WHERE p.account_id = ? AND i.identifier_kind = ? AND i.identifier_fingerprint = ?
+             AND i.ownership_status = 'verified'
+             AND (p.expires_at IS NULL OR p.expires_at > ?)
+           LIMIT 1"""
+    ).bind(account_id, kind, identifier_fingerprint, now_iso()).first()
+    return bool(row)
+
+
+async def source_preflight(db, adapter, item: dict, secret: str, account_id: str):
+    """Return a skip reason, or None if the adapter may be called. Cheapest checks first;
+    budget last because it consumes a slot."""
+    if getattr(adapter, "requires_verified_owner", False) and not await identifier_owner_verified(
+        db, account_id, item["kind"], item["fingerprint"]
+    ):
+        return "owner_not_verified"
+    if not await source_controls.circuit_allows(db, adapter.source_id):
+        return "circuit_open"
+    budget = getattr(adapter, "hourly_budget", None)
+    if budget is not None and not await consume_rate_limit(
+        db, _keyed(secret, "exposure-intelligence:ratelimit-source:v1", adapter.source_id), budget
+    ):
+        return "budget_exhausted"
+    per_account = getattr(adapter, "account_hourly_budget", None)
+    if per_account is not None and not await consume_rate_limit(
+        db, _keyed(secret, f"exposure-intelligence:ratelimit-source-account:v1:{adapter.source_id}", account_id), per_account
+    ):
+        return "budget_exhausted"
+    return None
 
 
 async def eligible_source(db, adapter: SourceAdapter, identifier_kind: str):
@@ -869,6 +918,7 @@ async def create_investigation(
             "id": str(uuid4()),
             "kind": item["kind"],
             "fingerprint": fingerprint(item["kind"], item["value"], secret),
+            "_raw": item["value"],  # transient: removed before persistence, never logged
             "matched": False,
         })
 
@@ -890,11 +940,25 @@ async def create_investigation(
         )
 
     findings = []
+    skipped = {}
     try:
         for item in identifiers:
             for adapter in SOURCE_ADAPTERS:
                 registry = await eligible_source(db, adapter, item["kind"])
                 if not registry:
+                    continue
+                skip_reason = await source_preflight(db, adapter, item, secret, session["account_id"])
+                if skip_reason:
+                    skip_time = now_iso()
+                    await db.prepare(
+                        """INSERT INTO source_ingestion_runs
+                           (run_id, source_id, started_at, completed_at, status, trigger_type, error_class)
+                           VALUES (?, ?, ?, ?, 'skipped', 'investigation', ?)"""
+                    ).bind(str(uuid4()), registry["source_id"], skip_time, skip_time, skip_reason).run()
+                    skipped[(registry["source_id"], skip_reason, item["kind"])] = {
+                        "source_name": registry["display_name"], "reason": skip_reason,
+                        "identifier_kind": item["kind"],
+                    }
                     continue
                 run_id, run_started = str(uuid4()), now_iso()
                 await db.prepare(
@@ -904,14 +968,31 @@ async def create_investigation(
                 ).bind(run_id, registry["source_id"], run_started).run()
                 started_clock = datetime.now(timezone.utc)
                 try:
-                    matches = await adapter.search(item["kind"], item["fingerprint"], secret)
+                    derive = getattr(adapter, "derive_query", None)
+                    query = derive(item["kind"], item["_raw"]) if derive else None
+
+                    async def _call(adapter=adapter, item=item, query=query):
+                        if query is None:
+                            return await adapter.search(item["kind"], item["fingerprint"], secret)
+                        return await adapter.search(item["kind"], item["fingerprint"], secret, query=query)
+
+                    matches = await source_controls.run_with_controls(
+                        _call,
+                        timeout_s=getattr(adapter, "timeout_s", source_controls.DEFAULT_TIMEOUT_S),
+                        max_retries=getattr(adapter, "max_retries", source_controls.DEFAULT_MAX_RETRIES),
+                    )
+                    if not isinstance(matches, list):
+                        raise TypeError("adapter returned a non-list")
+                    over_limit = len(matches) > MAX_MATCHES_PER_LOOKUP
+                    matches = matches[:MAX_MATCHES_PER_LOOKUP]
                     accepted = []
                     for match in matches:
                         if not validate_adapter_match(match):
                             continue
                         accepted.append(match)
                     duration_ms = int((datetime.now(timezone.utc) - started_clock).total_seconds() * 1000)
-                    run_status = "succeeded" if len(accepted) == len(matches) else "partial"
+                    run_status = "succeeded" if len(accepted) == len(matches) and not over_limit else "partial"
+                    await source_controls.record_success(db, registry["source_id"])
                     await db.prepare(
                         """UPDATE source_ingestion_runs SET completed_at=?, status=?,
                            records_examined=?, matches_returned=?, matches_accepted=?, duration_ms=?
@@ -945,6 +1026,7 @@ async def create_investigation(
                             "matched_identifier_kind": item["kind"],
                         })
                 except Exception as source_error:
+                    await source_controls.record_failure(db, registry["source_id"])
                     duration_ms = int((datetime.now(timezone.utc) - started_clock).total_seconds() * 1000)
                     await db.prepare(
                         """UPDATE source_ingestion_runs SET completed_at=?, status='failed',
@@ -957,6 +1039,8 @@ async def create_investigation(
                     ).bind(str(uuid4()), registry["source_id"], now_iso(), duration_ms).run()
                     print(f"source adapter failed: {registry['source_id']}:{type(source_error).__name__}")
 
+        for item in identifiers:
+            item.pop("_raw", None)
         completed = now_iso()
         for finding in findings:
             statements.append(
@@ -1014,6 +1098,7 @@ async def create_investigation(
             for finding in findings
         ],
         "interpretation": interpret(findings),
+        "skipped_sources": list(skipped.values()),
     }
 
 
