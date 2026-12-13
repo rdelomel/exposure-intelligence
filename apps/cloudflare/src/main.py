@@ -862,7 +862,8 @@ async def withdraw_identity_relationship(
         """SELECT r.id FROM identity_relationships r
            JOIN identity_identifiers a ON a.id = r.from_identifier_id
            JOIN identity_identifiers b ON b.id = r.to_identifier_id
-           WHERE r.id = ? AND a.profile_id = ? AND b.profile_id = ?"""
+           WHERE r.id = ? AND a.profile_id = ? AND b.profile_id = ?
+             AND r.withdrawn_at IS NULL"""
     ).bind(relationship_id, profile_id, profile_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Relationship not found")
