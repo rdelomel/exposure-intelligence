@@ -272,8 +272,8 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
             }),
             redirect="manual",
         )
-    except Exception:
-        print(f"source discovery research fetch error: exception={__import__('sys').exc_info()[0].__name__}")
+    except Exception as exc:
+        print(f"source discovery research fetch error: exception={type(exc).__name__}")
         raise
     phase = "research_http_status"
     if research_response.status != 200:
