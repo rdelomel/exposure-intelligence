@@ -54,6 +54,14 @@ def _safe_https_url(value: str) -> bool:
         return False
 
 
+def _parse_discovery_output(text_value: str) -> list[dict]:
+    """Parse model output without attempting unsafe or lossy JSON repair."""
+    parsed = json.loads(text_value)
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("candidates"), list):
+        raise ValueError("structured output has invalid shape")
+    return parsed["candidates"]
+
+
 def _validate_candidate(item: object) -> dict | None:
     if not isinstance(item, dict):
         return None
@@ -157,6 +165,15 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
         output = data.get("output", [])
         if not isinstance(output, list):
             raise ValueError("provider output is not an array")
+        response_status = data.get("status")
+        if isinstance(response_status, str) and response_status != "completed":
+            incomplete = data.get("incomplete_details")
+            reason = incomplete.get("reason") if isinstance(incomplete, dict) else None
+            item_statuses = [item.get("status") for item in output if isinstance(item, dict)]
+            print("source discovery provider incomplete: "
+                  f"status={response_status} reason={reason or 'unknown'} "
+                  f"output_item_statuses={item_statuses}")
+            raise ValueError("provider response was not completed")
         text_value = None
         for entry in output:
             if not isinstance(entry, dict) or entry.get("type") != "message":
@@ -170,12 +187,16 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
         if not isinstance(text_value, str) or not text_value.strip():
             raise ValueError("missing structured output text")
         phase = "structured_output_json"
-        parsed = json.loads(text_value)
-        if not isinstance(parsed, dict) or not isinstance(parsed.get("candidates"), list):
-            raise ValueError("structured output has invalid shape")
+        try:
+            parsed_candidates = _parse_discovery_output(text_value)
+        except json.JSONDecodeError as exc:
+            print("source discovery structured output invalid JSON: "
+                  f"characters={len(text_value)} line={exc.lineno} "
+                  f"column={exc.colno} position={exc.pos}")
+            raise
         usage = data.get("usage") or {}
         total_tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
-        return parsed["candidates"], str(data.get("model") or model), total_tokens if isinstance(total_tokens, int) else None
+        return parsed_candidates, str(data.get("model") or model), total_tokens if isinstance(total_tokens, int) else None
     except HTTPException:
         raise
     except Exception as exc:
