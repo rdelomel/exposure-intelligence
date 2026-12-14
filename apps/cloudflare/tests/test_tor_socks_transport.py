@@ -71,7 +71,7 @@ def test_only_plain_http_onion_urls_are_accepted():
 
 
 def test_fetch_uses_no_redirects_and_returns_bounded_response():
-    url = "http://${host}.onion/research/notice-001.html"
+    url = "http://aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion/research/notice-001.html"
     response = FakeResponse(url, chunks=[b"<html>", b"synthetic</html>"])
     session = FakeSession(response)
 
@@ -92,7 +92,7 @@ def test_fetch_uses_no_redirects_and_returns_bounded_response():
 
 
 def test_redirect_is_returned_but_never_followed():
-    url = "http://fixtureexample.onion/research/notice-001.html"
+    url = "http://aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion/research/notice-001.html"
     session = FakeSession(FakeResponse(
         url, status=302, headers={"Location": "/login", "Content-Type": "text/html"},
         chunks=[b""],
@@ -109,7 +109,7 @@ def test_redirect_is_returned_but_never_followed():
 
 
 def test_rejects_oversized_declared_response_before_reading():
-    url = "http://fixtureexample.onion/research/notice-001.html"
+    url = "http://aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion/research/notice-001.html"
     session = FakeSession(FakeResponse(
         url, headers={"Content-Type": "text/html", "Content-Length": "9000"},
         chunks=[b"should-not-be-read"],
@@ -124,7 +124,7 @@ def test_rejects_oversized_declared_response_before_reading():
 
 
 def test_rejects_oversized_stream_even_without_content_length():
-    url = "http://fixtureexample.onion/research/notice-001.html"
+    url = "http://aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion/research/notice-001.html"
     session = FakeSession(FakeResponse(
         url, headers={"Content-Type": "text/html"},
         chunks=[b"x" * 8192, b"y"],
