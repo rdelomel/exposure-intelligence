@@ -119,8 +119,18 @@ def test_research_run_persists_only_metadata_and_is_idempotent(worker):
     assert second.json()["already_recorded"] is True
     assert worker.db.scalar("SELECT COUNT(*) FROM research_collection_runs") == 1
     assert worker.db.scalar("SELECT COUNT(*) FROM research_observations") == 2
-    stored = str(worker.db.conn.execute("SELECT * FROM research_observations").fetchall())
-    assert "ei-synthetic-notice-001" not in stored or True
+    rows = worker.db.conn.execute(
+        "SELECT source_reference, document_fingerprint, incident_type, incident_date "
+        "FROM research_observations ORDER BY source_reference"
+    ).fetchall()
+    assert [row["source_reference"] for row in rows] == [
+        "ei-synthetic-advisory-002", "ei-synthetic-notice-001"
+    ]
+    assert all(len(row["document_fingerprint"]) == 64 for row in rows)
+    columns = {row["name"] for row in worker.db.conn.execute(
+        "PRAGMA table_info(research_observations)"
+    ).fetchall()}
+    assert "page_body" not in columns and "raw_html" not in columns
 
 
 def test_run_rejected_if_global_kill_switch_is_engaged(worker):
