@@ -136,6 +136,21 @@ Required NAS-host environment variables:
 - `EI_CONTROL_PLANE_TOKEN`: same value configured as the Worker secret `TOR_RESEARCH_INGEST_TOKEN`.
 - `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: required only when the Worker is protected by an Access policy that uses service tokens.
 
+After the D1 migrations and the owner-approved target have been configured, rebuild the collector image and run the bridge manually from the NAS host:
+
+```bash
+cd /home/rdelomel/exposure-intelligence/research-onion-collector
+docker-compose build collector
+export EI_CONTROL_PLANE_URL="https://<your-worker-hostname>"
+read -rsp "Worker ingest token: " EI_CONTROL_PLANE_TOKEN; echo
+export EI_CONTROL_PLANE_TOKEN
+# If Cloudflare Access service authentication is required, export both CF_ACCESS_CLIENT_ID
+# and CF_ACCESS_CLIENT_SECRET before continuing.
+python3 cloudflare_runner.py
+```
+
+The bridge returns without starting a collector when Cloudflare reports that the kill switch is engaged or no approved target is available. Do not put either token in Git, shell history or chat.
+
 The global control remains disabled (`enabled=0`, `kill_switch=1`) and no research targets are seeded by migrations. A deliberately disabled registration script is provided at `research-onion-collector/register-owned-fixture.sql`. After confirming migrations 0017 and 0018 in the remote D1 ledger, it can be run to register the NAS fixture as `pending_review` and disabled:
 
 ```bash
