@@ -78,7 +78,6 @@ def test_discovery_output_prefix_classification_is_safe_and_bounded(worker):
     assert _classify_output_prefix("   ") == "empty"
 
 def test_research_response_extractor_uses_completed_message_after_tool_call(worker):
-    import pytest
     from source_discovery_api import _extract_responses_text
 
     response = {
@@ -144,10 +143,19 @@ def test_assessment_extractor_rejects_refusal(worker):
         })
 
 
+
+
+def test_candidate_schema_only_allows_requested_categories(worker):
+    from source_discovery_api import _candidate_schema
+
+    schema = _candidate_schema(4, ["public_disclosure", "research_blog"])
+    allowed = schema["properties"]["candidates"]["items"]["properties"]["category"]["enum"]
+    assert allowed == ["public_disclosure", "research_blog"]
+
+
 def test_openrouter_discovery_uses_separate_research_and_assessment_requests(worker, monkeypatch):
     import asyncio
     import json
-    from types import SimpleNamespace
     import source_discovery_api
 
     worker.env.OPENROUTER_API_KEY = "test-openrouter-key-long-enough"
