@@ -1,0 +1,249 @@
+"""Bounded, metadata-only crawler core for explicitly authorised onion sources.
+
+This module deliberately has no network implementation. A deployment supplies a
+transport that routes through an isolated Tor SOCKS proxy. The collector itself
+enforces origin/path scope, response limits, no redirects, no scripts, no forms,
+no downloads and no extraction of page bodies or personal data.
+
+Only Exposure Intelligence research metadata tags are interpreted:
+  <meta name="ei:incident-type" content="breach_notice">
+  <meta name="ei:incident-date" content="2026-12-01">
+  <meta name="ei:source-reference" content="incident-123">
+
+A source must be approved separately before a transport is configured or invoked.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from hashlib import sha256
+from html.parser import HTMLParser
+import re
+from typing import Awaitable, Callable
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+
+INCIDENT_TYPES = frozenset({
+    "breach_notice",
+    "ransomware_claim",
+    "security_advisory",
+    "dataset_advertisement",
+    "other",
+})
+OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9._:-]{1,120}$")
+
+
+@dataclass(frozen=True)
+class ResearchTarget:
+    target_id: str
+    source_id: str
+    onion_origin: str
+    allowed_path_prefixes: tuple[str, ...]
+    max_pages: int = 5
+    max_depth: int = 1
+    max_bytes_per_page: int = 131072
+    min_interval_seconds: float = 5.0
+    enabled: bool = False
+    authorised: bool = False
+    review_current: bool = False
+
+
+@dataclass(frozen=True)
+class FetchResponse:
+    status: int
+    final_url: str
+    content_type: str
+    body: bytes
+
+
+@dataclass(frozen=True)
+class ResearchObservation:
+    source_id: str
+    source_reference: str
+    document_fingerprint: str
+    incident_type: str
+    incident_date: str | None
+
+
+@dataclass(frozen=True)
+class CollectionResult:
+    status: str
+    pages_requested: int
+    pages_accepted: int
+    bytes_received: int
+    observations: tuple[ResearchObservation, ...]
+    error_code: str | None = None
+
+
+FetchFunction = Callable[[str, int], Awaitable[FetchResponse]]
+
+
+def _normalise_origin(value: str) -> str:
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "http"
+        or not parsed.hostname
+        or not parsed.hostname.lower().endswith(".onion")
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port not in (None, 80)
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Target must be a plain HTTP onion origin without credentials or path")
+    return f"http://{parsed.hostname.lower()}"
+
+
+def _in_scope(url: str, target: ResearchTarget) -> bool:
+    parsed = urlsplit(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+    if origin != _normalise_origin(target.onion_origin):
+        return False
+    if parsed.scheme != "http" or parsed.username or parsed.password:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
+    path = parsed.path or "/"
+    return any(
+        path == prefix.rstrip("/") or path.startswith(prefix.rstrip("/") + "/")
+        for prefix in target.allowed_path_prefixes
+    )
+
+
+def _canonical_url(url: str) -> str:
+    parsed = urlsplit(url)
+    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "/", "", ""))
+
+
+class _MetadataParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links: list[str] = []
+        self.metadata: dict[str, str] = {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag.lower() == "a":
+            href = attrs.get("href")
+            if href:
+                self.links.append(href)
+        if tag.lower() == "meta":
+            name = (attrs.get("name") or "").strip().lower()
+            content = (attrs.get("content") or "").strip()
+            if name in {
+                "ei:incident-type",
+                "ei:incident-date",
+                "ei:source-reference",
+            } and content:
+                self.metadata[name] = content
+
+
+def _extract_observation(source_id: str, url: str, parser: _MetadataParser) -> ResearchObservation | None:
+    incident_type = parser.metadata.get("ei:incident-type", "").lower()
+    source_reference = parser.metadata.get("ei:source-reference", "")
+    incident_date = parser.metadata.get("ei:incident-date") or None
+
+    if incident_type not in INCIDENT_TYPES or not OPAQUE_REFERENCE.fullmatch(source_reference):
+        return None
+    if incident_date:
+        try:
+            date.fromisoformat(incident_date)
+        except ValueError:
+            incident_date = None
+
+    fingerprint = sha256(_canonical_url(url).encode("utf-8")).hexdigest()
+    return ResearchObservation(
+        source_id=source_id,
+        source_reference=source_reference,
+        document_fingerprint=fingerprint,
+        incident_type=incident_type,
+        incident_date=incident_date,
+    )
+
+
+async def collect_target(
+    target: ResearchTarget,
+    fetch: FetchFunction,
+) -> CollectionResult:
+    """Collect a bounded set of approved research metadata from one onion target.
+
+    The transport must enforce a request timeout and route only through Tor. It must
+    not follow redirects. The target is fail-closed unless all approval flags are true.
+    """
+    if not (target.enabled and target.authorised and target.review_current):
+        return CollectionResult("skipped", 0, 0, 0, (), "target_not_approved")
+    if not 1 <= target.max_pages <= 10 or not 0 <= target.max_depth <= 2:
+        return CollectionResult("skipped", 0, 0, 0, (), "target_budget_invalid")
+    if not 1024 <= target.max_bytes_per_page <= 262144:
+        return CollectionResult("skipped", 0, 0, 0, (), "byte_budget_invalid")
+    try:
+        origin = _normalise_origin(target.onion_origin)
+    except ValueError:
+        return CollectionResult("skipped", 0, 0, 0, (), "invalid_onion_origin")
+    if not target.allowed_path_prefixes or any(
+        not prefix.startswith("/") or ".." in prefix.split("/") for prefix in target.allowed_path_prefixes
+    ):
+        return CollectionResult("skipped", 0, 0, 0, (), "invalid_path_scope")
+
+    start_url = origin + target.allowed_path_prefixes[0]
+    pending: list[tuple[str, int]] = [(start_url, 0)]
+    visited: set[str] = set()
+    observations: dict[str, ResearchObservation] = {}
+    requested = accepted = byte_count = 0
+
+    while pending and requested < target.max_pages:
+        url, depth = pending.pop(0)
+        canonical = _canonical_url(url)
+        if canonical in visited or not _in_scope(canonical, target):
+            continue
+        visited.add(canonical)
+        requested += 1
+
+        try:
+            response = await fetch(canonical, target.max_bytes_per_page)
+        except Exception:
+            return CollectionResult(
+                "partial" if accepted else "failed", requested, accepted, byte_count,
+                tuple(observations.values()), "transport_error",
+            )
+
+        if response.final_url != canonical:
+            return CollectionResult(
+                "partial" if accepted else "failed", requested, accepted, byte_count,
+                tuple(observations.values()), "redirect_or_url_changed",
+            )
+        if response.status != 200:
+            continue
+        if response.content_type.split(";", 1)[0].strip().lower() != "text/html":
+            continue
+        if len(response.body) > target.max_bytes_per_page:
+            return CollectionResult(
+                "partial" if accepted else "failed", requested, accepted, byte_count,
+                tuple(observations.values()), "response_too_large",
+            )
+        byte_count += len(response.body)
+        accepted += 1
+
+        try:
+            html = response.body.decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            continue
+        parser = _MetadataParser()
+        parser.feed(html)
+        observation = _extract_observation(target.source_id, canonical, parser)
+        if observation:
+            observations[observation.document_fingerprint] = observation
+
+        if depth < target.max_depth:
+            for href in parser.links:
+                candidate = urljoin(canonical, href)
+                candidate = _canonical_url(candidate)
+                if _in_scope(candidate, target) and candidate not in visited:
+                    pending.append((candidate, depth + 1))
+                    if len(pending) + requested >= target.max_pages:
+                        break
+
+    return CollectionResult(
+        "succeeded", requested, accepted, byte_count, tuple(observations.values())
+    )
