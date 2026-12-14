@@ -17,6 +17,7 @@ def _hostname(public_key=bytes(range(32)), version=3):
 def test_accepts_valid_tor_v3_hostname():
     assert is_valid_v3_onion_host(_hostname())
     assert is_valid_v3_onion_host(_hostname().upper())
+    assert is_valid_v3_onion_host(_hostname() + ".onion")
 
 
 def test_rejects_invalid_length_and_base32_alphabet():
