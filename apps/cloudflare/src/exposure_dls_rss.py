@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
 import xml.etree.ElementTree as ET
 
 from exposure_claim_pipeline import ClaimValidationError
@@ -91,6 +92,11 @@ def parse_approved_dls_rss(xml_bytes: bytes, *, source_id: str) -> list[dict]:
             links = [node for node in item.findall(f"{ATOM}link")
                      if node.attrib.get("rel", "alternate") == "alternate"]
             permalink = links[0].attrib.get("href", "") if len(links) == 1 else ""
+
+        if not reference:
+            raise ClaimValidationError("Feed item is missing a stable GUID or Atom ID")
+        # Hash feed identifiers: GUIDs are often URLs and are not safe opaque IDs.
+        reference = "rss:" + sha256(reference.encode("utf-8")).hexdigest()
 
         try:
             try:
