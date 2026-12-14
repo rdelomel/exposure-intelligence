@@ -253,46 +253,48 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
     )
     phase = "research_fetch"
     try:
-        research_response = await fetch(
-            "https://openrouter.ai/api/v1/responses", method="POST",
-            headers=headers,
-            body=json.dumps({
-                "model": model,
-                "input": research_prompt,
-                "tools": [{
-                    "type": "openrouter:web_search",
-                    "parameters": {
-                        "engine": "exa", "max_results": 5,
-                        "max_total_results": min(15, maximum * 2),
-                        "max_uses": 2,
-                    },
-                }],
-                "max_tool_calls": 2,
-                "max_output_tokens": 3500,
-            }),
-            redirect="manual",
-        )
-    except Exception as exc:
-        print(f"source discovery research fetch error: exception={type(exc).__name__}")
-        raise
-    phase = "research_http_status"
-    if research_response.status != 200:
-        print(f"source discovery research HTTP failure: status={research_response.status}")
-        raise HTTPException(status_code=502, detail="OpenRouter research request failed")
+        try:
+            research_response = await fetch(
+                "https://openrouter.ai/api/v1/responses", method="POST",
+                headers=headers,
+                body=json.dumps({
+                    "model": model,
+                    "input": research_prompt,
+                    "tools": [{
+                        "type": "openrouter:web_search",
+                        "parameters": {
+                            "engine": "exa", "max_results": 5,
+                            "max_total_results": min(15, maximum * 2),
+                            "max_uses": 2,
+                        },
+                    }],
+                    "max_tool_calls": 2,
+                    "max_output_tokens": 3500,
+                }),
+                redirect="manual",
+            )
+        except Exception as exc:
+            print(f"source discovery research fetch error: exception={type(exc).__name__}")
+            raise
 
-    phase = "research_response_json"
-    try:
-        research_data = await research_response.json()
-    except Exception as exc:
-        print(f"source discovery research JSON error: exception={type(exc).__name__}")
-        raise
+        phase = "research_http_status"
+        if research_response.status != 200:
+            print(f"source discovery research HTTP failure: status={research_response.status}")
+            raise HTTPException(status_code=502, detail="OpenRouter research request failed")
 
-    response_metadata = _responses_diagnostic_metadata(research_data)
-    print("source discovery research response metadata: " + json.dumps(response_metadata, separators=(",", ":")))
-    phase = "research_response_validation"
-    research_text = _extract_responses_text(research_data)
-    if len(research_text) > 16000:
-        research_text = research_text[:16000]
+        phase = "research_response_json"
+        try:
+            research_data = await research_response.json()
+        except Exception as exc:
+            print(f"source discovery research JSON error: exception={type(exc).__name__}")
+            raise
+
+        response_metadata = _responses_diagnostic_metadata(research_data)
+        print("source discovery research response metadata: " + json.dumps(response_metadata, separators=(",", ":")))
+        phase = "research_response_validation"
+        research_text = _extract_responses_text(research_data)
+        if len(research_text) > 16000:
+            research_text = research_text[:16000]
 
         phase = "assessment_request"
         schema = _candidate_schema(maximum, categories)
