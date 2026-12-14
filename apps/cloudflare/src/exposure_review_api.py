@@ -55,7 +55,7 @@ def _text(value, field, limit):
 async def submit_candidate(payload: dict, authorization: str | None = Header(default=None)):
     _auth(authorization)
     allowed = {"source_id","source_family","source_reference","source_url",
-               "publisher_label","publisher_actor","published_at","submitted_by"}
+               "publisher_label","publisher_actor","published_at","submitted_by","consent_confirmed"}
     if not isinstance(payload, dict) or set(payload) != allowed:
         raise HTTPException(status_code=422, detail="Candidate fields are incomplete or unsupported")
     source_id = _text(payload["source_id"], "source_id", 100)
@@ -82,18 +82,27 @@ async def submit_candidate(payload: dict, authorization: str | None = Header(def
             raise HTTPException(status_code=422, detail="published_at must be timezone-aware ISO-8601")
     submitter = _text(payload["submitted_by"], "submitted_by", 120)
     source_url = _url(payload["source_url"])
+    consent = payload["consent_confirmed"]
+    if type(consent) is not bool:
+        raise HTTPException(status_code=422, detail="consent_confirmed must be boolean")
+    if family == "public_telegram":
+        parsed_source = urlsplit(source_url)
+        if parsed_source.hostname not in {"t.me", "www.t.me"} or consent is not True:
+            raise HTTPException(status_code=422, detail="Telegram references must be user-submitted with explicit consent and a public t.me permalink")
+    elif consent:
+        raise HTTPException(status_code=422, detail="Consent flag is only used for Telegram user submissions")
     candidate_id = hashlib.sha256(f"{source_id}:{reference}".encode()).hexdigest()
     now = _now()
     # Candidate intake never activates a source and never creates an exposure claim.
     await worker_env.DB.prepare(
         """INSERT INTO exposure_review_candidates
            (candidate_id,source_id,source_family,source_reference,source_url,
-            publisher_label,publisher_actor,published_at,submitted_by,review_status,
+            publisher_label,publisher_actor,published_at,submitted_by,consent_confirmed,review_status,
             created_at,updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)
+           VALUES (?,?,?,?,?,?,?,?,?,?,'pending',?,?)
            ON CONFLICT(source_id,source_reference) DO NOTHING"""
     ).bind(candidate_id,source_id,family,reference,source_url,label,actor,published,
-           submitter,now,now).run()
+           submitter,1 if consent else 0,now,now).run()
     row = await worker_env.DB.prepare(
         "SELECT candidate_id, review_status FROM exposure_review_candidates WHERE source_id=? AND source_reference=?"
     ).bind(source_id,reference).first()
@@ -108,7 +117,7 @@ async def list_candidates(status: str = Query(default="pending", pattern="^(pend
     where = "" if status == "all" else "WHERE review_status = ?"
     stmt = worker_env.DB.prepare(
         f"""SELECT candidate_id,source_id,source_family,source_reference,source_url,
-                   publisher_label,publisher_actor,published_at,submitted_by,
+                   publisher_label,publisher_actor,published_at,submitted_by,consent_confirmed,
                    review_status,created_at FROM exposure_review_candidates
             {where} ORDER BY created_at DESC LIMIT ?"""
     )
