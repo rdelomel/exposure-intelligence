@@ -136,6 +136,12 @@ Required NAS-host environment variables:
 - `EI_CONTROL_PLANE_TOKEN`: same value configured as the Worker secret `TOR_RESEARCH_INGEST_TOKEN`.
 - `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: required only when the Worker is protected by an Access policy that uses service tokens.
 
-The global control remains disabled (`enabled=0`, `kill_switch=1`) and no research targets are seeded. The API will return HTTP 423 until an explicitly assessed source and target have been configured and the global control is deliberately enabled. Do not enable a source merely because an onion address is reachable. The NAS synthetic fixture is suitable for the integration test only after its owner-authorised test scope and review record have been entered.
+The global control remains disabled (`enabled=0`, `kill_switch=1`) and no research targets are seeded by migrations. A deliberately disabled registration script is provided at `research-onion-collector/register-owned-fixture.sql`. After confirming migrations 0017 and 0018 in the remote D1 ledger, it can be run to register the NAS fixture as `pending_review` and disabled:
 
-This is the first control-plane integration, not yet a continuously scheduled production service. Schedule the NAS bridge only after the owner-authorised fixture target has been configured and a manual end-to-end run has been verified. The future Cloudflare Container deployment remains a separate step; it must not weaken the collector's network isolation or bypass these D1 approval checks.
+```bash
+uv run pywrangler d1 execute exposure-intelligence-db --remote --file research-onion-collector/register-owned-fixture.sql
+```
+
+Review `docs/owned-onion-fixture-authorisation.md` before changing the source to `approved` or enabling its target. The registration script does not approve or enable anything. The global control must remain disabled until the source and target reviews are recorded and the owner deliberately releases the kill switch. Do not enable a source merely because an onion address is reachable.
+
+This is the first control-plane integration, not yet a continuously scheduled production service. The NAS bridge can be run manually after the owner-authorised fixture target has been approved and the global control deliberately enabled. Only after a successful manual Cloudflare/D1 round trip should it be scheduled. The future Cloudflare Container deployment remains a separate step; it must not weaken the collector's network isolation or bypass these D1 approval checks.
