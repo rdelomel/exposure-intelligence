@@ -17,6 +17,8 @@ def test_discovery_candidate_validation_accepts_bounded_https_metadata():
     item = _validate_candidate(_candidate())
     assert item is not None
     assert item["category"] == "public_disclosure"
+    assert item["evidence"] == [{"url": "https://example.com/about", "title": "About"}]
+    assert "snippet" not in item["evidence"][0]
 
 
 def test_discovery_candidate_rejects_non_https_or_credential_urls():
