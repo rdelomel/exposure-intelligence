@@ -107,7 +107,7 @@ def _in_scope(url: str, target: ResearchTarget) -> bool:
         return False
     path = parsed.path or "/"
     # Reject encoded separators/traversal and ambiguous path forms before scope checks.
-    if "%" in path or "\\\\" in path or "//" in path or any(part in {".", ".."} for part in path.split("/")):
+    if "%" in path or "\\" in path or "//" in path or any(part in {".", ".."} for part in path.split("/")):
         return False
     return any(
         path == prefix.rstrip("/") or path.startswith(prefix.rstrip("/") + "/")
@@ -186,7 +186,7 @@ async def collect_target(
     except ValueError:
         return CollectionResult("skipped", 0, 0, 0, (), "invalid_onion_origin")
     if not target.allowed_path_prefixes or any(
-        not prefix.startswith("/") or ".." in prefix.split("/") or "%" in prefix or "?" in prefix or "#" in prefix or "\\\\" in prefix
+        not prefix.startswith("/") or ".." in prefix.split("/") or "%" in prefix or "?" in prefix or "#" in prefix or "\\" in prefix
         for prefix in target.allowed_path_prefixes
     ):
         return CollectionResult("skipped", 0, 0, 0, (), "invalid_path_scope")
