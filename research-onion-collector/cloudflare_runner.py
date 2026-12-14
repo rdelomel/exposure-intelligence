@@ -53,6 +53,7 @@ def api_request(method: str, path: str, payload: dict | None = None):
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
+	"User-Agent": "curl/8.0",
     }
     access_id = os.getenv("CF_ACCESS_CLIENT_ID", "").strip()
     access_secret = os.getenv("CF_ACCESS_CLIENT_SECRET", "").strip()
