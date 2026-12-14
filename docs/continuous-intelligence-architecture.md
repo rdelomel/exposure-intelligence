@@ -93,6 +93,6 @@ Source evidence retention and free-user report retention are separate controls. 
 4. Durable Object source coordinator.
 5. Container compatibility and remote build/deploy proof.
 6. FireIntel licensing enquiry and, if approved, first provider adapter.
-7. Controlled Tor research Container against our own onion fixture.
+7. Controlled Tor research Container against our own onion fixture. The transport implementation lives in `apps/cloudflare/src/tor_socks_transport.py` and uses the optional `tor-research` dependency group. It requires a private SOCKS5 Tor sidecar named `tor` on the collector's isolated network; it does not use the NAS Tor container's disabled SOCKS listener.
 8. User-facing repository-backed report.
 9. Operational hardening, deletion verification, spend controls and incident response.
