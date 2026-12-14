@@ -19,6 +19,7 @@ def approved_target(**overrides):
         "max_pages": 5,
         "max_depth": 1,
         "max_bytes_per_page": 8192,
+        "min_interval_seconds": 0,
         "enabled": True,
         "authorised": True,
         "review_current": True,
