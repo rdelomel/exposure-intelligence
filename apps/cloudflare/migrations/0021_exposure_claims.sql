@@ -34,3 +34,12 @@ CREATE INDEX IF NOT EXISTS idx_exposure_claims_source
     ON exposure_claims(source_id, last_observed_at);
 CREATE INDEX IF NOT EXISTS idx_exposure_claims_domain
     ON exposure_claims(claim_status, last_observed_at);
+
+-- Indexed domain correlation avoids scanning JSON blobs for every customer lookup.
+CREATE TABLE IF NOT EXISTS exposure_claim_domains (
+    claim_id TEXT NOT NULL REFERENCES exposure_claims(claim_id) ON DELETE CASCADE,
+    domain TEXT NOT NULL,
+    PRIMARY KEY (claim_id, domain)
+);
+CREATE INDEX IF NOT EXISTS idx_exposure_claim_domains_domain
+    ON exposure_claim_domains(domain, claim_id);
