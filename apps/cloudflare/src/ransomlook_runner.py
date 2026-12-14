@@ -51,7 +51,13 @@ def main():
         return request_json(base,"/internal/v1/source-health",health_token,payload)
     def submit(payload):
         return request_json(base,"/internal/v1/exposure-review/candidates",review_token,payload)
-    result=poll_ransomlook(config)
+    try:
+        result=poll_ransomlook(config)
+    except PollError as exc:
+        report({"source_id":source_id,"outcome":exc.outcome,"http_status":exc.status,
+                "latency_ms":0,"item_count":0,
+                "parse_failures":1 if exc.outcome=="parse_error" else 0})
+        raise
     if result["status"]=="skipped":
         print("RansomLook poll skipped: source is not approved or interval has not elapsed.")
         return 0
