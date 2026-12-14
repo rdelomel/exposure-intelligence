@@ -120,3 +120,31 @@ def test_never_creates_observation_from_arbitrary_page_text():
 
     result = asyncio.run(collect_target(approved_target(max_pages=1), fetch))
     assert result.observations == ()
+
+def test_uses_explicit_start_path_within_allowed_scope():
+    requested = []
+
+    async def fetch(url, max_bytes):
+        requested.append(url)
+        return FetchResponse(200, url, "text/html", b"<html></html>")
+
+    result = asyncio.run(collect_target(
+        approved_target(max_pages=1),
+        fetch,
+        start_path="/research/notice-001.html",
+    ))
+    assert result.status == "succeeded"
+    assert requested == [ORIGIN + "/research/notice-001.html"]
+
+
+def test_rejects_explicit_start_path_outside_allowed_scope():
+    async def fetch(url, max_bytes):
+        raise AssertionError("out-of-scope start path must not be fetched")
+
+    result = asyncio.run(collect_target(
+        approved_target(),
+        fetch,
+        start_path="/admin",
+    ))
+    assert result.status == "skipped"
+    assert result.error_code == "invalid_start_path"
