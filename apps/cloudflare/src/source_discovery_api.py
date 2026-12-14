@@ -140,6 +140,37 @@ def _candidate_schema(maximum: int, categories: list[str]) -> dict:
         "required": ["candidates"], "additionalProperties": False}
 
 
+def _responses_diagnostic_metadata(data: object) -> dict:
+    """Return bounded response-shape metadata only; never include provider text."""
+    if not isinstance(data, dict):
+        return {"root_type": type(data).__name__}
+    output = data.get("output")
+    metadata = {
+        "root_type": "dict",
+        "response_status": data.get("status") if isinstance(data.get("status"), str) else "missing_or_non_string",
+        "output_type": type(output).__name__,
+    }
+    if isinstance(output, list):
+        items = []
+        for entry in output[:12]:
+            if not isinstance(entry, dict):
+                items.append({"item_type": type(entry).__name__})
+                continue
+            item = {"type": entry.get("type") if isinstance(entry.get("type"), str) else "unknown",
+                    "status": entry.get("status") if isinstance(entry.get("status"), str) else "missing"}
+            content = entry.get("content")
+            if isinstance(content, list):
+                item["content_types"] = [
+                    part.get("type") if isinstance(part, dict) and isinstance(part.get("type"), str)
+                    else "unknown"
+                    for part in content[:8]
+                ]
+            items.append(item)
+        metadata["output_items"] = items
+        metadata["output_item_count"] = len(output)
+    return metadata
+
+
 def _extract_responses_text(data: object) -> str:
     """Extract the final research message; reject tool-call-only/incomplete responses."""
     if not isinstance(data, dict):
@@ -220,31 +251,47 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
         "Return concise research notes only. For each lead include its canonical HTTPS URL, name, operator "
         "if known, evidence URLs and titles, and a short factual snippet. Do not assess or approve sources."
     )
-    phase = "research_request"
+    phase = "research_fetch"
     try:
-        research_response = await fetch(
-            "https://openrouter.ai/api/v1/responses", method="POST",
-            headers=headers,
-            body=json.dumps({
-                "model": model,
-                "input": research_prompt,
-                "tools": [{
-                    "type": "openrouter:web_search",
-                    "parameters": {
-                        "engine": "exa", "max_results": 5,
-                        "max_total_results": min(15, maximum * 2),
-                        "max_uses": 2,
-                    },
-                }],
-                "max_tool_calls": 2,
-                "max_output_tokens": 3500,
-            }),
-            redirect="manual",
-        )
-        if int(research_response.status) != 200:
-            print(f"source discovery research HTTP failure: status={int(research_response.status)}")
+        try:
+            research_response = await fetch(
+                "https://openrouter.ai/api/v1/responses", method="POST",
+                headers=headers,
+                body=json.dumps({
+                    "model": model,
+                    "input": research_prompt,
+                    "tools": [{
+                        "type": "openrouter:web_search",
+                        "parameters": {
+                            "engine": "exa", "max_results": 5,
+                            "max_total_results": min(15, maximum * 2),
+                            "max_uses": 2,
+                        },
+                    }],
+                    "max_tool_calls": 2,
+                    "max_output_tokens": 3500,
+                }),
+                redirect="manual",
+            )
+        except Exception as exc:
+            print(f"source discovery research fetch error: exception={type(exc).__name__}")
+            raise
+
+        phase = "research_http_status"
+        if research_response.status != 200:
+            print(f"source discovery research HTTP failure: status={research_response.status}")
             raise HTTPException(status_code=502, detail="OpenRouter research request failed")
-        research_data = await research_response.json()
+
+        phase = "research_response_json"
+        try:
+            research_data = await research_response.json()
+        except Exception as exc:
+            print(f"source discovery research JSON error: exception={type(exc).__name__}")
+            raise
+
+        response_metadata = _responses_diagnostic_metadata(research_data)
+        print("source discovery research response metadata: " + json.dumps(response_metadata, separators=(",", ":")))
+        phase = "research_response_validation"
         research_text = _extract_responses_text(research_data)
         if len(research_text) > 16000:
             research_text = research_text[:16000]

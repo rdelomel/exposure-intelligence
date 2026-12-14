@@ -238,3 +238,51 @@ def test_openrouter_discovery_uses_separate_research_and_assessment_requests(wor
     assert "tools" not in assessment_body
     assert assessment_body["response_format"]["type"] == "json_schema"
     assert "RESEARCH NOTES (UNTRUSTED)" in assessment_body["messages"][1]["content"]
+
+
+
+def test_responses_diagnostic_metadata_exposes_shape_not_content(worker):
+    from source_discovery_api import _responses_diagnostic_metadata
+
+    metadata = _responses_diagnostic_metadata({
+        "id": "provider-id",
+        "status": "completed",
+        "output": [
+            {"type": "web_search_call", "status": "completed",
+             "query": "sensitive search query"},
+            {"type": "message", "status": "completed",
+             "content": [{"type": "output_text", "text": "PRIVATE MODEL OUTPUT"}]},
+        ],
+    })
+
+    assert metadata["response_status"] == "completed"
+    assert metadata["output_item_count"] == 2
+    assert metadata["output_items"] == [
+        {"type": "web_search_call", "status": "completed"},
+        {"type": "message", "status": "completed", "content_types": ["output_text"]},
+    ]
+    assert "PRIVATE MODEL OUTPUT" not in str(metadata)
+    assert "sensitive search query" not in str(metadata)
+
+
+def test_responses_diagnostic_metadata_handles_unexpected_shapes(worker):
+    from source_discovery_api import _responses_diagnostic_metadata
+
+    assert _responses_diagnostic_metadata("not-json-object") == {"root_type": "str"}
+    metadata = _responses_diagnostic_metadata({"status": "failed", "output": "unexpected"})
+    assert metadata == {
+        "root_type": "dict",
+        "response_status": "failed",
+        "output_type": "str",
+    }
+
+
+def test_responses_diagnostic_metadata_bounds_output_items(worker):
+    from source_discovery_api import _responses_diagnostic_metadata
+
+    metadata = _responses_diagnostic_metadata({
+        "status": "completed",
+        "output": [{"type": "web_search_call", "status": "completed"} for _ in range(20)],
+    })
+    assert len(metadata["output_items"]) == 12
+    assert metadata["output_item_count"] == 20
