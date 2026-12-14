@@ -72,3 +72,39 @@ def test_telegram_reference_requires_explicit_user_consent_and_public_permalink(
     row=worker.db.conn.execute("SELECT consent_confirmed FROM exposure_review_candidates WHERE source_id=?",
                                ("telegram-user-reference",)).fetchone()
     assert row[0]==1
+
+def test_review_queue_filters_and_paginates_stably(worker):
+    headers=auth(worker)
+    first={**candidate(),"source_reference":"ransomlook:first"}
+    second={**candidate(),"source_reference":"ransomlook:second"}
+    other={**candidate(),"source_id":"another-source","source_reference":"other:third"}
+    for payload in (first,second,other):
+        response=worker.client.post("/internal/v1/exposure-review/candidates",json=payload,headers=headers)
+        assert response.status_code==200,response.text
+
+    page1=worker.client.get(
+        "/internal/v1/exposure-review/candidates?status=all&source_id=ransomlook-public&limit=1&offset=0",
+        headers=headers,
+    )
+    assert page1.status_code==200,page1.text
+    data1=page1.json()
+    assert data1["count"]==1 and data1["total"]==2 and data1["has_more"] is True
+    page2=worker.client.get(
+        "/internal/v1/exposure-review/candidates?status=all&source_id=ransomlook-public&limit=1&offset=1",
+        headers=headers,
+    )
+    assert page2.status_code==200,page2.text
+    data2=page2.json()
+    assert data2["count"]==1 and data2["total"]==2 and data2["has_more"] is False
+    assert data1["candidates"][0]["candidate_id"] != data2["candidates"][0]["candidate_id"]
+
+    pending=worker.client.get(
+        "/internal/v1/exposure-review/candidates?status=pending&limit=10",
+        headers=headers,
+    )
+    assert pending.json()["total"]==3
+    invalid=worker.client.get(
+        "/internal/v1/exposure-review/candidates?source_id=Bad%20ID",
+        headers=headers,
+    )
+    assert invalid.status_code==422
