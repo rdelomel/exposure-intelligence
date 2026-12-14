@@ -33,12 +33,12 @@ class _NoRedirect(HTTPRedirectHandler):
 def _eligible(source: dict, now: float) -> bool:
     if not isinstance(source, dict):
         return False
-    required = ("source_id","permission_status","enabled","permission_basis",
+    required = ("source_id","source_type","permission_status","enabled","permission_basis",
                 "terms_url","permitted_purposes","last_reviewed_at","review_due_at",
                 "last_poll_epoch")
     if any(k not in source for k in required):
         return False
-    if (source["permission_status"] != "approved" or source["enabled"] is not True
+    if (source["source_type"] != "dark_web" or source["permission_status"] != "approved" or source["enabled"] is not True
         or not source["permission_basis"] or not source["terms_url"]
         or "exposure_claim_monitoring" not in source["permitted_purposes"]):
         return False
