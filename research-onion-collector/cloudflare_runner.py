@@ -122,7 +122,7 @@ def run_collector(target: dict) -> tuple[dict, int]:
 
     completed = subprocess.run(
         command, cwd=ROOT, text=True, capture_output=True, check=False,
-        timeout=int(os.getenv("EI_COLLECTOR_TIMEOUT_SECONDS", "600")),
+        timeout=int(os.getenv("EI_COLLECTOR_TIMEOUT_SECONDS", "1200")),
     )
     completed_at = now_iso()
     try:
