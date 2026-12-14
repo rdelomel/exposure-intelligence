@@ -20,20 +20,23 @@
   },
   "preview_urls": false,
   "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.25,
+    "redact_query_string": true,
     "logs": {
       "enabled": true,
       "head_sampling_rate": 0.25,
-      "invocation_logs": false,
+      "invocation_logs": true,
       "persist": true
     },
-    // Webz.io authenticates via a query-string token; disable persisted traces so
-    // outbound request URLs cannot be retained in trace telemetry during evaluation.
+    // Traces are sampled for diagnosis but not retained by Cloudflare.
+    // Query-string redaction remains enabled because some upstream APIs use query tokens.
     "traces": {
-      "enabled": false,
-      "head_sampling_rate": 0,
+      "enabled": true,
+      "head_sampling_rate": 0.1,
       "persist": false
     },
-    "diagnostics": {
+    "issues": {
       "enabled": true
     }
   },
