@@ -1,0 +1,59 @@
+services:
+  tor:
+    build:
+      context: ..
+      dockerfile: research-onion-collector/Tor.Dockerfile
+    restart: unless-stopped
+    networks:
+      collector_internal:
+        ipv4_address: 172.30.0.2
+      tor_egress: {}
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+      - /var/lib/tor
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q 'Bootstrapped 100% (done)' /proc/1/fd/1 2>/dev/null || tor --version >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  collector:
+    build:
+      context: ..
+      dockerfile: research-onion-collector/Dockerfile
+    profiles: ["manual"]
+    depends_on:
+      - tor
+    environment:
+      EI_ONION_ORIGIN: "http://qc7ccsu7xnw5jrwyv2epyu6hjndf4hhhx6y55bg5xnpe7azklgjp34ad.onion"
+      EI_START_PATH: "/research/notice-001.html"
+      EI_ALLOWED_PATH_PREFIX: "/research"
+      EI_MAX_PAGES: "2"
+      EI_MAX_DEPTH: "1"
+      EI_MAX_BYTES_PER_PAGE: "131072"
+      EI_MIN_INTERVAL_SECONDS: "5"
+      EI_APPROVED_FOR_THIS_FIXTURE_TEST: "true"
+      TOR_SOCKS_PROXY_URL: "socks5://tor:9050"
+    networks:
+      - collector_internal
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+networks:
+  collector_internal:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  tor_egress: {}
