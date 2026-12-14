@@ -14,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 MIGRATIONS = sorted((ROOT / "apps/cloudflare/migrations").glob("*.sql"))
 SRC = ROOT / "apps/cloudflare/src"
+sys.path.insert(0, str(SRC))
 
 
 class _Result:
