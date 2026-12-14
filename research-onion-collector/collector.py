@@ -1,4 +1,4 @@
-"""One-shot bounded crawler for the explicitly owned NAS synthetic onion fixture."""
+"""Bounded crawler for explicitly approved onion research targets."""
 from __future__ import annotations
 
 import asyncio
@@ -19,24 +19,54 @@ def required(name: str) -> str:
     return value
 
 
+def configured_prefixes() -> tuple[str, ...]:
+    raw = os.getenv("EI_ALLOWED_PATH_PREFIXES_JSON", "").strip()
+    if raw:
+        try:
+            values = json.loads(raw)
+        except ValueError as exc:
+            raise SystemExit("EI_ALLOWED_PATH_PREFIXES_JSON must be valid JSON") from exc
+        if not isinstance(values, list) or not values or any(not isinstance(v, str) for v in values):
+            raise SystemExit("Allowed path prefixes must be a non-empty string list")
+        return tuple(values)
+    return (required("EI_ALLOWED_PATH_PREFIX"),)
+
+
 async def main() -> int:
     origin = required("EI_ONION_ORIGIN")
     start_path = required("EI_START_PATH")
-    prefix = required("EI_ALLOWED_PATH_PREFIX")
-    if os.environ.get("EI_APPROVED_FOR_THIS_FIXTURE_TEST") != "true":
-        raise SystemExit("Fixture test approval flag is not enabled")
+    prefixes = configured_prefixes()
+    approved = (
+        os.environ.get("EI_APPROVED_FOR_THIS_RUN") == "true"
+        or os.environ.get("EI_APPROVED_FOR_THIS_FIXTURE_TEST") == "true"
+    )
+    if not approved:
+        raise SystemExit("The approved-run flag is not enabled")
 
     parsed = urlsplit(origin)
-    if parsed.scheme != "http" or not parsed.hostname or not parsed.hostname.endswith(".onion"):
-        raise SystemExit("EI_ONION_ORIGIN must be an HTTP onion origin")
-    if not start_path.startswith(prefix.rstrip("/") + "/"):
-        raise SystemExit("Start path must be within the configured path prefix")
+    if (
+        parsed.scheme != "http" or not parsed.hostname
+        or not parsed.hostname.lower().endswith(".onion")
+        or parsed.username is not None or parsed.password is not None
+        or parsed.port not in (None, 80) or parsed.path not in ("", "/")
+        or parsed.query or parsed.fragment
+    ):
+        raise SystemExit("EI_ONION_ORIGIN must be a plain HTTP onion origin")
 
+    if not any(
+        start_path == prefix.rstrip("/")
+        or start_path.startswith(prefix.rstrip("/") + "/")
+        for prefix in prefixes
+    ):
+        raise SystemExit("Start path must be within an approved path prefix")
+
+    target_id = os.getenv("EI_TARGET_ID", "nas-synthetic-fixture")
+    source_id = os.getenv("EI_SOURCE_ID", "nas-synthetic-fixture")
     target = ResearchTarget(
-        target_id="nas-synthetic-fixture",
-        source_id="nas-synthetic-fixture",
+        target_id=target_id,
+        source_id=source_id,
         onion_origin=origin,
-        allowed_path_prefixes=(prefix,),
+        allowed_path_prefixes=prefixes,
         max_pages=int(os.getenv("EI_MAX_PAGES", "2")),
         max_depth=int(os.getenv("EI_MAX_DEPTH", "1")),
         max_bytes_per_page=int(os.getenv("EI_MAX_BYTES_PER_PAGE", "131072")),
@@ -52,13 +82,14 @@ async def main() -> int:
     ) as transport:
         result = await collect_target(
             target,
-            lambda _url, limit: transport(_url, limit),
+            lambda url, limit: transport(url, limit),
             start_path=start_path,
         )
 
     output = {
-        "mode": "one_shot_synthetic_fixture",
+        "mode": "cloudflare_approved_target" if os.getenv("EI_TARGET_ID") else "one_shot_synthetic_fixture",
         "target_id": target.target_id,
+        "source_id": target.source_id,
         "origin": origin,
         "status": result.status,
         "pages_requested": result.pages_requested,
