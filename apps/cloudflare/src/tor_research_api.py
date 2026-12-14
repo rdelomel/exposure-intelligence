@@ -6,6 +6,7 @@ minimised collection telemetry plus incident metadata. It never receives D1 acce
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+import hashlib
 import hmac
 import json
 import re
@@ -16,6 +17,8 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
+
+from onion_address import is_valid_v3_onion_host
 
 router = APIRouter()
 HEX_64 = re.compile(r"^[a-f0-9]{64}$")
@@ -122,7 +125,7 @@ def _validate_target_origin(value: str) -> bool:
         return bool(
             parsed.scheme == "http"
             and parsed.hostname
-            and parsed.hostname.lower().endswith(".onion")
+            and is_valid_v3_onion_host(parsed.hostname)
             and parsed.username is None
             and parsed.password is None
             and parsed.port in (None, 80)
@@ -254,14 +257,6 @@ async def record_research_run(
     db = worker_env.DB
     target = await _approved_target(db, payload.target_id)
 
-    existing = await db.prepare(
-        "SELECT target_id FROM research_collection_runs WHERE run_id = ?"
-    ).bind(payload.run_id).first()
-    if existing:
-        if existing["target_id"] != payload.target_id:
-            raise HTTPException(status_code=409, detail="Run identifier already belongs to another target")
-        return {"run_id": payload.run_id, "already_recorded": True, "persisted": True}
-
     started = _parse_aware(payload.started_at)
     completed = _parse_aware(payload.completed_at)
     if completed < started:
@@ -276,19 +271,41 @@ async def record_research_run(
     if payload.status == "succeeded" and payload.error_code is not None:
         raise HTTPException(status_code=422, detail="Successful run cannot include an error code")
 
+    canonical_payload = json.dumps(
+        payload.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    payload_sha256 = hashlib.sha256(canonical_payload).hexdigest()
+
+    existing = await db.prepare(
+        "SELECT target_id, payload_sha256 FROM research_collection_runs WHERE run_id = ?"
+    ).bind(payload.run_id).first()
+    if existing:
+        if (
+            existing["target_id"] == payload.target_id
+            and existing["payload_sha256"] == payload_sha256
+        ):
+            return {"run_id": payload.run_id, "already_recorded": True, "persisted": True}
+        raise HTTPException(
+            status_code=409,
+            detail="Run identifier already exists with a different or unverifiable payload",
+        )
+
     observed_at = _now_iso()
     statements = [
         db.prepare(
             """INSERT INTO research_collection_runs
                (run_id, target_id, started_at, completed_at, status,
                 pages_requested, pages_accepted, observations_emitted,
-                bytes_received, error_code)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                bytes_received, error_code, payload_sha256)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
         ).bind(
             payload.run_id, payload.target_id, payload.started_at,
             payload.completed_at, payload.status, payload.pages_requested,
             payload.pages_accepted, len(payload.observations),
-            payload.bytes_received, payload.error_code,
+            payload.bytes_received, payload.error_code, payload_sha256,
         )
     ]
     for item in payload.observations:
