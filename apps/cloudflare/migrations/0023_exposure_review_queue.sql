@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS exposure_review_candidates (
     publisher_actor TEXT,
     published_at TEXT,
     submitted_by TEXT NOT NULL,
+    consent_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (consent_confirmed IN (0,1)),
     review_status TEXT NOT NULL CHECK (review_status IN ('pending','approved','rejected','duplicate')),
     reviewer_id TEXT,
     reviewed_at TEXT,
