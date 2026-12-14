@@ -13,6 +13,12 @@
 - Discovered on:
 - Description of published material:
 - Primary source or aggregator:
+- Identity status: `unassessed` / `disputed` / `supported` / `verified` (define evidence):
+- Identity confidence and rationale:
+- Historical/current operator continuity:
+- Independent corroborating sources (URLs and dates):
+- Cryptographic identity evidence (fingerprint, signature verification, revocation/expiry status):
+- Conflicting evidence / impersonation indicators:
 - Proposed incident categories:
 - Proposed customer identifier types:
 - Proposed purposes:
@@ -20,6 +26,7 @@
 ## Permission evidence
 
 - Evidence owner / contact:
+- Permission status: `unknown` / `documented` / `denied` / `not applicable`:
 - Permission to access (evidence and date):
 - Permission to automate collection (evidence and date):
 - Permission to process metadata (evidence and date):
