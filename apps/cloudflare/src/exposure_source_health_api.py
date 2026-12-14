@@ -156,16 +156,18 @@ async def get_source_health(
     _authenticate(authorization)
     now = _now()
     if source_id:
-        await _approved_source(worker_env.DB, source_id)
+        registered = await worker_env.DB.prepare(
+            "SELECT source_id FROM source_registry WHERE source_id = ?"
+        ).bind(source_id).first()
+        if not registered:
+            raise HTTPException(status_code=404, detail="Source is not registered")
         rows = await worker_env.DB.prepare(
-            """SELECT h.* FROM exposure_source_health h
-               WHERE h.source_id = ?"""
+            "SELECT h.* FROM exposure_source_health h WHERE h.source_id = ?"
         ).bind(source_id).all()
     else:
         rows = await worker_env.DB.prepare(
             """SELECT h.* FROM exposure_source_health h
                INNER JOIN source_registry s ON s.source_id=h.source_id
-               WHERE s.enabled=1 AND s.permission_status='approved'
                ORDER BY h.last_attempt_at DESC LIMIT ?"""
         ).bind(limit).all()
     output = []
@@ -174,14 +176,23 @@ async def get_source_health(
         source = await worker_env.DB.prepare(
             "SELECT enabled, permission_status, review_due_at FROM source_registry WHERE source_id=?"
         ).bind(row["source_id"]).first()
+        if not source:
+            continue
         try:
             due = datetime.fromisoformat(source["review_due_at"].replace("Z", "+00:00"))
-            if due <= now:
+            if due <= now or source["permission_status"] != "approved":
                 state = "review_required"
         except (TypeError, ValueError, AttributeError):
             state = "review_required"
-        if not source or int(source["enabled"]) != 1:
+        if int(source["enabled"]) != 1:
             state = "disabled"
+        else:
+            try:
+                attempted = datetime.fromisoformat(row["last_attempt_at"].replace("Z", "+00:00"))
+                if now - attempted > timedelta(hours=24) and state == "healthy":
+                    state = "stale"
+            except (TypeError, ValueError, AttributeError):
+                state = "stale"
         output.append({
             "source_id": row["source_id"], "health_state": state,
             "last_attempt_at": row["last_attempt_at"], "last_success_at": row["last_success_at"],
