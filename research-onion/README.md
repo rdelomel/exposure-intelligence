@@ -6,13 +6,16 @@ real personal data, stolen records, credentials, or third-party dumps.
 
 ## Hosting decision
 
-Run this fixture on a small, separate Linux VPS with Docker Compose. Do not host
-the onion service in the Cloudflare Worker or current Container deployment:
-Tor needs a continuously available process and stable persistent hidden-service
-keys. Cloudflare Container filesystems are ephemeral by default and instances
-can stop; preserving the onion identity would require additional persistence and
-lifecycle engineering. Keep the Cloudflare Worker/D1/Queues as the intelligence
-platform and the VPS as the isolated test onion endpoint.
+Preferred deployment target: Railway, using the separate two-service setup in
+[`railway/README.md`](railway/README.md). Railway Volumes can preserve the Tor
+v3 identity, and private networking keeps the synthetic web fixture off the
+public internet. However, Railway's Acceptable Use Policy restricts proxies and
+anonymisation services. Obtain written approval for this specific hidden-service
+research use before deploying or starting Tor. If Railway declines, use a
+provider that explicitly permits Tor hidden services.
+
+Keep the Cloudflare Worker/D1/Queues as the intelligence platform and the
+Railway services as the isolated test onion endpoint.
 
 Tor Project setup guidance:
 https://community.torproject.org/onion-services/setup/
