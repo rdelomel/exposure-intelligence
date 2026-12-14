@@ -90,6 +90,11 @@ def worker(monkeypatch):
     monkeypatch.setitem(sys.modules, "workers", stub)
     monkeypatch.syspath_prepend(str(SRC))
     sys.modules.pop("tor_research_api", None)
+    sys.modules.pop("exposure_claim_api", None)
+    sys.modules.pop("exposure_review_api", None)
+    sys.modules.pop("exposure_source_health_api", None)
+    sys.modules.pop("exposure_review_api", None)
+    sys.modules.pop("exposure_source_health_api", None)
     sys.modules.pop("main", None)
     import main  # noqa: WPS433
 
@@ -99,3 +104,4 @@ def worker(monkeypatch):
     yield SimpleNamespace(client=client, env=env, db=env.DB, main=main)
     sys.modules.pop("main", None)
     sys.modules.pop("tor_research_api", None)
+    sys.modules.pop("exposure_claim_api", None)
