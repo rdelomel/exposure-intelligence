@@ -16,11 +16,13 @@ from risk_interpretation import interpret, normalise_data_classes
 from tor_research_api import router as tor_research_router
 from exposure_claim_api import router as exposure_claim_router
 from exposure_source_health_api import router as exposure_source_health_router
+from exposure_review_api import router as exposure_review_router
 
 app = FastAPI(title="Exposure Intelligence", version="0.8.0")
 app.include_router(tor_research_router)
 app.include_router(exposure_claim_router)
 app.include_router(exposure_source_health_router)
+app.include_router(exposure_review_router)
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = RESULT_TTL
 STALE_JOB_AFTER = timedelta(hours=1)
