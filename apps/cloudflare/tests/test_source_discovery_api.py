@@ -70,3 +70,14 @@ def test_discovery_output_parser_rejects_wrong_envelope(worker):
 
     with pytest.raises(ValueError, match="invalid shape"):
         _parse_discovery_output(json.dumps({"results": []}))
+
+
+def test_discovery_output_prefix_classification_is_safe_and_bounded(worker):
+    from source_discovery_api import _classify_output_prefix
+
+    assert _classify_output_prefix('{"candidates": []}') == "json_object"
+    assert _classify_output_prefix('[{"candidate": 1}]') == "json_array"
+    assert _classify_output_prefix('```json\n{}') == "markdown_fence"
+    assert _classify_output_prefix('<html>error</html>') == "markup"
+    assert _classify_output_prefix('Provider returned an error') == "prose_or_unknown"
+    assert _classify_output_prefix('   ') == "empty"
