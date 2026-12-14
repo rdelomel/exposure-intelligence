@@ -153,18 +153,19 @@ async def decide_candidate(candidate_id: str, payload: dict,
             raise HTTPException(status_code=422, detail="Rejected/duplicate candidates cannot carry domains")
         domains = None
     now = _now()
-    result = await worker_env.DB.prepare(
+    updated = await worker_env.DB.prepare(
         """UPDATE exposure_review_candidates SET review_status=?,reviewer_id=?,reviewed_at=?,
            reviewer_note=?,organisation=?,reviewed_domains_json=?,updated_at=?
-           WHERE candidate_id=? AND review_status='pending'"""
+           WHERE candidate_id=? AND review_status='pending'
+           RETURNING candidate_id"""
     ).bind(decision,reviewer,now,note,organisation,
-           json.dumps(domains) if domains is not None else None,now,candidate_id).run()
-    row = await worker_env.DB.prepare(
-        "SELECT review_status FROM exposure_review_candidates WHERE candidate_id=?"
-    ).bind(candidate_id).first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Candidate not found")
-    if row["review_status"] != decision:
+           json.dumps(domains) if domains is not None else None,now,candidate_id).first()
+    if not updated:
+        row = await worker_env.DB.prepare(
+            "SELECT review_status FROM exposure_review_candidates WHERE candidate_id=?"
+        ).bind(candidate_id).first()
+        if not row:
+            raise HTTPException(status_code=404, detail="Candidate not found")
         raise HTTPException(status_code=409, detail="Candidate has already been reviewed")
     return {"candidate_id":candidate_id,"review_status":decision,
             "claim_created":False,"note":"Approval records analyst review only; claim ingestion remains a separate authorised step."}
