@@ -13,8 +13,10 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from workers import asgi, env as worker_env, fetch
 from risk_interpretation import interpret, normalise_data_classes
+from tor_research_api import router as tor_research_router
 
 app = FastAPI(title="Exposure Intelligence", version="0.8.0")
+app.include_router(tor_research_router)
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = RESULT_TTL
 STALE_JOB_AFTER = timedelta(hours=1)
