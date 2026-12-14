@@ -168,3 +168,40 @@ async def decide_candidate(candidate_id: str, payload: dict,
         raise HTTPException(status_code=409, detail="Candidate has already been reviewed")
     return {"candidate_id":candidate_id,"review_status":decision,
             "claim_created":False,"note":"Approval records analyst review only; claim ingestion remains a separate authorised step."}
+
+
+@router.get("/internal/v1/exposure-review/sources/{source_id}/poll-config")
+async def get_poll_config(source_id: str, authorization: str | None = Header(default=None)):
+    """Return a minimal, current approval snapshot for the isolated poller."""
+    _auth(authorization)
+    if not SAFE_ID.fullmatch(source_id):
+        raise HTTPException(status_code=422, detail="Invalid source_id")
+    row = await worker_env.DB.prepare(
+        """SELECT source_id,source_type,permission_status,enabled,permitted_purposes_json,
+                  permission_basis,terms_url,last_reviewed_at,review_due_at
+           FROM source_registry WHERE source_id=?"""
+    ).bind(source_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Source is not registered")
+    health = await worker_env.DB.prepare(
+        "SELECT last_attempt_at FROM exposure_source_health WHERE source_id=?"
+    ).bind(source_id).first()
+    last_poll_epoch = 0.0
+    if health and health["last_attempt_at"]:
+        try:
+            last_poll_epoch = datetime.fromisoformat(health["last_attempt_at"].replace("Z","+00:00")).timestamp()
+        except (TypeError,ValueError):
+            raise HTTPException(status_code=423, detail="Source poll history is invalid")
+    try:
+        purposes = json.loads(row["permitted_purposes_json"] or "[]")
+    except (TypeError,ValueError):
+        raise HTTPException(status_code=423, detail="Source purpose metadata is invalid")
+    # Disabled and pending sources are still represented as a fail-closed config;
+    # the poller will skip them without making a network request.
+    return {
+        "source_id":row["source_id"],"source_type":row["source_type"],
+        "permission_status":row["permission_status"],"enabled":bool(row["enabled"]),
+        "permitted_purposes":purposes,"permission_basis":row["permission_basis"],
+        "terms_url":row["terms_url"],"last_reviewed_at":row["last_reviewed_at"],
+        "review_due_at":row["review_due_at"],"last_poll_epoch":last_poll_epoch,
+    }
