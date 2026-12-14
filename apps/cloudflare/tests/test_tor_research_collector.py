@@ -1,4 +1,4 @@
-import pytest
+import asyncio
 
 from tor_research_collector import (
     FetchResponse,
@@ -28,8 +28,7 @@ def approved_target(**overrides):
     return ResearchTarget(**values)
 
 
-@pytest.mark.asyncio
-async def test_collects_only_explicit_incident_metadata():
+def test_collects_only_explicit_incident_metadata():
     html = b"""
     <html><head>
       <meta name="ei:incident-type" content="breach_notice">
@@ -46,7 +45,7 @@ async def test_collects_only_explicit_incident_metadata():
         assert url.startswith(ORIGIN + "/research")
         return FetchResponse(200, url, "text/html; charset=utf-8", html)
 
-    result = await collect_target(approved_target(max_pages=1), fetch)
+    result = asyncio.run(collect_target(approved_target(max_pages=1), fetch))
     assert result.status == "succeeded"
     assert result.pages_accepted == 1
     assert len(result.observations) == 1
@@ -65,7 +64,7 @@ async def test_disabled_or_unapproved_target_never_calls_transport():
         called = True
         raise AssertionError("transport must not be called")
 
-    result = await collect_target(approved_target(enabled=False), fetch)
+    result = asyncio.run(collect_target(approved_target(enabled=False), fetch)
     assert result.status == "skipped"
     assert result.error_code == "target_not_approved"
     assert called is False
@@ -77,7 +76,7 @@ async def test_rejects_non_onion_origin():
         raise AssertionError("transport must not be called")
 
     result = await collect_target(
-        approved_target(onion_origin="http://example.com"), fetch
+        approved_target(onion_origin="http://example.com"), fetch)
     )
     assert result.status == "skipped"
     assert result.error_code == "invalid_onion_origin"
