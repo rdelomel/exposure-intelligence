@@ -10,6 +10,9 @@ from tor_socks_transport import (
 )
 
 
+VALID_ONION = "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion"
+
+
 class FakeContent:
     def __init__(self, chunks):
         self.chunks = chunks
@@ -54,18 +57,21 @@ def test_proxy_must_be_private_tor_endpoint():
 def test_only_plain_http_onion_urls_are_accepted():
     transport = TorSocksTransport(session_factory=lambda *_: None)
     for url in (
-        "https://example.onion/",
+        f"https://{VALID_ONION}/",
         "http://example.com/",
-        "http://user@example.onion/",
-        "http://example.onion/path?token=x",
-        "http://example.onion/path#fragment",
+        f"http://user@{VALID_ONION}/",
+        f"http://{VALID_ONION}/path?token=x",
+        f"http://{VALID_ONION}/path#fragment",
     ):
         with pytest.raises(ValueError):
             asyncio.run(transport(url, 8192))
 
+    with pytest.raises(ValueError):
+        asyncio.run(transport("http://invalid.onion/", 8192))
+
 
 def test_fetch_uses_no_redirects_and_returns_bounded_response():
-    url = "http://fixtureexample.onion/research/notice-001.html"
+    url = "http://${host}.onion/research/notice-001.html"
     response = FakeResponse(url, chunks=[b"<html>", b"synthetic</html>"])
     session = FakeSession(response)
 
