@@ -145,3 +145,10 @@ Code:
 The adapter requires current approval and all of: commercial multi-tenant rights, domain matching, derived-alert rights, aggregate-only responses and suppression of raw secrets. It accepts only domain, organisation, observation time, controlled event type, confidence and an opaque provider reference. It rejects extra fields, including raw credentials or logs.
 
 This is a provider-neutral contract and normaliser, not a connection to Dark Radar, SpyCloud or SOCRadar. No credentials, provider requests, purchase or vendor activation occurred. The contract table contains no secret fields; provider credentials must be held separately in a secrets manager if a provider is approved later.
+
+
+### One-shot NAS runner
+
+`apps/cloudflare/src/ransomlook_runner.py` is the explicit runner entrypoint. It obtains the current source approval snapshot from the control plane, runs one bounded poll, submits candidate metadata to the analyst queue and reports success/failure telemetry. It has no scheduler and is not invoked by Cloudflare Worker startup.
+
+Required environment variables are `EI_CONTROL_PLANE_URL`, `EI_RANSOMLOOK_SOURCE_ID`, `EI_EXPOSURE_REVIEW_TOKEN` and `EI_SOURCE_HEALTH_TOKEN`. Tokens are read from environment variables and are not logged. The source must already exist in the registry and be approved/enabled for the relevant purpose; otherwise the control plane returns a fail-closed snapshot or rejects the request. No credentials have been configured and the runner has not been executed.
