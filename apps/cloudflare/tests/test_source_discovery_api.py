@@ -44,3 +44,29 @@ def test_discovery_candidate_rejects_unsafe_evidence_url(worker):
     item = _candidate()
     item["evidence"][0]["url"] = "http://example.com/evidence"
     assert _validate_candidate(item) is None
+
+
+def test_discovery_output_parser_accepts_valid_candidate_envelope(worker):
+    import json
+    from source_discovery_api import _parse_discovery_output
+
+    candidate = _candidate()
+    assert _parse_discovery_output(json.dumps({"candidates": [candidate]})) == [candidate]
+
+
+def test_discovery_output_parser_rejects_invalid_json_without_repair(worker):
+    import json
+    import pytest
+    from source_discovery_api import _parse_discovery_output
+
+    with pytest.raises(json.JSONDecodeError):
+        _parse_discovery_output('{"candidates": [')
+
+
+def test_discovery_output_parser_rejects_wrong_envelope(worker):
+    import json
+    import pytest
+    from source_discovery_api import _parse_discovery_output
+
+    with pytest.raises(ValueError, match="invalid shape"):
+        _parse_discovery_output(json.dumps({"results": []}))
