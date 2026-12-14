@@ -5,6 +5,8 @@ downloads, credential collection or media ingestion.
 """
 from __future__ import annotations
 import re
+from hashlib import sha256
+import json
 from typing import Any
 from exposure_claim_pipeline import ClaimValidationError, normalise_claim
 
@@ -91,3 +93,40 @@ def adapt_public_telegram_post(post: dict[str, Any]) -> dict[str, Any]:
     claim["source_id"] = post["source_id"]
     claim["published_at"] = post["published_at"]
     return _claim(claim, "public_telegram", f"telegram:{channel}:{post_id}", permalink)
+
+
+def adapt_ransomlook_post(post: dict[str, Any], *, source_id: str,
+                          reviewed_domains: list[str], reviewer_summary: str,
+                          confidence: dict[str, int]) -> dict[str, Any]:
+    """Map RansomLook's documented recent-post fields after analyst domain review.
+
+    The API's post_title is a publisher-supplied victim label, not proof of identity.
+    This adapter never derives a domain from that title. An analyst must supply
+    reviewed_domains before the claim can enter customer-domain correlation.
+    """
+    if not isinstance(post, dict) or set(post) != {"group_name", "post_title", "discovered"}:
+        raise ClaimValidationError("RansomLook post must contain only documented metadata fields")
+    group = _text(post["group_name"], "group_name", 120)
+    victim_label = _text(post["post_title"], "post_title", 200)
+    discovered = _text(post["discovered"], "discovered", 80)
+    domains = _domains(reviewed_domains)
+    material = json.dumps(
+        {"group_name": group, "post_title": victim_label, "discovered": discovered},
+        sort_keys=True, separators=(",", ":"),
+    )
+    reference = "ransomlook:" + sha256(material.encode("utf-8")).hexdigest()
+    record = {
+        "source_id": _text(source_id, "source_id", 100),
+        "organisation": victim_label,
+        "domains": domains,
+        "published_at": discovered,
+        "claimed_actor": group,
+        "data_categories": ["unknown"],
+        "claim_status": "new",
+        "summary": _text(reviewer_summary, "reviewer_summary", 500),
+        "confidence": confidence,
+    }
+    return _claim(
+        record, "ransomware_dls", reference,
+        "https://www.ransomlook.io/api/posts",
+    )
