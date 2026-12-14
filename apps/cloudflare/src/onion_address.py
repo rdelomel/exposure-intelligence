@@ -9,7 +9,11 @@ _V3_HOST = re.compile(r"^[a-z2-7]{56}$", re.IGNORECASE)
 
 def is_valid_v3_onion_host(host: str | None) -> bool:
     """Validate v3 hostname length, base32 encoding, version and checksum."""
-    if not isinstance(host, str) or not _V3_HOST.fullmatch(host):
+    if not isinstance(host, str):
+        return False
+    if host.lower().endswith(".onion"):
+        host = host[:-6]
+    if not _V3_HOST.fullmatch(host):
         return False
 
     try:
