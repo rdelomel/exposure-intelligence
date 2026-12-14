@@ -6,7 +6,7 @@ This module performs no network requests; a separate approved transport must sup
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime\nfrom email.utils import parsedate_to_datetime
 import xml.etree.ElementTree as ET
 
 from exposure_claim_pipeline import ClaimValidationError
@@ -85,9 +85,12 @@ def parse_approved_dls_rss(xml_bytes: bytes, *, source_id: str) -> list[dict]:
             permalink = links[0].attrib.get("href", "") if len(links) == 1 else ""
 
         try:
-            parsed = datetime.fromisoformat(published.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise ClaimValidationError("Feed publication date must be ISO-8601 with timezone") from exc
+            try:
+                parsed = datetime.fromisoformat(published.replace("Z", "+00:00"))
+            except ValueError:
+                parsed = parsedate_to_datetime(published)
+        except (TypeError, ValueError) as exc:
+            raise ClaimValidationError("Feed publication date must be a valid timezone-aware RSS/Atom date") from exc
         if parsed.tzinfo is None:
             raise ClaimValidationError("Feed publication date must include a timezone")
 
