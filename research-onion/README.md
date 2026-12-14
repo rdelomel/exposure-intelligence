@@ -1,76 +1,102 @@
 # Exposure Intelligence research onion fixture
 
-This is a deliberately small, synthetic-only onion service used to validate the
-Exposure Intelligence collector. It is not a breach database and must never host
+A synthetic-only Tor v3 onion service for validating the Exposure Intelligence
+collection pipeline. It contains fabricated incident notices only. Never host
 real personal data, stolen records, credentials, or third-party dumps.
 
-## Hosting decision
+## TerraMaster TOS 6 deployment
 
-Preferred deployment target: Railway, using the separate two-service setup in
-[`railway/README.md`](railway/README.md). Railway Volumes can preserve the Tor
-v3 identity, and private networking keeps the synthetic web fixture off the
-public internet. However, Railway's Acceptable Use Policy restricts proxies and
-anonymisation services. Obtain written approval for this specific hidden-service
-research use before deploying or starting Tor. If Railway declines, use a
-provider that explicitly permits Tor hidden services.
+This project is designed for Docker Manager → Projects on a TerraMaster NAS.
+It uses two containers on an isolated user-defined bridge network:
 
-Keep the Cloudflare Worker/D1/Queues as the intelligence platform and the
-Railway services as the isolated test onion endpoint.
+- `web`: read-only Nginx static fixture; no host port is published.
+- `tor`: Tor onion service; its identity is kept in the named Docker volume
+  `ei_tor_keys`. It has outbound connectivity to the Tor network and private
+  connectivity to the web fixture.
+- No SOCKS or Tor control port is enabled.
+- No router port forwarding is required for an onion service.
 
-Tor Project setup guidance:
-https://community.torproject.org/onion-services/setup/
+### 1. Prepare the project folder
 
-## Isolation
+Create a folder on a NAS data volume, for example:
 
-- The web fixture is reachable only on a private Docker network.
-- Only the Tor container has outbound Internet access.
-- Tor exposes no SOCKS or control port.
-- The onion service maps virtual port 80 to the fixture web server.
-- The hidden-service key directory is stored in a persistent Docker volume.
-- The fixture serves only static synthetic research notices.
-- No host ports are published.
-- The generated onion hostname is an identifier, not a secret. The private key
-  material in the Docker volume is secret and must be backed up securely.
-
-## Deploy on a clean Debian/Ubuntu VPS
-
-Install Docker Engine and the Docker Compose plugin using the official Docker
-instructions for the VPS distribution. Then:
-
-```bash
-git clone https://github.com/rdelomel/exposure-intelligence.git
-cd exposure-intelligence/research-onion
-docker compose up -d --build
-docker compose logs -f tor
+```text
+/Volume1/Docker/research-onion
 ```
 
-Get the v3 onion address:
+Download the repository to your computer and copy the complete
+`research-onion` directory into that folder, preserving its subdirectories.
+Alternatively, use the NAS file manager to upload the files.
 
-```bash
-docker compose exec tor cat /var/lib/tor/ei-research/hostname
+The folder should contain:
+
+```text
+docker-compose.yml
+nginx.conf
+site/
+tor/
 ```
 
-Open that address in Tor Browser. The root page links to the synthetic notices
-under `/research/`.
+### 2. Create the Docker project
 
-## Lifecycle and key protection
+In TOS 6:
 
-- Keep the `ei_tor_keys` Docker volume when updating the fixture.
+1. Open **Docker Manager → Projects**.
+2. Select **Add**.
+3. Project name: `ei-research-onion`.
+4. Project path: `/Volume1/Docker/research-onion` (use your actual path).
+5. Select the `docker-compose.yml` from that folder.
+6. Validate the YAML.
+
+Do not select **Clear** when managing this project: TerraMaster documents that Clear removes associated data volumes, which would destroy the persistent onion identity.
+
+### 3. First start and verify
+
+Before starting, review the Compose file and confirm it publishes no host ports.
+Start the project and inspect the Tor container logs. Wait for Tor to finish
+bootstrapping.
+
+Retrieve the onion address from the Tor container terminal:
+
+```sh
+cat /var/lib/tor/ei-research/hostname
+```
+
+Open the resulting address in Tor Browser. The landing page links to the
+synthetic notices under `/research/`.
+
+If TOS 6's terminal does not permit this command, use the container's log and
+terminal features or enable SSH temporarily and run Docker Compose commands
+from the NAS shell. Do not expose the Tor SOCKS or control port.
+
+### 4. Persistent identity and lifecycle
+
+- Keep the named volume `ei_tor_keys` when updating/rebuilding the project.
 - Never commit, paste, or upload the volume contents or private keys.
-- Back up the volume encrypted and restrict access to the VPS administrator.
-- If the volume is lost, Tor will generate a new onion identity.
-- To stop the service: `docker compose down`.
-- To remove it and its identity: `docker compose down -v` (destructive).
+- Back up the Tor identity securely and restrict access to NAS administrators.
+- If the volume is deleted, Tor generates a new onion address.
+- Stopping/removing containers is not the same as deleting the named volume.
+- Avoid **Clear** and avoid deleting `ei_tor_keys`.
 
-## Collector onboarding
+### 5. Collector onboarding (later)
 
 The current collector is transport-independent and is not connected to this
-service. Once deployed, record the hostname in the source approval workflow.
-Create a dark-web source registry record, complete its permission assessment,
-and explicitly approve/enable it before creating an enabled research target.
-Use the path prefix `/research`, page limit 5, depth 1, 128 KiB per page and a
-minimum 5-second request interval. Keep the global Tor research kill switch
-engaged until a separate end-to-end test is approved.
+service. Once the fixture is verified, record the onion hostname in the source
+approval workflow. Create and approve a dark-web source registry record and
+permission assessment before creating an enabled research target.
 
-Do not add the generated onion hostname or source target to a migration. It is
-environment-specific configuration.
+Use path prefix `/research`, page limit 5, depth 1, 128 KiB per page and a
+minimum 5-second request interval. Keep the global research kill switch engaged
+until a separate end-to-end collection test is approved.
+
+## Security and availability notes
+
+- The onion service is reachable by anyone who knows its address; content is
+  synthetic and intentionally non-sensitive.
+- The NAS must remain powered on and connected for the onion service to be
+  reachable.
+- Keep TOS and Docker Engine updated; restrict NAS administration to your LAN
+  or trusted remote-access path.
+- Do not route this service through Pangolin; Tor provides onion reachability.
+- This fixture validates collection mechanics and provenance, not whether a
+  real email address appears in breach datasets.
