@@ -39,7 +39,7 @@ def seed_approved_target(worker, *, enabled_control=True, kill_switch=False):
             review_due_at, created_at, updated_at, start_path)
            VALUES (?, ?, ?, ?, 3, 1, 8192, 5, 1, ?, ?, ?, ?, ?, ?, ?)""",
         ("owned-onion-target", "owned-onion-fixture",
-         "http://ei-research-example.onion", '["/research"]',
+         "http://aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion", '["/research"]',
          "owner-authorisation:test-fixture", "local-test-owner",
          now.isoformat(), due, now.isoformat(), now.isoformat(),
          "/research/index.html"),
@@ -144,6 +144,12 @@ def test_research_run_persists_only_metadata_and_is_idempotent(worker):
     second = worker.client.post("/internal/v1/research/runs", json=payload, headers=headers)
     assert second.status_code == 200
     assert second.json()["already_recorded"] is True
+
+    conflicting_replay = {**payload, "bytes_received": payload["bytes_received"] + 1}
+    conflict = worker.client.post(
+        "/internal/v1/research/runs", json=conflicting_replay, headers=headers
+    )
+    assert conflict.status_code == 409
     assert worker.db.scalar("SELECT COUNT(*) FROM research_collection_runs") == 1
     assert worker.db.scalar("SELECT COUNT(*) FROM research_observations") == 2
     rows = worker.db.conn.execute(
