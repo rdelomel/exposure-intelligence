@@ -15,6 +15,7 @@ A source must be approved separately before a transport is configured or invoked
 from __future__ import annotations
 
 from dataclasses import dataclass
+import asyncio
 from datetime import date
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -105,6 +106,9 @@ def _in_scope(url: str, target: ResearchTarget) -> bool:
     if parsed.query or parsed.fragment:
         return False
     path = parsed.path or "/"
+    # Reject encoded separators/traversal and ambiguous path forms before scope checks.
+    if "%" in path or "\\\\" in path or "//" in path or any(part in {".", ".."} for part in path.split("/")):
+        return False
     return any(
         path == prefix.rstrip("/") or path.startswith(prefix.rstrip("/") + "/")
         for prefix in target.allowed_path_prefixes
@@ -182,7 +186,8 @@ async def collect_target(
     except ValueError:
         return CollectionResult("skipped", 0, 0, 0, (), "invalid_onion_origin")
     if not target.allowed_path_prefixes or any(
-        not prefix.startswith("/") or ".." in prefix.split("/") for prefix in target.allowed_path_prefixes
+        not prefix.startswith("/") or ".." in prefix.split("/") or "%" in prefix or "?" in prefix or "#" in prefix or "\\\\" in prefix
+        for prefix in target.allowed_path_prefixes
     ):
         return CollectionResult("skipped", 0, 0, 0, (), "invalid_path_scope")
 
@@ -191,6 +196,7 @@ async def collect_target(
     visited: set[str] = set()
     observations: dict[str, ResearchObservation] = {}
     requested = accepted = byte_count = 0
+    last_request_at: float | None = None
 
     while pending and requested < target.max_pages:
         url, depth = pending.pop(0)
@@ -199,6 +205,13 @@ async def collect_target(
             continue
         visited.add(canonical)
         requested += 1
+
+        if last_request_at is not None and target.min_interval_seconds > 0:
+            elapsed = asyncio.get_running_loop().time() - last_request_at
+            wait_for = target.min_interval_seconds - elapsed
+            if wait_for > 0:
+                await asyncio.sleep(wait_for)
+        last_request_at = asyncio.get_running_loop().time()
 
         try:
             response = await fetch(canonical, target.max_bytes_per_page)
