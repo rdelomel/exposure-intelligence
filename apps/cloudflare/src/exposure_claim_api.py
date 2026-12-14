@@ -5,10 +5,10 @@ from datetime import datetime, timezone
 import hmac
 import json
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from workers import env as worker_env
 
-from exposure_claim_pipeline import ClaimValidationError, normalise_claim, claim_to_dict
+from exposure_claim_pipeline import ClaimValidationError, normalise_claim, claim_to_dict, normalise_domain
 
 router = APIRouter()
 FAMILY_SOURCE_TYPES = {
@@ -95,6 +95,9 @@ async def ingest_exposure_claim(payload: dict, authorization: str | None = Heade
             json.dumps(data["corroborating_references"]), claim.summary, now, now,
             claim.source_id, claim.source_reference,
         ).run()
+        await db.prepare("DELETE FROM exposure_claim_domains WHERE claim_id = ?").bind(claim.claim_id).run()
+        for domain in data["domains"]:
+            await db.prepare("INSERT INTO exposure_claim_domains (claim_id, domain) VALUES (?, ?)").bind(claim.claim_id, domain).run()
         return {"claim_id": claim.claim_id, "created": False, "updated": True}
     await db.prepare(
         """INSERT INTO exposure_claims (
@@ -114,4 +117,55 @@ async def ingest_exposure_claim(payload: dict, authorization: str | None = Heade
         json.dumps(claim.confidence_factors, sort_keys=True),
         json.dumps(data["corroborating_references"]), claim.summary, now, now, now, now,
     ).run()
+    for domain in data["domains"]:
+        await db.prepare("INSERT INTO exposure_claim_domains (claim_id, domain) VALUES (?, ?)").bind(claim.claim_id, domain).run()
     return {"claim_id": claim.claim_id, "created": True, "updated": False}
+
+
+
+@router.get("/internal/v1/exposure-claims")
+async def find_exposure_claims(
+    domain: str = Query(min_length=3, max_length=253),
+    limit: int = Query(default=50, ge=1, le=100),
+    authorization: str | None = Header(default=None),
+):
+    """Find claim metadata correlated to one exact customer domain."""
+    _authenticate(authorization)
+    try:
+        domain = normalise_domain(domain)
+    except ClaimValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    result = await worker_env.DB.prepare(
+        """SELECT c.claim_id, c.correlation_key, c.source_id, c.source_family,
+                  c.source_reference, c.source_url_fingerprint, c.published_at,
+                  c.claimed_incident_date, c.organisation, c.claimed_actor,
+                  c.assessed_actor, c.data_categories_json, c.claim_status,
+                  c.confidence_score, c.confidence_band, c.confidence_factors_json,
+                  c.corroborating_references_json, c.summary,
+                  c.first_observed_at, c.last_observed_at
+           FROM exposure_claims c
+           INNER JOIN exposure_claim_domains d ON d.claim_id = c.claim_id
+           WHERE d.domain = ?
+           ORDER BY c.last_observed_at DESC
+           LIMIT ?"""
+    ).bind(domain, limit).all()
+    claims = []
+    for row in result.results:
+        claims.append({
+            "claim_id": row["claim_id"], "correlation_key": row["correlation_key"],
+            "source_id": row["source_id"], "source_family": row["source_family"],
+            "source_reference": row["source_reference"],
+            "source_url_fingerprint": row["source_url_fingerprint"],
+            "published_at": row["published_at"],
+            "claimed_incident_date": row["claimed_incident_date"],
+            "organisation": row["organisation"], "domains": [domain],
+            "claimed_actor": row["claimed_actor"], "assessed_actor": row["assessed_actor"],
+            "data_categories": json.loads(row["data_categories_json"]),
+            "claim_status": row["claim_status"], "confidence_score": row["confidence_score"],
+            "confidence_band": row["confidence_band"],
+            "confidence_factors": json.loads(row["confidence_factors_json"]),
+            "corroborating_references": json.loads(row["corroborating_references_json"]),
+            "summary": row["summary"], "first_observed_at": row["first_observed_at"],
+            "last_observed_at": row["last_observed_at"],
+        })
+    return {"domain": domain, "count": len(claims), "claims": claims}
