@@ -28,14 +28,17 @@ and at least five seconds between requests.
    `research-onion-collector/docker-compose.yml`.
 3. Build/start the project. This starts only the Tor client sidecar; it does
    not start the manual collector by default.
-4. Open the project terminal or NAS SSH shell in that project directory and run:
+4. Open the Tor container logs and wait until they show
+   `Bootstrapped 100% (done): Done`. The SOCKS listener binds only to the
+   collector-private network address (172.30.0.2), not the NAS or LAN.
+5. Open the project terminal or NAS SSH shell in that project directory and run:
 
    ```bash
    docker compose --profile manual run --rm collector
    ```
 
    If TOS uses the legacy command, try `docker-compose --profile manual run --rm collector`.
-5. The command should report two accepted pages and two metadata observations.
+6. The command should report two accepted pages and two metadata observations.
    The report is printed to the terminal only and is not persisted.
 
 Do not edit the NAS onion service's existing project, its `ei_tor_keys` volume,
