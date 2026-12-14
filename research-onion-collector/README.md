@@ -5,7 +5,7 @@ synthetic onion fixture. It is not the production scheduler and does not write t
 
 ## Files and network boundaries
 
-- `Tor.Dockerfile` and `torrc`: dedicated Tor **client** sidecar.
+- `Tor.Dockerfile`, `tor-entrypoint.sh` and `torrc`: dedicated Tor **client** sidecar. The entrypoint initialises the tmpfs data directory with `debian-tor` ownership, then drops privileges before starting Tor.
 - `Dockerfile`: minimal Python collector image.
 - `docker-compose.yml`: collector can reach only the Tor sidecar on the private
   `collector_internal` network. The Tor sidecar alone joins the outbound network.
