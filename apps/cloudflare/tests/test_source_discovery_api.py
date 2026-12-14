@@ -1,4 +1,3 @@
-
 def _candidate():
     return {
         "name": "Example disclosure feed", "category": "public_disclosure",
@@ -49,7 +48,6 @@ def test_discovery_candidate_rejects_unsafe_evidence_url(worker):
 def test_discovery_output_parser_accepts_valid_candidate_envelope(worker):
     import json
     from source_discovery_api import _parse_discovery_output
-
     candidate = _candidate()
     assert _parse_discovery_output(json.dumps({"candidates": [candidate]})) == [candidate]
 
@@ -58,7 +56,6 @@ def test_discovery_output_parser_rejects_invalid_json_without_repair(worker):
     import json
     import pytest
     from source_discovery_api import _parse_discovery_output
-
     with pytest.raises(json.JSONDecodeError):
         _parse_discovery_output('{"candidates": [')
 
@@ -67,17 +64,146 @@ def test_discovery_output_parser_rejects_wrong_envelope(worker):
     import json
     import pytest
     from source_discovery_api import _parse_discovery_output
-
     with pytest.raises(ValueError, match="invalid shape"):
         _parse_discovery_output(json.dumps({"results": []}))
 
 
 def test_discovery_output_prefix_classification_is_safe_and_bounded(worker):
     from source_discovery_api import _classify_output_prefix
-
     assert _classify_output_prefix('{"candidates": []}') == "json_object"
     assert _classify_output_prefix('[{"candidate": 1}]') == "json_array"
-    assert _classify_output_prefix('```json\n{}') == "markdown_fence"
-    assert _classify_output_prefix('<html>error</html>') == "markup"
-    assert _classify_output_prefix('Provider returned an error') == "prose_or_unknown"
-    assert _classify_output_prefix('   ') == "empty"
+    assert _classify_output_prefix("```json\\n{}") == "markdown_fence"
+    assert _classify_output_prefix("<html>error</html>") == "markup"
+    assert _classify_output_prefix("Provider returned an error") == "prose_or_unknown"
+    assert _classify_output_prefix("   ") == "empty"
+
+def test_research_response_extractor_uses_completed_message_after_tool_call(worker):
+    from source_discovery_api import _extract_responses_text
+
+    response = {
+        "status": "completed",
+        "output": [
+            {"type": "web_search_call", "status": "completed"},
+            {"type": "message", "status": "completed",
+             "content": [{"type": "output_text", "text": "Source A: https://example.com"}]},
+        ],
+    }
+    assert _extract_responses_text(response) == "Source A: https://example.com"
+
+
+def test_research_response_extractor_rejects_tool_call_only_response(worker):
+    import pytest
+    from source_discovery_api import _extract_responses_text
+
+    response = {
+        "status": "completed",
+        "output": [{"type": "web_search_call", "status": "completed"}],
+    }
+    with pytest.raises(ValueError, match="no completed text"):
+        _extract_responses_text(response)
+
+
+def test_research_response_extractor_rejects_incomplete_response(worker):
+    import pytest
+    from source_discovery_api import _extract_responses_text
+
+    with pytest.raises(ValueError, match="not completed"):
+        _extract_responses_text({"status": "incomplete", "output": []})
+
+
+def test_assessment_extractor_accepts_completed_json_text(worker):
+    from source_discovery_api import _extract_chat_completion_text
+
+    text, tokens = _extract_chat_completion_text({
+        "model": "openai/gpt-4o-mini",
+        "choices": [{"finish_reason": "stop", "message": {"content": '{"candidates": []}'}}],
+        "usage": {"total_tokens": 123},
+    })
+    assert text == '{"candidates": []}'
+    assert tokens == 123
+
+
+def test_assessment_extractor_rejects_tool_calls(worker):
+    import pytest
+    from source_discovery_api import _extract_chat_completion_text
+
+    with pytest.raises(ValueError, match="did not finish normally"):
+        _extract_chat_completion_text({
+            "choices": [{"finish_reason": "tool_calls", "message": {"content": None, "tool_calls": []}}],
+        })
+
+
+def test_assessment_extractor_rejects_refusal(worker):
+    import pytest
+    from source_discovery_api import _extract_chat_completion_text
+
+    with pytest.raises(ValueError, match="refused"):
+        _extract_chat_completion_text({
+            "choices": [{"finish_reason": "stop", "message": {"content": None, "refusal": "No"}}],
+        })
+
+
+
+
+def test_candidate_schema_only_allows_requested_categories(worker):
+    from source_discovery_api import _candidate_schema
+
+    schema = _candidate_schema(4, ["public_disclosure", "research_blog"])
+    allowed = schema["properties"]["candidates"]["items"]["properties"]["category"]["enum"]
+    assert allowed == ["public_disclosure", "research_blog"]
+
+
+def test_openrouter_discovery_uses_separate_research_and_assessment_requests(worker, monkeypatch):
+    import asyncio
+    import json
+    import source_discovery_api
+
+    worker.env.OPENROUTER_API_KEY = "test-openrouter-key-long-enough"
+    calls = []
+
+    class FakeResponse:
+        status = 200
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        async def json(self):
+            return self.payload
+
+    async def fake_fetch(url, **kwargs):
+        calls.append((url, json.loads(kwargs["body"])))
+        if url.endswith("/responses"):
+            return FakeResponse({
+                "status": "completed",
+                "output": [
+                    {"type": "web_search_call", "status": "completed"},
+                    {"type": "message", "status": "completed",
+                     "content": [{"type": "output_text", "text": "Example source at https://example.com/security"}]},
+                ],
+                "usage": {"total_tokens": 50},
+            })
+        return FakeResponse({
+            "model": "openai/gpt-4o-mini",
+            "choices": [{"finish_reason": "stop",
+                         "message": {"content": json.dumps({"candidates": [_candidate()]})}}],
+            "usage": {"total_tokens": 75},
+        })
+
+    monkeypatch.setattr(source_discovery_api, "fetch", fake_fetch)
+    candidates, model, tokens = asyncio.run(
+        source_discovery_api._openrouter_discover("test campaign", ["public_disclosure"], 3)
+    )
+
+    assert len(candidates) == 1
+    assert model == "openai/gpt-4o-mini"
+    assert tokens == 125
+    assert len(calls) == 2
+    research_url, research_body = calls[0]
+    assessment_url, assessment_body = calls[1]
+    assert research_url.endswith("/responses")
+    assert assessment_url.endswith("/chat/completions")
+    assert research_body["tools"][0]["type"] == "openrouter:web_search"
+    assert "text" not in research_body
+    assert "tools" not in assessment_body
+    assert assessment_body["response_format"]["type"] == "json_schema"
+    assert "RESEARCH NOTES (UNTRUSTED)" in assessment_body["messages"][1]["content"]

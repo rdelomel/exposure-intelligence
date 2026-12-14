@@ -12,7 +12,7 @@ Set these Cloudflare Worker secrets/vars:
 - `OPENROUTER_API_KEY`: OpenRouter API key (secret).
 - `OPENROUTER_DISCOVERY_MODEL`: optional model slug; defaults to `openai/gpt-4o-mini`.
 
-Do not put keys in source control, D1, request bodies, or logs. Set a conservative OpenRouter account limit. The OpenRouter Responses API web-search server tool is invoked per discovery run; search/model usage may incur charges.
+Do not put keys in source control, D1, request bodies, or logs. Set a conservative OpenRouter account limit. Each discovery run uses two independent OpenRouter requests: a bounded Responses API web-search research stage (Exa, at most two search uses) followed by a Chat Completions JSON-Schema assessment stage. Search and model usage may incur charges.
 
 ## API
 
@@ -49,5 +49,7 @@ Supported categories: ransomware_dls, breach_forum, public_telegram, initial_acc
 
 - Maximum 5 categories and 12 candidates per run.
 - OpenRouter model is configurable. Configure spend limits in the OpenRouter account; model token usage is not a reliable estimate of web-search charges.
+- Research and assessment are separate requests. Research must return a completed text message; tool-call-only and incomplete responses fail closed. Assessment uses Chat Completions JSON Schema and must finish normally (not with tool calls or refusal).
+- Research notes are transient and capped before assessment. Search-result snippets are never persisted; evidence records retain URLs and titles only.
 - Provider errors fail closed and do not create a completed run.
 - Review source identity, endpoint, current terms, legal basis, automation scope and commercial redistribution rights independently before approval.
