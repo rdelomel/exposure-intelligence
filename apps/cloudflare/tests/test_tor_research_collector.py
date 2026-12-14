@@ -1,10 +1,6 @@
 import asyncio
 
-from tor_research_collector import (
-    FetchResponse,
-    ResearchTarget,
-    collect_target,
-)
+from tor_research_collector import FetchResponse, ResearchTarget, collect_target
 
 
 ORIGIN = "http://ei-research-example.onion"
@@ -55,8 +51,7 @@ def test_collects_only_explicit_incident_metadata():
     assert not hasattr(result.observations[0], "email")
 
 
-@pytest.mark.asyncio
-async def test_disabled_or_unapproved_target_never_calls_transport():
+def test_disabled_or_unapproved_target_never_calls_transport():
     called = False
 
     async def fetch(url, max_bytes):
@@ -64,36 +59,33 @@ async def test_disabled_or_unapproved_target_never_calls_transport():
         called = True
         raise AssertionError("transport must not be called")
 
-    result = asyncio.run(collect_target(approved_target(enabled=False), fetch)
+    result = asyncio.run(collect_target(approved_target(enabled=False), fetch))
     assert result.status == "skipped"
     assert result.error_code == "target_not_approved"
     assert called is False
 
 
-@pytest.mark.asyncio
-async def test_rejects_non_onion_origin():
+def test_rejects_non_onion_origin():
     async def fetch(url, max_bytes):
         raise AssertionError("transport must not be called")
 
-    result = await collect_target(
-        approved_target(onion_origin="http://example.com"), fetch)
-    )
+    result = asyncio.run(collect_target(
+        approved_target(onion_origin="http://example.com"), fetch
+    ))
     assert result.status == "skipped"
     assert result.error_code == "invalid_onion_origin"
 
 
-@pytest.mark.asyncio
-async def test_rejects_redirects():
+def test_rejects_redirects():
     async def fetch(url, max_bytes):
         return FetchResponse(302, ORIGIN + "/research/login", "text/html", b"")
 
-    result = await collect_target(approved_target(max_pages=1), fetch)
+    result = asyncio.run(collect_target(approved_target(max_pages=1), fetch))
     assert result.status == "failed"
     assert result.error_code == "redirect_or_url_changed"
 
 
-@pytest.mark.asyncio
-async def test_does_not_follow_out_of_scope_or_query_links():
+def test_does_not_follow_out_of_scope_or_query_links():
     html = b"""
     <a href="/research/allowed">allowed</a>
     <a href="/admin">admin</a>
@@ -106,27 +98,25 @@ async def test_does_not_follow_out_of_scope_or_query_links():
         called.append(url)
         return FetchResponse(200, url, "text/html", html)
 
-    result = await collect_target(approved_target(max_pages=5), fetch)
+    result = asyncio.run(collect_target(approved_target(max_pages=5), fetch))
     assert result.status == "succeeded"
     assert all("/admin" not in url and "?" not in url for url in called)
     assert all(url.startswith(ORIGIN + "/research") for url in called)
 
 
-@pytest.mark.asyncio
-async def test_rejects_oversized_response():
+def test_rejects_oversized_response():
     async def fetch(url, max_bytes):
         return FetchResponse(200, url, "text/html", b"x" * (max_bytes + 1))
 
-    result = await collect_target(approved_target(max_pages=1), fetch)
+    result = asyncio.run(collect_target(approved_target(max_pages=1), fetch))
     assert result.error_code == "response_too_large"
 
 
-@pytest.mark.asyncio
-async def test_never_creates_observation_from_arbitrary_page_text():
+def test_never_creates_observation_from_arbitrary_page_text():
     html = b"<html><body>email password leak credentials</body></html>"
 
     async def fetch(url, max_bytes):
         return FetchResponse(200, url, "text/html", html)
 
-    result = await collect_target(approved_target(max_pages=1), fetch)
+    result = asyncio.run(collect_target(approved_target(max_pages=1), fetch))
     assert result.observations == ()
