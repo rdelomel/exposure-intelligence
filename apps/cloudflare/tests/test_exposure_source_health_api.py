@@ -84,3 +84,26 @@ def test_source_health_summary_returns_minimal_metadata(worker):
     assert item["health_state"] == "healthy"
     assert item["last_item_count"] == 2
     assert "response_body" not in item
+
+
+
+def test_source_health_marks_stale_and_disabled_sources(worker):
+    seed_source(worker)
+    post_health(worker, outcome="success", http_status=200)
+    worker.db.conn.execute(
+        "UPDATE exposure_source_health SET last_attempt_at=? WHERE source_id=?",
+        ((datetime.now(timezone.utc) - timedelta(hours=25)).isoformat(), "health-test-source"),
+    )
+    response = worker.client.get("/internal/v1/source-health",
+        headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 200
+    assert response.json()["sources"][0]["health_state"] == "stale"
+
+    worker.db.conn.execute(
+        "UPDATE source_registry SET enabled=0 WHERE source_id=?",
+        ("health-test-source",),
+    )
+    response = worker.client.get("/internal/v1/source-health?source_id=health-test-source",
+        headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 200
+    assert response.json()["sources"][0]["health_state"] == "disabled"
