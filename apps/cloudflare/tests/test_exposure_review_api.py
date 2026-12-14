@@ -49,7 +49,16 @@ def test_review_decision_is_one_way(worker):
     path=f"/internal/v1/exposure-review/candidates/{created['candidate_id']}/decision"
     decision={"decision":"rejected","reviewer_id":"analyst","reviewer_note":"Unsubstantiated","organisation":None,"domains":[]}
     assert worker.client.post(path,json=decision,headers=headers).status_code==200
+    # Repeating the same decision must still conflict; it is not an idempotent update.
     assert worker.client.post(path,json=decision,headers=headers).status_code==409
+    # A different decision must not be able to overwrite the original review.
+    changed={**decision,"decision":"approved","organisation":"Example Manufacturing","domains":["example.com"]}
+    assert worker.client.post(path,json=changed,headers=headers).status_code==409
+    row=worker.db.conn.execute(
+        "SELECT review_status FROM exposure_review_candidates WHERE candidate_id=?",
+        (created["candidate_id"],)
+    ).fetchone()
+    assert row[0]=="rejected"
 
 def test_telegram_reference_requires_explicit_user_consent_and_public_permalink(worker):
     headers=auth(worker)
