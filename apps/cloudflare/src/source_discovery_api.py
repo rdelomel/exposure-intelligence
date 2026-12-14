@@ -197,12 +197,14 @@ async def create_discovery_run(payload: DiscoveryRequest, authorization: str | N
                     summary,relevance_score,credibility_score,access_risk,permission_signal,
                     evidence_json,ai_reasoning,created_at)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                   ON CONFLICT(source_url) DO NOTHING"""
+                   ON CONFLICT(source_url) DO NOTHING
+                   RETURNING candidate_id"""
             ).bind(candidate_id,run_id,item["name"],item["category"],item["url"],
                    item["operator"],item["summary"],item["relevance_score"],item["credibility_score"],
                    item["access_risk"],item["permission_signal"],json.dumps(item["evidence"]),
-                   item["reasoning"],now).run()
-            accepted += 1
+                   item["reasoning"],now).first()
+            if inserted:
+                accepted += 1
         except Exception as exc:
             print(f"source discovery persistence error: {type(exc).__name__}")
     await db.prepare("UPDATE source_discovery_runs SET candidate_count=? WHERE run_id=?").bind(accepted,run_id).run()
