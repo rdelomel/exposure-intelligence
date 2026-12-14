@@ -14,6 +14,7 @@ from exposure_claim_pipeline import ClaimValidationError
 from exposure_source_adapters import adapt_dls_rss_item
 
 NS = "urn:exposure-intelligence:claim:v1"
+ATOM = "{http://www.w3.org/2005/Atom}"
 MAX_FEED_BYTES = 256 * 1024
 MAX_ITEMS = 50
 MAX_DOMAINS = 20
@@ -56,30 +57,38 @@ def parse_approved_dls_rss(xml_bytes: bytes, *, source_id: str) -> list[dict]:
     except ET.ParseError as exc:
         raise ClaimValidationError("Malformed RSS/XML feed") from exc
 
-    if root.tag not in {"rss", "feed"}:
+    is_rss = root.tag == "rss"
+    is_atom = root.tag == f"{ATOM}feed"
+    if not (is_rss or is_atom):
         raise ClaimValidationError("Only RSS 2.0 or Atom feeds are supported")
-    if root.tag == "rss":
+    if is_rss:
         channel = root.find("channel")
         items = channel.findall("item") if channel is not None else []
     else:
-        items = root.findall("{http://www.w3.org/2005/Atom}entry")
+        items = root.findall(f"{ATOM}entry")
     if len(items) > MAX_ITEMS:
         raise ClaimValidationError("RSS feed exceeds the 50-item processing limit")
 
     claims = []
     for item in items:
-        meta = item.find(_tag("claim"))
-        if meta is None:
+        metadata_nodes = item.findall(_tag("claim"))
+        if not metadata_nodes:
             continue
-        if root.tag == "rss":
+        if len(metadata_nodes) != 1:
+            raise ClaimValidationError("Feed item must contain at most one EI claim element")
+        meta = metadata_nodes[0]
+        allowed_children = {_tag(name) for name in ("organisation", "domain", "incident-date", "claimed-actor", "data-category", "status", "summary", "confidence", "corroborating-reference")}
+        if any(child.tag not in allowed_children for child in list(meta)):
+            raise ClaimValidationError("EI claim contains unsupported metadata fields")
+        if is_rss:
             reference = (item.findtext("guid") or "").strip()
             permalink = (item.findtext("link") or "").strip()
             published = (item.findtext("pubDate") or "").strip()
         else:
-            reference = (item.findtext("{http://www.w3.org/2005/Atom}id") or "").strip()
-            published = (item.findtext("{http://www.w3.org/2005/Atom}published") or
-                         item.findtext("{http://www.w3.org/2005/Atom}updated") or "").strip()
-            links = [node for node in item.findall("{http://www.w3.org/2005/Atom}link")
+            reference = (item.findtext(f"{ATOM}id") or "").strip()
+            published = (item.findtext(f"{ATOM}published") or
+                         item.findtext(f"{ATOM}updated") or "").strip()
+            links = [node for node in item.findall(f"{ATOM}link")
                      if node.attrib.get("rel", "alternate") == "alternate"]
             permalink = links[0].attrib.get("href", "") if len(links) == 1 else ""
 
@@ -97,9 +106,10 @@ def parse_approved_dls_rss(xml_bytes: bytes, *, source_id: str) -> list[dict]:
         if factors is None:
             raise ClaimValidationError("RSS claim is missing confidence assessment")
         try:
-            confidence = {key: int(factors.attrib[key]) for key in (
-                "source_identity", "provenance", "corroboration", "freshness", "specificity"
-            )}
+            required_factors = {"source_identity", "provenance", "corroboration", "freshness", "specificity"}
+            if set(factors.attrib) != required_factors:
+                raise ValueError("unexpected confidence attributes")
+            confidence = {key: int(factors.attrib[key]) for key in required_factors}
         except (KeyError, ValueError) as exc:
             raise ClaimValidationError("RSS confidence factors are incomplete or invalid") from exc
 
