@@ -1,0 +1,10 @@
+DataDirectory /var/lib/tor
+Log notice stdout
+SocksPort 0
+ControlPort 0
+CookieAuthentication 0
+ClientOnly 0
+
+HiddenServiceDir /var/lib/tor/ei-research/
+HiddenServiceVersion 3
+HiddenServicePort 80 web:8080
