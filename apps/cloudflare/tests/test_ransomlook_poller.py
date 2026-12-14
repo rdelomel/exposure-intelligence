@@ -2,7 +2,7 @@ import json
 from ransomlook_poller import poll_ransomlook, PollError, API_URL
 
 NOW=1797200000.0
-SOURCE={"source_id":"ransomlook-public","permission_status":"approved","enabled":True,
+SOURCE={"source_id":"ransomlook-public","source_type":"dark_web","permission_status":"approved","enabled":True,
         "permission_basis":"CC BY 4.0 reviewed","terms_url":"https://www.ransomlook.io/about",
         "permitted_purposes":["exposure_claim_monitoring"],
         "last_reviewed_at":"2026-12-01T00:00:00+00:00",
