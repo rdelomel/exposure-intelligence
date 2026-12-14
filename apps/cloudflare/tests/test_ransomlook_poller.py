@@ -61,4 +61,4 @@ def test_orchestrator_submits_only_candidates_and_reports_health():
     assert result["submitted"]==1
     assert submitted[0]["source_family"]=="ransomware_dls"
     assert health[0]["outcome"]=="success"
-    assert health[0]["etag_fingerprint"]==result.get("response_fingerprint",health[0]["etag_fingerprint"])
+    assert len(health[0]["etag_fingerprint"])==64
