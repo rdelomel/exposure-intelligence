@@ -6,7 +6,7 @@ from exposure_dls_rss import parse_approved_dls_rss
 NS = "urn:exposure-intelligence:claim:v1"
 
 def feed(meta=None, extra_item_fields=""):
-    meta = meta or f"""
+    if meta is None:\n        meta = f"""
       <ei:claim xmlns:ei="{NS}">
         <ei:organisation>Example Holdings</ei:organisation>
         <ei:domain>example.test</ei:domain>
