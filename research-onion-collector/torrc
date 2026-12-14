@@ -1,0 +1,10 @@
+DataDirectory /var/lib/tor
+Log notice stdout
+SocksPort 0.0.0.0:9050
+SocksPolicy accept 172.30.0.0/24
+SocksPolicy reject *
+ControlPort 0
+CookieAuthentication 0
+ClientOnly 1
+SafeSocks 1
+TestSocks 1
