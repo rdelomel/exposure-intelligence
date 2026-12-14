@@ -150,6 +150,15 @@ def _extract_responses_text(data: object) -> str:
     output = data.get("output")
     if not isinstance(output, list):
         raise ValueError("research response output is not an array")
+    # A completed assistant message alone is not proof that web search ran.
+    # Require an explicit completed search-call item in the Responses output.
+    if not any(
+        isinstance(entry, dict)
+        and entry.get("type") == "web_search_call"
+        and entry.get("status") == "completed"
+        for entry in output
+    ):
+        raise ValueError("research response contained no completed web search")
     for entry in reversed(output):
         if not isinstance(entry, dict) or entry.get("type") != "message":
             continue
@@ -303,11 +312,38 @@ async def create_discovery_run(payload: DiscoveryRequest, authorization: str | N
     _auth(authorization)
     if any(category not in CATEGORIES for category in payload.categories):
         raise HTTPException(status_code=422, detail="Unsupported discovery category")
-    candidates, model, _tokens = await _openrouter_discover(
-        payload.campaign, payload.categories, payload.max_candidates
-    )
     run_id, now = str(uuid4()), _now()
     db = worker_env.DB
+    configured_model = str(getattr(worker_env, "OPENROUTER_DISCOVERY_MODEL", "") or "openai/gpt-4o-mini")
+    try:
+        candidates, model, _tokens = await _openrouter_discover(
+            payload.campaign, payload.categories, payload.max_candidates
+        )
+    except HTTPException as exc:
+        # Keep failure history metadata-only; never persist provider bodies/prompts.
+        error_code = "configuration_error" if exc.status_code == 503 else "provider_error"
+        try:
+            await db.prepare(
+                """INSERT INTO source_discovery_runs
+                   (run_id,campaign,categories_json,model,status,candidate_count,error_code,created_at)
+                   VALUES (?,?,?,?, 'failed',0,?,?)"""
+            ).bind(run_id, payload.campaign, json.dumps(payload.categories),
+                   configured_model, error_code, now).run()
+        except Exception as persist_exc:
+            print(f"source discovery failed-run persistence error: {type(persist_exc).__name__}")
+        raise
+    except Exception as exc:
+        try:
+            await db.prepare(
+                """INSERT INTO source_discovery_runs
+                   (run_id,campaign,categories_json,model,status,candidate_count,error_code,created_at)
+                   VALUES (?,?,?,?, 'failed',0,'internal_error',?)"""
+            ).bind(run_id, payload.campaign, json.dumps(payload.categories),
+                   configured_model, now).run()
+        except Exception as persist_exc:
+            print(f"source discovery failed-run persistence error: {type(persist_exc).__name__}")
+        print(f"source discovery run error: exception={type(exc).__name__}")
+        raise HTTPException(status_code=502, detail="Source discovery failed")
     await db.prepare(
         """INSERT INTO source_discovery_runs
            (run_id,campaign,categories_json,model,status,candidate_count,created_at)
@@ -347,7 +383,7 @@ async def list_discovery_runs(limit: int = 20, authorization: str | None = Heade
     if not 1 <= limit <= 100:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
     rows = (await worker_env.DB.prepare(
-        "SELECT run_id,campaign,categories_json,model,status,candidate_count,created_at "
+        "SELECT run_id,campaign,categories_json,model,status,candidate_count,error_code,created_at "
         "FROM source_discovery_runs ORDER BY created_at DESC LIMIT ?"
     ).bind(limit).all()).results
     return {"count":len(rows),"runs":rows}
