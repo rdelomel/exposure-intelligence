@@ -112,3 +112,42 @@ def poll_ransomlook(source: dict, *, now: float | None = None,
             "latency_ms":min(300000,int((time.monotonic()-started)*1000)),
             "item_count":len(candidates),"response_fingerprint":hashlib.sha256(raw).hexdigest(),
             "items":candidates}
+
+
+async def run_ransomlook_poll(source: dict, *, submit_candidate, record_health,
+                              now: float | None = None, opener=None) -> dict:
+    """Orchestrate one poll using caller-provided authenticated control-plane callbacks.
+
+    The caller is responsible for obtaining source metadata from the control plane
+    immediately before this call. Candidate submission and health reporting are
+    callbacks so this module never stores API tokens or D1 credentials.
+    """
+    try:
+        result = poll_ransomlook(source, now=now, opener=opener)
+    except PollError as exc:
+        await record_health({
+            "source_id": source.get("source_id", "unknown"),
+            "outcome": exc.outcome,
+            "http_status": exc.status,
+            "latency_ms": 0,
+            "item_count": 0,
+            "parse_failures": 1 if exc.outcome == "parse_error" else 0,
+        })
+        return {"status": "failed", "outcome": exc.outcome, "submitted": 0}
+    if result["status"] == "skipped":
+        return result
+    submitted = 0
+    for candidate in result["items"]:
+        await submit_candidate(candidate)
+        submitted += 1
+    await record_health({
+        "source_id": source["source_id"],
+        "outcome": "success",
+        "http_status": result["http_status"],
+        "latency_ms": result["latency_ms"],
+        "item_count": result["item_count"],
+        "parse_failures": 0,
+        "etag_fingerprint": result["response_fingerprint"],
+    })
+    return {"status": "success", "submitted": submitted,
+            "item_count": result["item_count"]}
