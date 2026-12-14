@@ -93,3 +93,38 @@ def test_claim_ingestion_rejects_raw_material_and_unapproved_family(worker):
         json=claim_payload(source_family="public_telegram"), headers=headers,
     )
     assert wrong_family.status_code == 423
+
+
+def test_domain_lookup_returns_only_exact_domain_claim_metadata(worker):
+    worker.env.EI_CLAIM_INGEST_TOKEN = TOKEN
+    seed_claim_source(worker)
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    inserted = worker.client.post(
+        "/internal/v1/exposure-claims", json=claim_payload(), headers=headers,
+    )
+    assert inserted.status_code == 200, inserted.text
+
+    found = worker.client.get(
+        "/internal/v1/exposure-claims?domain=ACME.EXAMPLE.", headers=headers,
+    )
+    assert found.status_code == 200, found.text
+    body = found.json()
+    assert body["domain"] == "acme.example"
+    assert body["count"] == 1
+    assert body["claims"][0]["organisation"] == "Acme Example Pty Ltd"
+    assert body["claims"][0]["source_family"] == "ransomware_dls"
+    assert "source_url" not in body["claims"][0]
+
+
+def test_domain_lookup_requires_internal_token(worker):
+    response = worker.client.get("/internal/v1/exposure-claims?domain=acme.example")
+    assert response.status_code == 503
+
+
+def test_domain_lookup_rejects_url_instead_of_hostname(worker):
+    worker.env.EI_CLAIM_INGEST_TOKEN = TOKEN
+    response = worker.client.get(
+        "/internal/v1/exposure-claims?domain=https://acme.example/path",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 422
