@@ -1,0 +1,45 @@
+services:
+  web:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ./site:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - fixture_internal
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  tor:
+    build:
+      context: ./tor
+    restart: unless-stopped
+    depends_on:
+      - web
+    volumes:
+      - ei_tor_keys:/var/lib/tor
+    networks:
+      - fixture_internal
+      - tor_egress
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # No host ports: the service is reachable only through Tor.
+
+networks:
+  fixture_internal:
+    internal: true
+  tor_egress: {}
+
+volumes:
+  ei_tor_keys:
