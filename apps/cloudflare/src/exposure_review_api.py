@@ -110,19 +110,46 @@ async def submit_candidate(payload: dict, authorization: str | None = Header(def
 
 
 @router.get("/internal/v1/exposure-review/candidates")
-async def list_candidates(status: str = Query(default="pending", pattern="^(pending|approved|rejected|duplicate|all)$"),
-                           limit: int = Query(default=50, ge=1, le=100),
-                           authorization: str | None = Header(default=None)):
+async def list_candidates(
+    status: str = Query(default="pending", pattern="^(pending|approved|rejected|duplicate|all)$"),
+    source_id: str | None = Query(default=None, min_length=2, max_length=100),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    authorization: str | None = Header(default=None),
+):
+    """List review candidates with bounded status/source filters and offset pagination."""
     _auth(authorization)
-    where = "" if status == "all" else "WHERE review_status = ?"
-    stmt = worker_env.DB.prepare(
+    if source_id is not None and not SAFE_ID.fullmatch(source_id):
+        raise HTTPException(status_code=422, detail="Invalid source_id")
+
+    filters = []
+    params = []
+    if status != "all":
+        filters.append("review_status = ?")
+        params.append(status)
+    if source_id is not None:
+        filters.append("source_id = ?")
+        params.append(source_id)
+    where = ("WHERE " + " AND ".join(filters)) if filters else ""
+    total = await worker_env.DB.prepare(
+        f"SELECT COUNT(*) AS total FROM exposure_review_candidates {where}"
+    ).bind(*params).first()
+    rows = await worker_env.DB.prepare(
         f"""SELECT candidate_id,source_id,source_family,source_reference,source_url,
                    publisher_label,publisher_actor,published_at,submitted_by,consent_confirmed,
                    review_status,created_at FROM exposure_review_candidates
-            {where} ORDER BY created_at DESC LIMIT ?"""
-    )
-    rows = (await (stmt.bind(limit) if status == "all" else stmt.bind(status,limit)).all()).results
-    return {"count":len(rows),"candidates":rows}
+            {where} ORDER BY created_at DESC, candidate_id DESC LIMIT ? OFFSET ?"""
+    ).bind(*params, limit, offset).all()
+    candidates = rows.results
+    total_count = int(total["total"]) if total else 0
+    return {
+        "count": len(candidates),
+        "total": total_count,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(candidates) < total_count,
+        "candidates": candidates,
+    }
 
 
 @router.post("/internal/v1/exposure-review/candidates/{candidate_id}/decision")
