@@ -19,13 +19,8 @@ CATEGORIES = {
     "ransomware_dls", "breach_forum", "public_telegram", "initial_access_reporting",
     "stealer_aggregate", "public_disclosure", "research_blog", "licensed_feed", "other",
 }
-FAMILIES = {
-    "ransomware_dls": "ransomware_dls", "public_telegram": "public_telegram",
-    "licensed_feed": "licensed_feed", "stealer_aggregate": "licensed_feed",
-    "breach_forum": "licensed_feed", "initial_access_reporting": "licensed_feed",
-    "public_disclosure": "ransomware_dls", "research_blog": "ransomware_dls",
-    "other": "ransomware_dls",
-}
+FAMILIES = {"ransomware_dls": "ransomware_dls", "licensed_feed": "licensed_feed",
+            "stealer_aggregate": "licensed_feed"}
 SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{1,99}$")
 MAX_CANDIDATES = 12
 
@@ -92,7 +87,8 @@ def _validate_candidate(item: object) -> dict | None:
             return None
         if not all(isinstance(ev[k], str) and len(ev[k]) <= cap for k, cap in (("title", 200), ("snippet", 500))):
             return None
-        evidence.append(ev)
+        evidence.append({"url": ev["url"], "title": ev["title"]})
+    # Search-result snippets are intentionally discarded; never persist page excerpts.
     operator = item["operator"]
     if operator is not None and (not isinstance(operator, str) or len(operator) > 160):
         return None
@@ -263,6 +259,10 @@ async def promote_discovery_candidate(candidate_id: str, payload: dict,
         raise HTTPException(status_code=404, detail="Discovery candidate not found")
     if item["review_status"] != "pending":
         raise HTTPException(status_code=409, detail="Discovery candidate has already been reviewed")
+    if item["source_category"] == "public_telegram":
+        raise HTTPException(status_code=422, detail="AI-discovered Telegram references cannot be promoted; Telegram candidates require a user-submitted public permalink and explicit consent")
+    if item["source_category"] not in FAMILIES:
+        raise HTTPException(status_code=422, detail="This discovery category needs a source-family mapping review before promotion")
     source_id = "discovery-" + candidate_id[:24]
     family = FAMILIES[item["source_category"]]
     reference = "discovery:" + candidate_id
