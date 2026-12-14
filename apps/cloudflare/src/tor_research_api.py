@@ -268,6 +268,11 @@ async def record_research_run(
         raise HTTPException(status_code=422, detail="Run completion precedes its start")
     if payload.pages_accepted > payload.pages_requested:
         raise HTTPException(status_code=422, detail="Accepted page count exceeds requested page count")
+    if payload.pages_requested > target["max_pages"]:
+        raise HTTPException(status_code=422, detail="Requested page count exceeds approved target budget")
+    max_reported_bytes = payload.pages_accepted * target["max_bytes_per_page"]
+    if payload.bytes_received > max_reported_bytes:
+        raise HTTPException(status_code=422, detail="Received bytes exceed accepted page budget")
     if payload.status == "succeeded" and payload.error_code is not None:
         raise HTTPException(status_code=422, detail="Successful run cannot include an error code")
 

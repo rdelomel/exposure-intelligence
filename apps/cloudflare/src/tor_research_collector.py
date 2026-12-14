@@ -117,7 +117,15 @@ def _in_scope(url: str, target: ResearchTarget) -> bool:
 
 def _canonical_url(url: str) -> str:
     parsed = urlsplit(url)
-    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "/", "", ""))
+    # Preserve these components so _in_scope can reject them.
+    # Never silently turn a query-bearing URL into a different request.
+    return urlunsplit((
+        parsed.scheme.lower(),
+        parsed.netloc.lower(),
+        parsed.path or "/",
+        parsed.query,
+        parsed.fragment,
+    ))
 
 
 class _MetadataParser(HTMLParser):

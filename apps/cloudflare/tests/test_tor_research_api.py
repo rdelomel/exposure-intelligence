@@ -121,6 +121,23 @@ def test_research_run_persists_only_metadata_and_is_idempotent(worker):
         ],
     }
     headers = {"Authorization": f"Bearer {TOKEN}"}
+
+    too_many_pages = {**payload, "pages_requested": 4}
+    rejected_pages = worker.client.post(
+        "/internal/v1/research/runs", json=too_many_pages, headers=headers
+    )
+    assert rejected_pages.status_code == 422
+
+    too_many_bytes = {
+        **payload,
+        "pages_accepted": 1,
+        "bytes_received": 131073,
+    }
+    rejected_bytes = worker.client.post(
+        "/internal/v1/research/runs", json=too_many_bytes, headers=headers
+    )
+    assert rejected_bytes.status_code == 422
+
     first = worker.client.post("/internal/v1/research/runs", json=payload, headers=headers)
     assert first.status_code == 200, first.text
     assert first.json()["observations_submitted"] == 2

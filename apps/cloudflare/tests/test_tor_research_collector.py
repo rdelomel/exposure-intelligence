@@ -100,8 +100,10 @@ def test_does_not_follow_out_of_scope_or_query_links():
 
     result = asyncio.run(collect_target(approved_target(max_pages=5), fetch))
     assert result.status == "succeeded"
-    assert all("/admin" not in url and "?" not in url for url in called)
-    assert all(url.startswith(ORIGIN + "/research") for url in called)
+    assert called == [
+        ORIGIN + "/research",
+        ORIGIN + "/research/allowed",
+    ]
 
 
 def test_rejects_oversized_response():
