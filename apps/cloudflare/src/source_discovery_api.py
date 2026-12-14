@@ -191,7 +191,7 @@ async def create_discovery_run(payload: DiscoveryRequest, authorization: str | N
             continue
         candidate_id = hashlib.sha256(item["url"].rstrip("/").lower().encode()).hexdigest()
         try:
-            await db.prepare(
+            inserted = await db.prepare(
                 """INSERT INTO source_discovery_candidates
                    (candidate_id,run_id,display_name,source_category,source_url,operator_name,
                     summary,relevance_score,credibility_score,access_risk,permission_signal,
