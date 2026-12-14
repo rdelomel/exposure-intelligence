@@ -7,4 +7,4 @@ ClientOnly 0
 
 HiddenServiceDir /var/lib/tor/ei-research/
 HiddenServiceVersion 3
-HiddenServicePort 80 web:8080
+HiddenServicePort 80 172.28.0.10:8080
