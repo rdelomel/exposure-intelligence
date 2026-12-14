@@ -85,9 +85,22 @@ service. Once the fixture is verified, record the onion hostname in the source
 approval workflow. Create and approve a dark-web source registry record and
 permission assessment before creating an enabled research target.
 
-Use path prefix `/research`, page limit 5, depth 1, 128 KiB per page and a
-minimum 5-second request interval. Keep the global research kill switch engaged
-until a separate end-to-end collection test is approved.
+The currently deployed NAS fixture hostname is:
+
+```text
+qc7ccsu7xnw5jrwyv2epyu6hjndf4hhhx6y55bg5xnpe7azklgjp34ad.onion
+```
+
+For the first controlled collector test, scope requests to the two known pages:
+`/research/notice-001.html` and `/research/notice-002.html`. The first notice links
+to the second so the bounded crawler can discover both at depth 1. Use a page
+limit of 2, depth 1, 128 KiB per page and a minimum 5-second request interval.
+
+This hostname is recorded as a proposed NAS fixture target only. It is not
+inserted into D1 or enabled by this documentation change: source registry approval,
+a permission assessment, and a current review record are still required. Keep
+the global research kill switch engaged until the end-to-end test is separately
+approved.
 
 ## Security and availability notes
 
