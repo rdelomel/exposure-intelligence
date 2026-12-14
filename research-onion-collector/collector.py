@@ -53,6 +53,7 @@ async def main() -> int:
         result = await collect_target(
             target,
             lambda _url, limit: transport(_url, limit),
+            start_path=start_path,
         )
 
     output = {
