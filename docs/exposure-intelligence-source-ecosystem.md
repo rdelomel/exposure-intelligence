@@ -91,3 +91,12 @@ Only public channels and content accessible through documented, permitted API us
 5. Synthetic fixtures cover duplicates, false claims, actor ambiguity, malformed domains, withdrawn claims and malicious HTML.
 6. No external network access occurs in unit tests.
 7. Source approval, review expiry and global kill switch are checked before runtime collection.
+
+
+## Implemented DLS RSS parser contract
+
+`apps/cloudflare/src/exposure_dls_rss.py` provides a bounded parser for RSS 2.0 and Atom feeds. It performs no network requests. It accepts only an explicit `urn:exposure-intelligence:claim:v1` metadata element inside each item/entry and ignores titles, descriptions, enclosures, arbitrary HTML and other feed text.
+
+The parser enforces a 256 KiB feed limit, a 50-item limit, a 20-domain limit, timezone-aware publication dates, controlled categories and the shared claim validator. DTD/entity declarations are rejected. Items without the explicit metadata element are skipped.
+
+**Compatibility limitation:** ordinary ransomware DLS RSS feeds generally do not publish this custom metadata namespace. They will not automatically produce claims. A source-specific, reviewed mapping step is still required; do not infer domains or organisations from arbitrary descriptions. The next integration stage must use an approved feed endpoint and a documented mapping for that source.
