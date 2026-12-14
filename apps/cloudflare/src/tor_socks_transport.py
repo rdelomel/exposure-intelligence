@@ -11,6 +11,8 @@ from ipaddress import ip_address
 from typing import Any
 from urllib.parse import urlsplit
 
+from onion_address import is_valid_v3_onion_host
+
 from tor_research_collector import FetchResponse
 
 
@@ -54,7 +56,7 @@ def _validate_onion_url(url: str) -> None:
     if (
         parsed.scheme != "http"
         or not parsed.hostname
-        or not parsed.hostname.lower().endswith(".onion")
+        or not is_valid_v3_onion_host(parsed.hostname)
         or parsed.username is not None
         or parsed.password is not None
         or parsed.port not in (None, 80)
