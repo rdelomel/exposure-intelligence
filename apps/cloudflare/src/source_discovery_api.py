@@ -54,6 +54,22 @@ def _safe_https_url(value: str) -> bool:
         return False
 
 
+def _classify_output_prefix(text_value: str) -> str:
+    """Classify the output prefix without exposing model-generated content in logs."""
+    prefix = text_value.lstrip()
+    if not prefix:
+        return "empty"
+    if prefix.startswith("```"):
+        return "markdown_fence"
+    if prefix.startswith("{"):
+        return "json_object"
+    if prefix.startswith("["):
+        return "json_array"
+    if prefix.startswith("<"):
+        return "markup"
+    return "prose_or_unknown"
+
+
 def _parse_discovery_output(text_value: str) -> list[dict]:
     """Parse model output without attempting unsafe or lossy JSON repair."""
     parsed = json.loads(text_value)
@@ -142,6 +158,8 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
         "model": model,
         "input": prompt,
         "tools": [{"type": "openrouter:web_search"}],
+        # Do not route to endpoints that silently ignore the JSON Schema parameter.
+        "provider": {"require_parameters": True},
         "max_output_tokens": 5000,
         "text": {"format": {"type": "json_schema", "name": "source_discovery",
                             "strict": True, "schema": schema}},
@@ -190,9 +208,18 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
         try:
             parsed_candidates = _parse_discovery_output(text_value)
         except json.JSONDecodeError as exc:
+            content_types = [
+                part.get("type")
+                for entry in output if isinstance(entry, dict) and entry.get("type") == "message"
+                for part in entry.get("content", []) if isinstance(part, dict)
+            ]
             print("source discovery structured output invalid JSON: "
                   f"characters={len(text_value)} line={exc.lineno} "
-                  f"column={exc.colno} position={exc.pos}")
+                  f"column={exc.colno} position={exc.pos} "
+                  f"prefix_class={_classify_output_prefix(text_value)} "
+                  f"content_types={content_types} "
+                  f"response_status={response_status or 'unknown'} "
+                  f"response_model={data.get('model') or 'unknown'}")
             raise
         usage = data.get("usage") or {}
         total_tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
