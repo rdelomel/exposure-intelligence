@@ -104,3 +104,44 @@ A free demo, API key or marketing page is not a licence. Do not acquire or test 
 - Source health API: implemented; requires a separately configured secret and an approved source.
 - Global Tor research kill switch: remains engaged.
 - No source approval, D1 migration application, deployment or external collection was performed as part of this work.
+
+
+## 7. Bounded RansomLook poller and analyst review queue (implemented, inactive)
+
+Code:
+- `apps/cloudflare/src/ransomlook_poller.py`
+- `apps/cloudflare/src/exposure_review_api.py`
+- `apps/cloudflare/migrations/0023_exposure_review_queue.sql`
+
+The poller is an isolated Python transport module, not imported by the Worker entrypoint and not scheduled. It:
+- requires a caller-supplied source approval record with current review dates, explicit purpose, terms and enabled status;
+- enforces a minimum one-hour interval;
+- requests only `https://www.ransomlook.io/api/posts?days=7`;
+- uses certificate-verified HTTPS, a 10-second timeout and rejects redirects;
+- caps response bytes at 1 MiB and results at 500 items;
+- accepts only `group_name`, `post_title` and `discovered`;
+- emits opaque SHA-256 references and metadata-only candidate objects;
+- does not derive domains, create claims, or persist any source content.
+
+The caller must still obtain current approval from the source registry, submit candidates to the internal review API and report operational health through the existing source-health endpoint. No scheduler, source registration, API request or deployment has been enabled.
+
+The review API stores unverified observations separately from customer-correlatable claims. Review decisions are one-way; approval requires a reviewer identity, note, organisation and explicitly reviewed domain list. Even an approved candidate does not automatically create an exposure claim. A separate authorised claim-ingestion step remains required.
+
+## 8. Telegram reference intake (metadata-only; no scraper)
+
+The review API accepts a Telegram candidate only when:
+- it is a public `https://t.me/...` permalink;
+- the submitter explicitly sets `consent_confirmed=true`;
+- the submitted record contains metadata fields only.
+
+This is a user-submitted reference workflow, not an API crawler or channel monitor. No Bot API/MTProto collection, private group access, member enumeration, scraping or message-body harvesting is implemented. Telegram's current developer terms prohibit using Bot Platform to scrape public group/channel content to create large datasets or AI products. See https://telegram.org/tos/bot-developers and https://telegram.org/tos/content-licensing.
+
+## 9. Licensed aggregate feed adapter (contract-gated, no provider integration)
+
+Code:
+- `apps/cloudflare/src/licensed_feed_adapter.py`
+- `exposure_feed_provider_contracts` in migration `0023_exposure_review_queue.sql`
+
+The adapter requires current approval and all of: commercial multi-tenant rights, domain matching, derived-alert rights, aggregate-only responses and suppression of raw secrets. It accepts only domain, organisation, observation time, controlled event type, confidence and an opaque provider reference. It rejects extra fields, including raw credentials or logs.
+
+This is a provider-neutral contract and normaliser, not a connection to Dark Radar, SpyCloud or SOCRadar. No credentials, provider requests, purchase or vendor activation occurred. The contract table contains no secret fields; provider credentials must be held separately in a secrets manager if a provider is approved later.
