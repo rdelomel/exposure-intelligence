@@ -5,8 +5,10 @@ from exposure_dls_rss import parse_approved_dls_rss
 
 NS = "urn:exposure-intelligence:claim:v1"
 
-def feed(meta=None, extra_item_fields=""):
-    if meta is None:\n        meta = f"""
+
+def feed(meta=None):
+    if meta is None:
+        meta = f"""
       <ei:claim xmlns:ei="{NS}">
         <ei:organisation>Example Holdings</ei:organisation>
         <ei:domain>example.test</ei:domain>
@@ -21,8 +23,9 @@ def feed(meta=None, extra_item_fields=""):
       <guid>victim-001</guid><link>https://dls.example.test/victim/1</link>
       <pubDate>2026-12-14T01:00:00+11:00</pubDate>
       <description>IGNORED_RAW_DESCRIPTION_AND_NOT_STORED</description>
-      {meta}{extra_item_fields}
+      {meta}
     </item></channel></rss>""".encode()
+
 
 def test_parses_only_explicit_namespaced_claim_metadata():
     claims = parse_approved_dls_rss(feed(), source_id="synthetic-dls")
@@ -33,9 +36,11 @@ def test_parses_only_explicit_namespaced_claim_metadata():
     assert "description" not in claims[0]
     assert "IGNORED_RAW_DESCRIPTION" not in str(claims)
 
+
 def test_ignores_items_without_explicit_ei_claim_metadata():
     claims = parse_approved_dls_rss(feed(meta=""), source_id="synthetic-dls")
     assert claims == []
+
 
 @pytest.mark.parametrize("payload", [
     b"<!DOCTYPE rss [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><rss/>",
@@ -45,9 +50,11 @@ def test_rejects_unsafe_or_malformed_xml(payload):
     with pytest.raises(ClaimValidationError):
         parse_approved_dls_rss(payload, source_id="synthetic-dls")
 
+
 def test_rejects_feed_over_size_limit():
     with pytest.raises(ClaimValidationError, match="256 KiB"):
         parse_approved_dls_rss(b" " * (256 * 1024 + 1), source_id="synthetic-dls")
+
 
 def test_rejects_missing_timezone_and_bad_domain():
     bad_date = feed().replace(b"2026-12-14T01:00:00+11:00", b"2026-12-14T01:00:00")
@@ -56,6 +63,7 @@ def test_rejects_missing_timezone_and_bad_domain():
     bad_domain = feed().replace(b"example.test</ei:domain>", b"https://example.test/dump</ei:domain>")
     with pytest.raises(ClaimValidationError):
         parse_approved_dls_rss(bad_domain, source_id="synthetic-dls")
+
 
 def test_rejects_unbounded_item_count():
     item = feed().split(b"<item>", 1)[1].split(b"</item>", 1)[0]
