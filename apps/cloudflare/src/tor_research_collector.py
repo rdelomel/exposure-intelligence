@@ -169,6 +169,7 @@ def _extract_observation(source_id: str, url: str, parser: _MetadataParser) -> R
 async def collect_target(
     target: ResearchTarget,
     fetch: FetchFunction,
+    start_path: str | None = None,
 ) -> CollectionResult:
     """Collect a bounded set of approved research metadata from one onion target.
 
@@ -191,7 +192,10 @@ async def collect_target(
     ):
         return CollectionResult("skipped", 0, 0, 0, (), "invalid_path_scope")
 
-    start_url = origin + target.allowed_path_prefixes[0]
+    selected_start_path = start_path or target.allowed_path_prefixes[0]
+    if not selected_start_path.startswith("/") or not _in_scope(origin + selected_start_path, target):
+        return CollectionResult("skipped", 0, 0, 0, (), "invalid_start_path")
+    start_url = origin + selected_start_path
     pending: list[tuple[str, int]] = [(start_url, 0)]
     visited: set[str] = set()
     observations: dict[str, ResearchObservation] = {}
