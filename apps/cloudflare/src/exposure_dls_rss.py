@@ -6,7 +6,8 @@ This module performs no network requests; a separate approved transport must sup
 """
 from __future__ import annotations
 
-from datetime import datetime\nfrom email.utils import parsedate_to_datetime
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 import xml.etree.ElementTree as ET
 
 from exposure_claim_pipeline import ClaimValidationError
@@ -70,8 +71,6 @@ def parse_approved_dls_rss(xml_bytes: bytes, *, source_id: str) -> list[dict]:
         meta = item.find(_tag("claim"))
         if meta is None:
             continue
-        if len(claims) >= MAX_ITEMS:
-            raise ClaimValidationError("RSS feed exceeds the 50-claim processing limit")
         if root.tag == "rss":
             reference = (item.findtext("guid") or "").strip()
             permalink = (item.findtext("link") or "").strip()
