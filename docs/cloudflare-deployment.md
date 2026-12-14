@@ -20,7 +20,7 @@ In Cloudflare Dashboard, open **Workers & Pages > exposure-intelligence > Settin
 - Build command: `uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
 - Deploy command: `uv run pywrangler deploy`
 
-The build command applies pending migrations before deployment. The current migration set is `0001` through `0017`. Migration `0016` creates the metadata-only intelligence identifier index, exposure events, data-point assertions and evidence references. Migration `0017` adds the disabled Tor research kill switch, explicit onion target registry, bounded collection run telemetry and metadata-only incident observations. It seeds no onion targets and leaves the global collector disabled with the kill switch engaged. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
+The build command applies pending migrations before deployment. The current migration set is `0001` through `0018`. Migration `0016` creates the metadata-only intelligence identifier index, exposure events, data-point assertions and evidence references. Migration `0017` adds the disabled Tor research kill switch, explicit onion target registry, bounded collection run telemetry and metadata-only incident observations. Migration `0018` adds the explicit start path, which is validated against each target's approved path prefixes. It seeds no onion targets and leaves the global collector disabled with the kill switch engaged. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
 
 ## Secrets and development variables
 
@@ -117,3 +117,25 @@ Cloudflare documentation:
 - [Python Workers](https://developers.cloudflare.com/workers/languages/python/)
 - [Queues](https://developers.cloudflare.com/queues/)
 - [Durable Objects](https://developers.cloudflare.com/durable-objects/)
+
+
+## Controlled Tor research runner integration
+
+The existing Python Worker exposes two internal endpoints for the isolated NAS runner:
+
+- `GET /internal/v1/research/targets` returns only enabled targets whose global control, source approval, source review and target review are all current.
+- `POST /internal/v1/research/runs` accepts bounded run telemetry and metadata-only observations. Run IDs are idempotent; observations are deduplicated by source and document fingerprint.
+
+Configure the Worker secret `TOR_RESEARCH_INGEST_TOKEN` with a cryptographically random value of at least 32 bytes. The NAS host sends it as a Bearer token. If the Worker hostname is protected by Cloudflare Access, also configure an Access Service Token and supply its client ID and secret from the NAS host. Neither token belongs in Git or in the collector container.
+
+The NAS bridge is `research-onion-collector/cloudflare_runner.py`. Run it on the NAS host, from the checked-out repository; it calls the Worker over HTTPS, starts the existing collector service with the approved target settings, and posts only the resulting metadata. The collector container remains on its isolated Docker network and reaches onion destinations only through the Tor SOCKS sidecar. The bridge does not receive D1 credentials.
+
+Required NAS-host environment variables:
+
+- `EI_CONTROL_PLANE_URL`: HTTPS origin of the Exposure Intelligence Worker, with no path.
+- `EI_CONTROL_PLANE_TOKEN`: same value configured as the Worker secret `TOR_RESEARCH_INGEST_TOKEN`.
+- `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: required only when the Worker is protected by an Access policy that uses service tokens.
+
+The global control remains disabled (`enabled=0`, `kill_switch=1`) and no research targets are seeded. The API will return HTTP 423 until an explicitly assessed source and target have been configured and the global control is deliberately enabled. Do not enable a source merely because an onion address is reachable. The NAS synthetic fixture is suitable for the integration test only after its owner-authorised test scope and review record have been entered.
+
+This is the first control-plane integration, not yet a continuously scheduled production service. Schedule the NAS bridge only after the owner-authorised fixture target has been configured and a manual end-to-end run has been verified. The future Cloudflare Container deployment remains a separate step; it must not weaken the collector's network isolation or bypass these D1 approval checks.
