@@ -57,9 +57,19 @@ def test_research_targets_fail_closed_when_kill_switch_is_engaged(worker):
     assert response.json()["detail"] == "Tor research collection is disabled"
 
 
-def test_research_targets_require_service_token(worker):
+def test_research_targets_fail_closed_when_service_token_is_not_configured(worker):
     seed_approved_target(worker)
     response = worker.client.get("/internal/v1/research/targets")
+    assert response.status_code == 503
+
+
+def test_research_targets_reject_invalid_service_token(worker):
+    configure_token(worker)
+    seed_approved_target(worker)
+    response = worker.client.get(
+        "/internal/v1/research/targets",
+        headers={"Authorization": "Bearer incorrect-token"},
+    )
     assert response.status_code == 401
 
 
