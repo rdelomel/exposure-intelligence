@@ -10,7 +10,8 @@ import hmac
 import json
 import re
 from typing import Literal
-from uuid import UUID
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -20,10 +21,6 @@ router = APIRouter()
 HEX_64 = re.compile(r"^[a-f0-9]{64}$")
 OPAQUE_REFERENCE = re.compile(r"^[A-Za-z0-9._:-]{1,120}$")
 ERROR_CODE = re.compile(r"^[a-z0-9_]{1,80}$")
-INCIDENT_TYPES = {
-    "breach_notice", "ransomware_claim", "security_advisory",
-    "dataset_advertisement", "other",
-}
 
 
 def _now() -> datetime:
@@ -114,11 +111,33 @@ def _authenticate(authorization: str | None) -> None:
     expected = str(getattr(worker_env, "TOR_RESEARCH_INGEST_TOKEN", "") or "")
     if len(expected) < 32:
         raise HTTPException(status_code=503, detail="Research runner integration is not configured")
-    supplied = ""
-    if authorization and authorization.startswith("Bearer "):
-        supplied = authorization[7:]
+    supplied = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
     if not supplied or not hmac.compare_digest(supplied, expected):
         raise HTTPException(status_code=401, detail="Unauthorised")
+
+
+def _validate_target_origin(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+        return bool(
+            parsed.scheme == "http"
+            and parsed.hostname
+            and parsed.hostname.lower().endswith(".onion")
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 80)
+            and parsed.path in ("", "/")
+            and not parsed.query
+            and not parsed.fragment
+        )
+    except ValueError:
+        return False
+
+
+def _valid_prefix(prefix: str) -> bool:
+    if not prefix.startswith("/") or prefix == "/" or "%" in prefix or "\\" in prefix:
+        return False
+    return not any(part in {".", ".."} for part in prefix.split("/")) and "//" not in prefix
 
 
 async def _approved_target(db, target_id: str):
@@ -164,6 +183,7 @@ async def _approved_target(db, target_id: str):
         or not row["approved_by"]
         or target_due <= now
         or source_due <= now
+        or not _validate_target_origin(row["onion_origin"])
     ):
         raise HTTPException(status_code=423, detail="Research source approval is not current")
 
@@ -171,14 +191,18 @@ async def _approved_target(db, target_id: str):
         prefixes = json.loads(row["allowed_path_prefixes_json"])
     except (TypeError, ValueError):
         raise HTTPException(status_code=423, detail="Research target path scope is invalid")
+    start_path = row["start_path"]
     if (
         not isinstance(prefixes, list) or not prefixes
-        or any(not isinstance(p, str) or not p.startswith("/") for p in prefixes)
-        or not isinstance(row["start_path"], str)
-        or not row["start_path"].startswith("/")
+        or any(not isinstance(p, str) or not _valid_prefix(p) for p in prefixes)
+        or not isinstance(start_path, str)
+        or not start_path.startswith("/")
+        or "%" in start_path or "?" in start_path or "#" in start_path
+        or "\\" in start_path or "//" in start_path
+        or any(part in {".", ".."} for part in start_path.split("/"))
         or not any(
-            row["start_path"] == p.rstrip("/")
-            or row["start_path"].startswith(p.rstrip("/") + "/")
+            start_path == p.rstrip("/")
+            or start_path.startswith(p.rstrip("/") + "/")
             for p in prefixes
         )
     ):
@@ -189,7 +213,7 @@ async def _approved_target(db, target_id: str):
         "source_id": row["source_id"],
         "onion_origin": row["onion_origin"],
         "allowed_path_prefixes": prefixes,
-        "start_path": row["start_path"],
+        "start_path": start_path,
         "max_pages": int(row["max_pages"]),
         "max_depth": int(row["max_depth"]),
         "max_bytes_per_page": int(row["max_bytes_per_page"]),
@@ -271,26 +295,10 @@ async def record_research_run(
                     source_published_at, observed_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)"""
             ).bind(
-                str(UUID(payload.run_id + "00000000") if False else UUID(int=0)),
-                payload.run_id, target["source_id"], item.source_reference,
-                item.document_fingerprint, item.incident_type,
-                item.incident_date, observed_at,
+                str(uuid4()), payload.run_id, target["source_id"],
+                item.source_reference, item.document_fingerprint,
+                item.incident_type, item.incident_date, observed_at,
             )
-        )
-    # Observation IDs are generated independently; no source content is persisted.
-    for index, statement in enumerate(statements[1:]):
-        observation_id = __import__("uuid").uuid4()
-        item = payload.observations[index]
-        statements[index + 1] = db.prepare(
-            """INSERT OR IGNORE INTO research_observations
-               (observation_id, run_id, source_id, source_reference,
-                document_fingerprint, incident_type, incident_date,
-                source_published_at, observed_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)"""
-        ).bind(
-            str(observation_id), payload.run_id, target["source_id"],
-            item.source_reference, item.document_fingerprint,
-            item.incident_type, item.incident_date, observed_at,
         )
 
     await db.batch(statements)
