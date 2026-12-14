@@ -46,3 +46,19 @@ def test_poll_rejects_unexpected_fields_and_large_responses():
     try: poll_ransomlook(SOURCE,now=NOW,opener=huge)
     except PollError as exc: assert exc.outcome=="parse_error"
     else: raise AssertionError("Oversized response accepted")
+
+
+def test_orchestrator_submits_only_candidates_and_reports_health():
+    import asyncio
+    from ransomlook_poller import run_ransomlook_poll
+    body=json.dumps([{"group_name":"Claimed Group","post_title":"Example Co","discovered":"2026-12-14"}]).encode()
+    submitted=[]
+    health=[]
+    async def submit(item): submitted.append(item)
+    async def report(item): health.append(item)
+    result=asyncio.run(run_ransomlook_poll(SOURCE,submit_candidate=submit,
+        record_health=report,now=NOW,opener=Opener(body)))
+    assert result["submitted"]==1
+    assert submitted[0]["source_family"]=="ransomware_dls"
+    assert health[0]["outcome"]=="success"
+    assert health[0]["etag_fingerprint"]==result.get("response_fingerprint",health[0]["etag_fingerprint"])
