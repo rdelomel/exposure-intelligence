@@ -138,6 +138,7 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
         "text": {"format": {"type": "json_schema", "name": "source_discovery",
                             "strict": True, "schema": schema}},
     }
+    phase = "provider_request"
     try:
         response = await fetch(
             "https://openrouter.ai/api/v1/responses", method="POST",
@@ -147,25 +148,38 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
             body=json.dumps(body), redirect="manual",
         )
         if int(response.status) != 200:
+            print(f"source discovery provider HTTP failure: status={int(response.status)}")
             raise HTTPException(status_code=502, detail="OpenRouter discovery request failed")
+        phase = "provider_response_json"
         data = await response.json()
+        if not isinstance(data, dict):
+            raise ValueError("provider response root is not an object")
         output = data.get("output", [])
+        if not isinstance(output, list):
+            raise ValueError("provider output is not an array")
         text_value = None
         for entry in output:
-            if entry.get("type") == "message":
-                for part in entry.get("content", []):
-                    if part.get("type") == "output_text":
-                        text_value = part.get("text")
-        if not isinstance(text_value, str):
-            raise ValueError("missing structured output")
+            if not isinstance(entry, dict) or entry.get("type") != "message":
+                continue
+            content = entry.get("content", [])
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "output_text":
+                    text_value = part.get("text")
+        if not isinstance(text_value, str) or not text_value.strip():
+            raise ValueError("missing structured output text")
+        phase = "structured_output_json"
         parsed = json.loads(text_value)
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("candidates"), list):
+            raise ValueError("structured output has invalid shape")
         usage = data.get("usage") or {}
-        total_tokens = usage.get("total_tokens")
-        return parsed.get("candidates", []), str(data.get("model") or model), total_tokens if isinstance(total_tokens, int) else None
+        total_tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+        return parsed["candidates"], str(data.get("model") or model), total_tokens if isinstance(total_tokens, int) else None
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"source discovery provider error: {type(exc).__name__}")
+        print(f"source discovery provider error: phase={phase} exception={type(exc).__name__}")
         raise HTTPException(status_code=502, detail="Source discovery provider returned an invalid response")
 
 
