@@ -23,6 +23,8 @@ import re
 from typing import Awaitable, Callable
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+from onion_address import is_valid_v3_onion_host
+
 
 INCIDENT_TYPES = frozenset({
     "breach_notice",
@@ -84,7 +86,7 @@ def _normalise_origin(value: str) -> str:
     if (
         parsed.scheme != "http"
         or not parsed.hostname
-        or not parsed.hostname.lower().endswith(".onion")
+        or not is_valid_v3_onion_host(parsed.hostname)
         or parsed.username is not None
         or parsed.password is not None
         or parsed.port not in (None, 80)
