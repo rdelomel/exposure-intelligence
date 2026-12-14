@@ -103,6 +103,37 @@ def test_research_response_extractor_rejects_tool_call_only_response(worker):
         _extract_responses_text(response)
 
 
+def test_research_response_extractor_rejects_message_without_completed_search(worker):
+    import pytest
+    from source_discovery_api import _extract_responses_text
+
+    response = {
+        "status": "completed",
+        "output": [{
+            "type": "message", "status": "completed",
+            "content": [{"type": "output_text", "text": "Invented source notes"}],
+        }],
+    }
+    with pytest.raises(ValueError, match="no completed web search"):
+        _extract_responses_text(response)
+
+
+def test_research_response_extractor_rejects_failed_search_call(worker):
+    import pytest
+    from source_discovery_api import _extract_responses_text
+
+    response = {
+        "status": "completed",
+        "output": [
+            {"type": "web_search_call", "status": "failed"},
+            {"type": "message", "status": "completed",
+             "content": [{"type": "output_text", "text": "Unverified notes"}]},
+        ],
+    }
+    with pytest.raises(ValueError, match="no completed web search"):
+        _extract_responses_text(response)
+
+
 def test_research_response_extractor_rejects_incomplete_response(worker):
     import pytest
     from source_discovery_api import _extract_responses_text
