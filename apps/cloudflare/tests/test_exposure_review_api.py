@@ -11,7 +11,7 @@ def candidate():
             "source_reference":"ransomlook:"+"a"*64,
             "source_url":"https://www.ransomlook.io/",
             "publisher_label":"Example Manufacturing","publisher_actor":"Claimed Group",
-            "published_at":"2026-12-14T01:00:00+11:00","submitted_by":"ransomlook-poller"}
+            "published_at":"2026-12-14T01:00:00+11:00","submitted_by":"ransomlook-poller","consent_confirmed":False}
 
 def test_candidate_intake_is_not_a_claim_and_requires_review(worker):
     headers=auth(worker)
@@ -50,3 +50,16 @@ def test_review_decision_is_one_way(worker):
     decision={"decision":"rejected","reviewer_id":"analyst","reviewer_note":"Unsubstantiated","organisation":None,"domains":[]}
     assert worker.client.post(path,json=decision,headers=headers).status_code==200
     assert worker.client.post(path,json=decision,headers=headers).status_code==409
+
+def test_telegram_reference_requires_explicit_user_consent_and_public_permalink(worker):
+    headers=auth(worker)
+    payload={**candidate(),"source_id":"telegram-user-reference","source_family":"public_telegram",
+             "source_reference":"telegram:channel:123","source_url":"https://t.me/example/123",
+             "submitted_by":"user-submission"}
+    assert worker.client.post("/internal/v1/exposure-review/candidates",json=payload,headers=headers).status_code==422
+    payload["consent_confirmed"]=True
+    accepted=worker.client.post("/internal/v1/exposure-review/candidates",json=payload,headers=headers)
+    assert accepted.status_code==200,accepted.text
+    row=worker.db.conn.execute("SELECT consent_confirmed FROM exposure_review_candidates WHERE source_id=?",
+                               ("telegram-user-reference",)).fetchone()
+    assert row[0]==1
