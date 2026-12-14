@@ -33,6 +33,8 @@ def test_parses_only_explicit_namespaced_claim_metadata():
     assert claims[0]["source_family"] == "ransomware_dls"
     assert claims[0]["organisation"] == "Example Holdings"
     assert claims[0]["domains"] == ["example.test"]
+    assert claims[0]["source_reference"].startswith("rss:")
+    assert len(claims[0]["source_reference"]) == 68
     assert "description" not in claims[0]
     assert "IGNORED_RAW_DESCRIPTION" not in str(claims)
 
