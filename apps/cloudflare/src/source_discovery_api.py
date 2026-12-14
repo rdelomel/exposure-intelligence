@@ -291,8 +291,8 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
     print("source discovery research response metadata: " + json.dumps(response_metadata, separators=(",", ":")))
     phase = "research_response_validation"
     research_text = _extract_responses_text(research_data)
-        if len(research_text) > 16000:
-            research_text = research_text[:16000]
+    if len(research_text) > 16000:
+        research_text = research_text[:16000]
 
         phase = "assessment_request"
         schema = _candidate_schema(maximum, categories)
