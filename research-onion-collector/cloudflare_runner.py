@@ -121,19 +121,35 @@ def run_collector(target: dict) -> tuple[dict, int]:
         command.extend(["-e", f"{key}={value}"])
     command.append("collector")
 
-    completed = subprocess.run(
-        command, cwd=ROOT, text=True, capture_output=True, check=False,
-        timeout=int(os.getenv("EI_COLLECTOR_TIMEOUT_SECONDS", "1200")),
-    )
-    completed_at = now_iso()
+    timed_out = False
     try:
-        result = extract_collector_json(completed.stdout)
-    except RuntimeError:
+        completed = subprocess.run(
+            command, cwd=ROOT, text=True, capture_output=True, check=False,
+            timeout=int(os.getenv("EI_COLLECTOR_TIMEOUT_SECONDS", "1200")),
+        )
+        completed_returncode = completed.returncode
+        stdout = completed.stdout
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        completed_returncode = 124
+        stdout = ""
+
+    completed_at = now_iso()
+    if timed_out:
         result = {
             "status": "failed", "pages_requested": 0, "pages_accepted": 0,
             "bytes_received": 0, "observations": [],
-            "error_code": "collector_execution_failed",
+            "error_code": "collector_timeout",
         }
+    else:
+        try:
+            result = extract_collector_json(stdout)
+        except RuntimeError:
+            result = {
+                "status": "failed", "pages_requested": 0, "pages_accepted": 0,
+                "bytes_received": 0, "observations": [],
+                "error_code": "collector_execution_failed",
+            }
 
     status = result.get("status")
     if status not in {"succeeded", "partial", "failed", "skipped"}:
@@ -143,7 +159,7 @@ def run_collector(target: dict) -> tuple[dict, int]:
         not isinstance(error_code, str) or not ERROR_CODE.fullmatch(error_code)
     ):
         error_code = "collector_execution_failed"
-    if completed.returncode != 0 and status == "succeeded":
+    if completed_returncode != 0 and status == "succeeded":
         status = "failed"
         error_code = "collector_execution_failed"
 
@@ -168,7 +184,7 @@ def run_collector(target: dict) -> tuple[dict, int]:
         "error_code": error_code,
         "observations": observations,
     }
-    return report, completed.returncode
+    return report, completed_returncode
 
 
 def main() -> int:
@@ -185,7 +201,25 @@ def main() -> int:
         return 0
 
     failures = 0
-    for target in targets:
+    for original_target in targets:
+        refreshed = api_request("GET", "/internal/v1/research/targets")
+        if refreshed.get("disabled"):
+            print("Tor research collection was disabled. Stopping before the next target.")
+            break
+
+        current_targets = refreshed.get("targets")
+        if not isinstance(current_targets, list):
+            raise RuntimeError("Cloudflare returned an invalid refreshed target list")
+
+        target = next(
+            (item for item in current_targets
+             if item.get("target_id") == original_target.get("target_id")),
+            None,
+        )
+        if target is None:
+            print(f"Target {original_target.get('target_id')}: no longer approved; skipping.")
+            continue
+
         report, collector_exit = run_collector(target)
         try:
             receipt = api_request("POST", "/internal/v1/research/runs", report)
