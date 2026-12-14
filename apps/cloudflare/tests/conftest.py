@@ -89,6 +89,8 @@ def worker(monkeypatch):
     stub.asgi = SimpleNamespace(entrypoint=lambda app: type("ASGIEntrypoint", (), {}))
     monkeypatch.setitem(sys.modules, "workers", stub)
     monkeypatch.syspath_prepend(str(SRC))
+    sys.modules.pop("tor_research_api", None)
+    sys.modules.pop("tor_research_api", None)
     sys.modules.pop("main", None)
     import main  # noqa: WPS433
 
