@@ -24,7 +24,7 @@ SOURCE_FAMILIES = frozenset({
     "leak_forum", "ransomware_dls", "public_telegram",
     "public_research", "public_disclosure", "licensed_feed", "user_reported",
 })
-DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$")
+DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$")
 SAFE_REF = re.compile(r"^[A-Za-z0-9._:-]{1,160}$")
 FORBIDDEN_KEYS = frozenset({
     "password", "credential", "cookie", "session_token", "raw_log",
