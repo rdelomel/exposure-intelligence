@@ -91,6 +91,8 @@ def worker(monkeypatch):
     monkeypatch.syspath_prepend(str(SRC))
     sys.modules.pop("tor_research_api", None)
     sys.modules.pop("exposure_claim_api", None)
+    sys.modules.pop("exposure_source_health_api", None)
+    sys.modules.pop("exposure_source_health_api", None)
     sys.modules.pop("main", None)
     import main  # noqa: WPS433
 
