@@ -118,6 +118,23 @@ These are source *classes* to investigate, not pre-approved sources or asserted 
 
 Do not populate the production registry with guessed onion URLs or lists copied from unverified directories. Candidate discovery and source approval are distinct workflows.
 
+## Named leak-intelligence candidates (discovery only)
+
+The following names are prioritised for research because they are associated in public reporting or secondary source lists with breach claims, leak announcements or cybercrime discussions. This is a discovery backlog, not a verified directory, permission grant, or instruction to visit or crawl any site.
+
+| Candidate | Intended intelligence | Initial disposition | Qualification notes |
+|---|---|---|---|
+| ShinyHunters-branded data leak site | Victim/organisation claims and publication metadata | `pending_review`; disabled | See [ShinyHunters source assessment](source-assessments/shinyhunters-2026-12.md). Current operator identity is unresolved. |
+| DarkForums | Public breach and data-leak discussions | `discovered`; disabled | Independently establish current operator, exact source identity, terms and access scope. |
+| BHF | Public claims/discussions relevant to corporate exposure | `discovered`; disabled | Avoid combo lists, credentials and stealer-log contents; metadata-only purpose must be established. |
+| Cracked | Public breach/exposure claims and historical references | `discovered`; disabled | Verify current status and distinguish authentic service from clones or successors. |
+| LeakBase | Historical breach/exposure references | `deferred`; disabled | Treat as historical research unless independently verified evidence establishes a current, authorised source. |
+| BreachForums-branded services | Historical claims and attribution context | `deferred`; disabled | Do not assume a similarly named successor or clone is authentic. |
+
+For all candidates, the only proposed initial product purpose is to identify and assess public claims about organisational exposure. Do not ingest credentials, combo lists, stealer logs, private messages, stolen records or downloadable datasets. A candidate remains non-operational until its own assessment is complete.
+
+A source-specific assessment should record the evidence date and source URLs, identity confidence, permission basis, terms, exact permitted scope, quality limitations, reviewer and review date. Do not register guessed onion addresses or infer current availability from historical reporting.
+
 ## Definition of real coverage
 
 Do not describe the platform as having real dark-web coverage until at least one non-synthetic source has:
