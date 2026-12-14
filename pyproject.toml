@@ -7,6 +7,10 @@ dependencies = [
 ]
 
 [dependency-groups]
+tor-research = [
+  "aiohttp>=3.10,<4",
+  "aiohttp-socks>=0.9,<1"
+]
 dev = [
   "workers-py",
   "workers-runtime-sdk",
