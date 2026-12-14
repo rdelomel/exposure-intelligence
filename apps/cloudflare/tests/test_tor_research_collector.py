@@ -3,7 +3,7 @@ import asyncio
 from tor_research_collector import FetchResponse, ResearchTarget, collect_target
 
 
-ORIGIN = "http://ei-research-example.onion"
+ORIGIN = "http://aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kead.onion"
 
 
 def approved_target(**overrides):
@@ -74,6 +74,22 @@ def test_rejects_non_onion_origin():
     ))
     assert result.status == "skipped"
     assert result.error_code == "invalid_onion_origin"
+
+def test_rejects_malformed_v3_onion_origin():
+    async def fetch(url, max_bytes):
+        raise AssertionError("transport must not be called")
+
+    for hostname in (
+        "short.onion",
+        "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kea.onion",
+        "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3kea0.onion",
+        "aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dyp3keda.onion",
+    ):
+        result = asyncio.run(collect_target(
+            approved_target(onion_origin=f"http://{hostname}"), fetch
+        ))
+        assert result.status == "skipped"
+        assert result.error_code == "invalid_onion_origin"
 
 
 def test_rejects_redirects():
