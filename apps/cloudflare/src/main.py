@@ -22,6 +22,9 @@ from source_discovery_campaign_api import router as source_discovery_campaign_ro
 from public_advisory_api import router as public_advisory_router
 from source_governance_api import router as source_governance_router
 from public_breach_report_api import router as public_breach_report_router
+import source_discovery_api as source_discovery_module
+import source_governance_api as source_governance_module
+import public_breach_report_api as public_breach_report_module
 
 app = FastAPI(title="Exposure Intelligence", version="0.8.0")
 app.include_router(tor_research_router)
@@ -681,6 +684,134 @@ async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest,
 @app.get("/v1/auth/session")
 async def read_session(session=Depends(current_session)):
     return {"authenticated": True, "account_id": session["account_id"]}
+
+
+def _admin_account_ids() -> set[str]:
+    raw = str(getattr(worker_env, "EI_ADMIN_ACCOUNT_IDS", "") or "")
+    return {value.strip() for value in raw.split(",") if value.strip()}
+
+
+async def require_admin(session=Depends(current_session)):
+    """Admin access is an explicit server-side account allowlist, never a UI flag."""
+    if not _admin_account_ids() or session["account_id"] not in _admin_account_ids():
+        raise HTTPException(status_code=403, detail="Administrator access required")
+    return session
+
+
+@app.get("/admin", include_in_schema=False)
+async def private_admin_page(session=Depends(current_session)):
+    # The page contains no privileged data or credentials. Every data/action API
+    # below independently enforces the authenticated administrator allowlist.
+    asset_response = await worker_env.ASSETS.fetch("https://assets.local/admin.html")
+    return Response(content=await asset_response.bytes(), status_code=asset_response.status,
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/v1/admin/source-intelligence")
+async def admin_source_intelligence(session=Depends(require_admin)):
+    db = d1()
+    candidates = (await db.prepare(
+        """SELECT candidate_id,run_id,display_name,channel_name,source_category,source_url,
+                  operator_name,summary,relevance_score,credibility_score,access_risk,
+                  permission_signal,evidence_json,ai_reasoning,review_status,
+                  verification_status,verification_checked_at,verification_http_status,
+                  verification_content_type,source_kind,classification_confidence,created_at
+           FROM source_discovery_candidates
+           ORDER BY CASE review_status WHEN 'pending' THEN 0 ELSE 1 END,
+                    relevance_score DESC,created_at DESC LIMIT 100"""
+    ).all()).results
+    sources = (await db.prepare(
+        """SELECT source_id,display_name,channel_name,operator_name,source_url,permission_status,
+                  enabled,permitted_purposes_json,permission_basis,terms_url,retention_policy,
+                  attribution_template,last_reviewed_at,review_due_at,created_at
+           FROM source_registry WHERE source_type='public'
+           ORDER BY enabled DESC,display_name LIMIT 100"""
+    ).all()).results
+    reports = (await db.prepare(
+        """SELECT observation_id,source_id,source_reference,feed_url,report_url,publisher,title,
+                  report_type,organisation_label,incident_date,published_at,review_status,
+                  reviewer_id,reviewer_note,reviewed_at,first_observed_at,last_observed_at
+           FROM public_breach_report_observations
+           WHERE review_status='pending'
+           ORDER BY COALESCE(published_at,first_observed_at) DESC LIMIT 100"""
+    ).all()).results
+    runs = (await db.prepare(
+        """SELECT run_id,campaign,categories_json,model,status,candidate_count,created_at
+           FROM source_discovery_runs ORDER BY created_at DESC LIMIT 20"""
+    ).all()).results
+    return {
+        "account_id": session["account_id"],
+        "counts": {
+            "pending_candidates": sum(1 for row in candidates if row["review_status"] == "pending"),
+            "approved_sources": sum(1 for row in sources if row["permission_status"] == "approved"),
+            "active_sources": sum(1 for row in sources if int(row["enabled"]) == 1),
+            "pending_reports": len(reports),
+        },
+        "candidates": [dict(row) for row in candidates],
+        "sources": [dict(row) for row in sources],
+        "pending_reports": [dict(row) for row in reports],
+        "discovery_runs": [dict(row) for row in runs],
+    }
+
+
+@app.post("/v1/admin/discovery/runs")
+async def admin_create_discovery_run(payload: source_discovery_module.DiscoveryRequest,
+                                     request: Request, session=Depends(require_admin)):
+    require_same_origin(request)
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_discovery_module.create_discovery_run(payload, authorization="Bearer " + token)
+
+
+@app.post("/v1/admin/discovery-candidates/{candidate_id}/verify")
+async def admin_verify_discovery_candidate(candidate_id: str, request: Request,
+                                           session=Depends(require_admin)):
+    require_same_origin(request)
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_discovery_module.verify_discovery_candidate(
+        candidate_id, authorization="Bearer " + token
+    )
+
+
+@app.post("/v1/admin/discovery-candidates/{candidate_id}/assess")
+async def admin_assess_discovery_candidate(candidate_id: str,
+        payload: source_governance_module.SourceAssessment, request: Request,
+        session=Depends(require_admin)):
+    require_same_origin(request)
+    payload.reviewer_id = str(payload.reviewer_id).strip()
+    # The signed-in administrator identity is authoritative; do not trust a
+    # reviewer identity supplied by browser JavaScript.
+    payload.reviewer_id = "account:" + session["account_id"]
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_governance_module.assess_candidate(
+        candidate_id, payload, authorization="Bearer " + token
+    )
+
+
+@app.post("/v1/admin/sources/{source_id}/activate")
+async def admin_activate_source(source_id: str, payload: dict, request: Request,
+                                session=Depends(require_admin)):
+    require_same_origin(request)
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Activation rationale is required")
+    payload = {"reviewer_id": "account:" + session["account_id"],
+               "reviewer_note": payload.get("reviewer_note", "")}
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_governance_module.activate_source(
+        source_id, payload, authorization="Bearer " + token
+    )
+
+
+@app.post("/v1/admin/breach-reports/{observation_id}/review")
+async def admin_review_breach_report(observation_id: str, payload: dict,
+                                     request: Request, session=Depends(require_admin)):
+    require_same_origin(request)
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Review decision is required")
+    payload = {**payload, "reviewer_id": "account:" + session["account_id"]}
+    token = str(getattr(worker_env, "EI_PUBLIC_BREACH_REPORT_TOKEN", "") or "")
+    return await public_breach_report_module.review_public_breach_report(
+        observation_id, payload, authorization="Bearer " + token
+    )
 
 
 @app.post("/v1/auth/logout")

@@ -41,6 +41,7 @@ def assessment(**overrides):
     due = (datetime.now(timezone.utc) + timedelta(days=90)).isoformat()
     data = {
         "reviewer_id": "analyst-1",
+        "channel_name": "Example Publisher · Breach disclosures",
         "reviewer_note": "Reviewed publisher terms and metadata collection scope.",
         "decision": "approved",
         "feed_url": "https://publisher.example.com/rss/breaches.xml",
@@ -81,6 +82,8 @@ def test_source_assessment_approves_but_does_not_activate_candidate(worker):
         "SELECT * FROM source_registry WHERE source_id=?", (result["source_id"],)
     ).fetchone()
     assert source["permission_status"] == "approved"
+    assert source["channel_name"] == "Example Publisher · Breach disclosures"
+    assert worker.db.scalar("SELECT channel_name FROM source_discovery_candidates WHERE candidate_id=?", candidate_id) == "Example Publisher · Breach disclosures"
     assert source["enabled"] == 0
     assert source["supported_identifier_kinds_json"] == "[]"
     assert source["permitted_purposes_json"] == '["public_breach_reporting"]'
