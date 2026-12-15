@@ -230,7 +230,7 @@ def test_research_targets_exclude_source_without_explicit_permission(worker):
     configure_token(worker)
     seed_approved_target(worker)
     worker.db.conn.execute(
-        "UPDATE source_registry SET permission_status='pending_review' WHERE source_id='owned-onion-fixture'"
+        "UPDATE source_registry SET permission_status='pending_review', enabled=0 WHERE source_id='owned-onion-fixture'"
     )
     response = worker.client.get(
         "/internal/v1/research/targets",
