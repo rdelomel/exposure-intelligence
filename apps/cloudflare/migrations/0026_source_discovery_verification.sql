@@ -1,7 +1,7 @@
 -- Add metadata-only verification state for AI-discovered source leads.
 -- Verification checks public HTTPS reachability only; it does not grant collection permission.
 ALTER TABLE source_discovery_candidates ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'not_checked'
-    CHECK (verification_status IN ('not_checked','verified','unreachable','review_required'));
+    CHECK (verification_status IN ('not_checked','reachable','unreachable','review_required'));
 ALTER TABLE source_discovery_candidates ADD COLUMN verification_checked_at TEXT;
 ALTER TABLE source_discovery_candidates ADD COLUMN verification_http_status INTEGER
     CHECK (verification_http_status IS NULL OR verification_http_status BETWEEN 100 AND 599);
