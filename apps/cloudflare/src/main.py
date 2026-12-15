@@ -699,7 +699,7 @@ async def require_admin(session=Depends(current_session)):
 
 
 @app.get("/admin", include_in_schema=False)
-async def private_admin_page():
+async def private_admin_page(session=Depends(current_session)):
     # The page contains no privileged data or credentials. Every data/action API
     # below independently enforces the authenticated administrator allowlist.
     asset_response = await worker_env.ASSETS.fetch("https://assets.local/admin.html")
