@@ -332,7 +332,7 @@ def _extract_chat_completion_text(data: object) -> tuple[str, int | None]:
     return content.strip(), total_tokens if isinstance(total_tokens, int) else None
 
 
-async def _openrouter_discover(campaign: str, categories: list[str], maximum: int) -> tuple[list[dict], str, int | None]:
+async def _openrouter_discover(campaign: str, categories: list[str], maximum: int, query_budget: int = 2) -> tuple[list[dict], str, int | None]:
     """Run public-web research first, then a separate schema-constrained assessment."""
     key = str(getattr(worker_env, "OPENROUTER_API_KEY", "") or "")
     model = str(getattr(worker_env, "OPENROUTER_DISCOVERY_MODEL", "") or "openai/gpt-4o-mini")
@@ -369,11 +369,11 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
                         "type": "openrouter:web_search",
                         "parameters": {
                             "engine": "exa", "max_results": 5,
-                            "max_total_results": min(15, maximum * 2),
-                            "max_uses": 2,
+                            "max_total_results": min(40, maximum * 3),
+                            "max_uses": min(8, max(1, query_budget)),
                         },
                     }],
-                    "max_tool_calls": 2,
+                    "max_tool_calls": min(8, max(1, query_budget)),
                     # The only tool is public web search. Force its use so a model
                     # cannot return an ungrounded prose answer without searching.
                     "tool_choice": "required",
