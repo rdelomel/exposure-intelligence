@@ -61,6 +61,9 @@ def test_advisory_intake_requires_approved_purpose_and_is_separate_from_claims(w
         "UPDATE source_registry SET permission_status='approved', enabled=1 WHERE source_id=?",
         ("test-advisory-source",),
     )
+    # Advisory intake must add an observation only. It must never create
+    # or mutate exposure claims, even when the source is approved.
+    claims_before = worker.db.scalar("SELECT COUNT(*) FROM exposure_claims")
     accepted = worker.client.post(
         "/internal/v1/public-advisories",
         json={"source_id": "test-advisory-source", "records": [advisory_record()]},
@@ -68,7 +71,11 @@ def test_advisory_intake_requires_approved_purpose_and_is_separate_from_claims(w
     )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json() == {"received": 1, "inserted": 1, "duplicates": 0}
-    assert worker.db.scalar("SELECT COUNT(*) FROM exposure_claims") == 0
+    assert worker.db.scalar("SELECT COUNT(*) FROM exposure_claims") == claims_before
+    observation = worker.db.conn.execute(
+        "SELECT review_status FROM public_advisory_observations"
+    ).fetchone()
+    assert observation["review_status"] == "pending"
     assert worker.db.scalar("SELECT COUNT(*) FROM public_advisory_observations") == 1
 
 
