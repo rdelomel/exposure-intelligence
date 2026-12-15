@@ -224,3 +224,98 @@ def test_synthetic_fixture_ingest_rejects_any_other_target(worker):
     }
     response = worker.client.post("/internal/v1/research/fixture-runs", json=payload, headers={"Authorization": f"Bearer {TOKEN}"})
     assert response.status_code == 404
+
+
+def test_research_targets_exclude_source_without_explicit_permission(worker):
+    configure_token(worker)
+    seed_approved_target(worker)
+    worker.db.conn.execute(
+        "UPDATE source_registry SET permission_status='pending' WHERE source_id='owned-onion-fixture'"
+    )
+    response = worker.client.get(
+        "/internal/v1/research/targets",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"targets": [], "count": 0}
+
+
+def test_research_targets_exclude_disabled_source(worker):
+    configure_token(worker)
+    seed_approved_target(worker)
+    worker.db.conn.execute(
+        "UPDATE source_registry SET enabled=0 WHERE source_id='owned-onion-fixture'"
+    )
+    response = worker.client.get(
+        "/internal/v1/research/targets",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"targets": [], "count": 0}
+
+
+def test_research_targets_exclude_expired_source_and_target_approvals(worker):
+    configure_token(worker)
+    seed_approved_target(worker)
+    expired = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    worker.db.conn.execute(
+        "UPDATE source_registry SET review_due_at=? WHERE source_id='owned-onion-fixture'",
+        (expired,),
+    )
+    response = worker.client.get(
+        "/internal/v1/research/targets",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"targets": [], "count": 0}
+
+    worker.db.conn.execute(
+        "UPDATE source_registry SET review_due_at=? WHERE source_id='owned-onion-fixture'",
+        ((datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),),
+    )
+    worker.db.conn.execute(
+        "UPDATE research_source_targets SET review_due_at=? WHERE target_id='owned-onion-target'",
+        (expired,),
+    )
+    response = worker.client.get(
+        "/internal/v1/research/targets",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"targets": [], "count": 0}
+
+
+def test_research_targets_exclude_start_path_outside_approved_prefix(worker):
+    configure_token(worker)
+    seed_approved_target(worker)
+    worker.db.conn.execute(
+        "UPDATE research_source_targets SET start_path='/outside/index.html' "
+        "WHERE target_id='owned-onion-target'"
+    )
+    response = worker.client.get(
+        "/internal/v1/research/targets",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"targets": [], "count": 0}
+
+
+def test_research_run_rejects_disabled_target_even_with_valid_token(worker):
+    configure_token(worker)
+    seed_approved_target(worker)
+    worker.db.conn.execute(
+        "UPDATE research_source_targets SET enabled=0 WHERE target_id='owned-onion-target'"
+    )
+    now = datetime.now(timezone.utc)
+    response = worker.client.post(
+        "/internal/v1/research/runs",
+        json={
+            "run_id": str(uuid4()), "target_id": "owned-onion-target",
+            "started_at": now.isoformat(),
+            "completed_at": (now + timedelta(seconds=1)).isoformat(),
+            "status": "succeeded", "pages_requested": 0, "pages_accepted": 0,
+            "bytes_received": 0, "observations": [],
+        },
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 404
