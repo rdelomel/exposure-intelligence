@@ -1,0 +1,83 @@
+[
+  {
+    "id": "acsc-alerts",
+    "publisher": "Australian Cyber Security Centre",
+    "feed_url": "https://www.cyber.gov.au/rss/alerts",
+    "description": "Australian cyber security alerts and operational guidance.",
+    "source_class": "government_advisory",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  },
+  {
+    "id": "cisa-advisories",
+    "publisher": "US Cybersecurity and Infrastructure Security Agency",
+    "feed_url": "https://www.cisa.gov/cybersecurity-advisories/all.xml",
+    "description": "Public cybersecurity alerts, advisories and bulletins.",
+    "source_class": "government_advisory",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  },
+  {
+    "id": "cert-eu-advisories",
+    "publisher": "CERT-EU",
+    "feed_url": "https://cert.europa.eu/publications/security-advisories-rss",
+    "description": "Security advisories from the EU institutions' cybersecurity service.",
+    "source_class": "government_advisory",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  },
+  {
+    "id": "ncsc-uk",
+    "publisher": "UK National Cyber Security Centre",
+    "feed_url": "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml",
+    "description": "Public alerts, guidance and cyber security news.",
+    "source_class": "government_advisory",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  },
+  {
+    "id": "unit42",
+    "publisher": "Palo Alto Networks Unit 42",
+    "feed_url": "https://unit42.paloaltonetworks.com/feed/",
+    "description": "Threat research, incident analysis and actor/campaign reporting.",
+    "source_class": "security_research",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  },
+  {
+    "id": "cisco-talos",
+    "publisher": "Cisco Talos",
+    "feed_url": "https://blog.talosintelligence.com/rss/",
+    "description": "Public threat research, malware analysis and campaign reporting.",
+    "source_class": "security_research",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  },
+  {
+    "id": "google-threat-intelligence",
+    "publisher": "Google Cloud Threat Intelligence",
+    "feed_url": "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/",
+    "description": "Public threat intelligence and campaign analysis.",
+    "source_class": "security_research",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  },
+  {
+    "id": "microsoft-security",
+    "publisher": "Microsoft Security Blog",
+    "feed_url": "https://www.microsoft.com/en-us/security/blog/feed/",
+    "description": "Public security research, incident analysis and advisories.",
+    "source_class": "security_research",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  },
+  {
+    "id": "dfir-report",
+    "publisher": "The DFIR Report",
+    "feed_url": "https://thedfirreport.com/feed/",
+    "description": "Public incident-response investigations and technical case studies.",
+    "source_class": "incident_research",
+    "access": "public",
+    "commercial_reuse": "not_assessed"
+  }
+]
