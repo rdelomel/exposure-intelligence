@@ -1,26 +1,27 @@
-import asyncio
 import json
 
 
 def _insert_candidate(db, candidate_id="a" * 64, source_url="https://example.org/security"):
-    db.prepare(
+    db.conn.execute(
         """INSERT INTO source_discovery_runs
            (run_id,campaign,categories_json,model,status,candidate_count,created_at)
-           VALUES (?,?,?,?,?,?,?)"""
-    ).bind("11111111-1111-4111-8111-111111111111", "verification test",
-           json.dumps(["public_disclosure"]), "test", "completed", 1, "2026-01-01T00:00:00Z").run()
-    db.prepare(
+           VALUES (?,?,?,?,?,?,?)""",
+        ("11111111-1111-4111-8111-111111111111", "verification test",
+         json.dumps(["public_disclosure"]), "test", "completed", 1, "2026-01-01T00:00:00Z"),
+    )
+    db.conn.execute(
         """INSERT INTO source_discovery_candidates
            (candidate_id,run_id,display_name,source_category,source_url,operator_name,summary,
             relevance_score,credibility_score,access_risk,permission_signal,evidence_json,
             ai_reasoning,created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
-    ).bind(candidate_id, "11111111-1111-4111-8111-111111111111",
-           "Example security disclosure portal", "public_disclosure", source_url, "Example Org",
-           "Publishes security advisories and responsible disclosure notices.",
-           80, 70, "low", "unclear", json.dumps([
-               {"url": "https://example.org/about", "title": "About"}
-           ]), "Candidate requires independent review.", "2026-01-01T00:00:00Z").run()
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (candidate_id, "11111111-1111-4111-8111-111111111111",
+         "Example security disclosure portal", "public_disclosure", source_url, "Example Org",
+         "Publishes security advisories and responsible disclosure notices.",
+         80, 70, "low", "unclear", json.dumps([
+             {"url": "https://example.org/about", "title": "About"}
+         ]), "Candidate requires independent review.", "2026-01-01T00:00:00Z"),
+    )
     return candidate_id
 
 
@@ -76,15 +77,16 @@ def test_candidate_verification_uses_head_only_and_persists_metadata_not_content
     )
     assert response.status_code == 200
     payload = response.json()
-    assert payload["verification_status"] == "verified"
+    assert payload["verification_status"] == "reachable"
     assert payload["source_kind"] == "disclosure_portal"
     assert payload["permission_status"] == "not_assessed"
     assert len(calls) == 2
     assert all(call[1]["method"] == "HEAD" for call in calls)
     assert all(call[1]["redirect"] == "manual" for call in calls)
-    stored = asyncio.run(worker.db.prepare(
-        "SELECT verification_result_json FROM source_discovery_candidates WHERE candidate_id=?"
-    ).bind(candidate_id).first())
+    stored = worker.db.conn.execute(
+        "SELECT verification_result_json FROM source_discovery_candidates WHERE candidate_id=?",
+        (candidate_id,),
+    ).fetchone()
     assert "page body" not in stored["verification_result_json"]
 
 
