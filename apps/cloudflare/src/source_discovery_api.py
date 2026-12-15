@@ -194,10 +194,12 @@ def _extract_responses_text(data: object) -> str:
     if not isinstance(output, list):
         raise ValueError("research response output is not an array")
     # A completed assistant message alone is not proof that web search ran.
-    # Require an explicit completed search-call item in the Responses output.
+    # OpenRouter's Responses API emits "openrouter:web_search"; retain support
+    # for the standard "web_search_call" event used by other providers.
+    search_event_types = {"web_search_call", "openrouter:web_search"}
     if not any(
         isinstance(entry, dict)
-        and entry.get("type") == "web_search_call"
+        and entry.get("type") in search_event_types
         and entry.get("status") == "completed"
         for entry in output
     ):
