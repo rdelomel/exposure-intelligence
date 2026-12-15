@@ -1,6 +1,6 @@
 # Public cyber report metadata ingestion
 
-**Status:** initial public/free feed catalogue and local metadata-only collector.  
+**Status:** public/free feed catalogue and local metadata-only collector with persistent URL deduplication.  
 **Scope:** conventional HTTPS RSS/Atom feeds published by government agencies and security research teams.  
 **Not in scope:** Tor, onion services, leak sites, private forums, Telegram, credential data, full report/article text, attachments, or commercial APIs.
 
@@ -50,7 +50,7 @@ It intentionally discards RSS descriptions, Atom summaries, article bodies, imag
 
 Network controls are bounded: 12-second timeout, 1 MB maximum feed response, 100 entries per feed and 500 records per run. Redirects are rejected for manual review. XML DTD/entity declarations are rejected. Errors contain bounded status codes only, not response bodies.
 
-The tool writes metadata to stdout or a caller-selected local file. It does not write to D1, create source candidates, approve sources, or trigger any crawler.
+The tool writes metadata to stdout or a caller-selected local file. It reports per-feed `new`, `already_seen` and `rejected` counts. The output is written before the state file is atomically replaced: an interruption before state commit may cause safe re-emission on the next run, but the collector will not mark records as delivered before publishing the output. A corrupt or unsupported state file causes a fail-closed error; it is never silently reset. Preserve or repair the file rather than deleting it. The tool does not write to D1, create source candidates, approve sources, or trigger any crawler.
 
 ## Operational boundary
 
