@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 from urllib.error import HTTPError, URLError
@@ -98,10 +99,10 @@ def extract_collector_json(stdout: str) -> dict:
 
 def run_collector(target: dict) -> tuple[dict, int]:
     started_at = now_iso()
-    command = [
-        os.getenv("EI_DOCKER_COMPOSE", "docker-compose"),
-        "--profile", "manual", "run", "--rm", "-T",
-    ]
+    command = shlex.split(os.getenv("EI_DOCKER_COMPOSE", "docker compose"))
+    if not command:
+        raise RuntimeError("EI_DOCKER_COMPOSE must name a command")
+    command.extend(["--profile", "manual", "run", "--rm", "-T"])
     environment = {
         "EI_ONION_ORIGIN": target["onion_origin"],
         "EI_START_PATH": target["start_path"],
@@ -187,6 +188,31 @@ def run_collector(target: dict) -> tuple[dict, int]:
     return report, completed_returncode
 
 
+def run_owned_fixture() -> tuple[dict, int]:
+    """Run only the repository-owned synthetic onion fixture."""
+    target = {
+        "target_id": "nas-synthetic-fixture",
+        "source_id": "synthetic-fixtures",
+        "onion_origin": "http://qc7ccsu7xnw5jrwyv2epyu6hjndf4hhhx6y55bg5xnpe7azklgjp34ad.onion",
+        "start_path": "/research/notice-001.html",
+        "allowed_path_prefixes": ["/research"],
+        "max_pages": 2, "max_depth": 1, "max_bytes_per_page": 131072,
+        "min_interval_seconds": 5,
+    }
+    return run_collector(target)
+
+
+def fixture_main() -> int:
+    """Run the fixed fixture once, then submit metadata to the dedicated fixture endpoint."""
+    report, collector_exit = run_owned_fixture()
+    receipt = api_request("POST", "/internal/v1/research/fixture-runs", report)
+    print(
+        f"Synthetic fixture: {report['status']}; pages={report['pages_accepted']}/{report['pages_requested']}; "
+        f"observations={len(report['observations'])}; persisted={receipt.get('persisted', False)}; "
+        f"already_recorded={receipt.get('already_recorded', False)}"
+    )
+    return 1 if collector_exit != 0 or report["status"] not in {"succeeded", "skipped"} else 0
+
 def main() -> int:
     targets_response = api_request("GET", "/internal/v1/research/targets")
     if targets_response.get("disabled"):
@@ -240,6 +266,10 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["--fixture-once"]:
+            raise SystemExit(fixture_main())
+        if sys.argv[1:]:
+            raise RuntimeError("Supported argument: --fixture-once")
         raise SystemExit(main())
     except KeyboardInterrupt:
         raise SystemExit(130)
