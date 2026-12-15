@@ -1,0 +1,28 @@
+# Candidate catalogue only. Both entries are deliberately disabled.
+# Permission is not inferred from public reachability or feed format.
+
+[[sources]]
+source_id = "acsc-advisories"
+publisher = "Australian Signals Directorate's Australian Cyber Security Centre"
+adapter = "rss_atom"
+feed_url = "https://www.cyber.gov.au/rss/advisories"
+source_type = "public"
+source_family = "public_disclosure"
+record_type = "public_advisory"
+permission_status = "pending"
+enabled = false
+permission_basis = "Pending validation of endpoint availability and permitted use."
+terms_url = ""
+
+[[sources]]
+source_id = "synthetic-rss-example"
+publisher = "Exposure Intelligence Synthetic Test Publisher"
+adapter = "rss_atom"
+feed_url = "https://feeds.example.test/security/advisories.xml"
+source_type = "public"
+source_family = "public_disclosure"
+record_type = "public_advisory"
+permission_status = "pending"
+enabled = false
+permission_basis = "Synthetic contract-test fixture only."
+terms_url = ""
