@@ -158,7 +158,7 @@ def test_advisory_review_rejects_non_string_decisions_without_mutating_record(wo
 
     status = worker.db.scalar(
         "SELECT review_status FROM public_advisory_observations WHERE observation_id=?",
-        (observation_id,),
+        observation_id,
     )
     assert status == "pending"
     assert worker.db.scalar("SELECT COUNT(*) FROM exposure_claims") == 0
