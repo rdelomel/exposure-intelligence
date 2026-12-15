@@ -94,9 +94,11 @@ def worker(monkeypatch):
     sys.modules.pop("source_discovery_api", None)
     sys.modules.pop("exposure_review_api", None)
     sys.modules.pop("exposure_source_health_api", None)
+    sys.modules.pop("source_discovery_campaign_api", None)
     sys.modules.pop("exposure_review_api", None)
     sys.modules.pop("exposure_source_health_api", None)
     sys.modules.pop("source_discovery_api", None)
+    sys.modules.pop("source_discovery_campaign_api", None)
     sys.modules.pop("main", None)
     import main  # noqa: WPS433
 
