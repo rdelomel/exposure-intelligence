@@ -30,6 +30,7 @@ def _https(value: str, field: str) -> str:
 class SourceAssessment(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reviewer_id: str = Field(min_length=2, max_length=120)
+    channel_name: str = Field(default="", max_length=120)
     reviewer_note: str = Field(min_length=10, max_length=1000)
     decision: str = Field(pattern="^(approved|rejected|deferred)$")
     feed_url: str = Field(min_length=10, max_length=2048)
@@ -126,18 +127,19 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
         raise HTTPException(status_code=422, detail="Display permission requires documented display conditions")
 
     now = _now()
+    channel_name = payload.channel_name.strip() or candidate["display_name"]
     source_candidate_id = str(uuid4())
     assessment_id = str(uuid4())
     source_id = "public-report-" + candidate_id[:24]
     assessment_status = "approved" if approved else payload.decision
     await db.prepare(
         """INSERT INTO source_candidates
-           (candidate_id,display_name,source_type,operator_name,source_url,discovery_method,
+           (candidate_id,display_name,channel_name,source_type,operator_name,source_url,discovery_method,
             discovery_notes,assessment_status,proposed_identifier_kinds_json,
             proposed_purposes_json,created_at,updated_at)
-           VALUES (?,?, 'public', ?, ?, 'ai_public_web_discovery', ?, ?, '[]',
+           VALUES (?,?,?, 'public', ?, ?, 'ai_public_web_discovery', ?, ?, '[]',
                    '["public_breach_reporting"]', ?, ?)"""
-    ).bind(source_candidate_id, candidate["display_name"], candidate["operator_name"],
+    ).bind(source_candidate_id, candidate["display_name"], channel_name, candidate["operator_name"],
            feed_url, candidate["summary"], assessment_status, now, now).run()
 
     await db.prepare(
@@ -162,15 +164,15 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
     if approved:
         await db.prepare(
             """INSERT INTO source_registry
-               (source_id,display_name,source_type,operator_name,description,permission_status,
+               (source_id,display_name,channel_name,source_type,operator_name,description,permission_status,
                 enabled,supported_identifier_kinds_json,permitted_purposes_json,collection_method,
                 permission_basis,terms_url,source_url,geographic_scope,data_location,
                 retention_policy,attribution_template,last_reviewed_at,review_due_at,created_at,updated_at)
-               VALUES (?,?, 'public', ?, ?, 'approved', 0, '[]',
+               VALUES (?,?,?, 'public', ?, ?, 'approved', 0, '[]',
                        '["public_breach_reporting"]', 'Approved RSS/Atom metadata-only feed adapter',
                        ?, ?, ?, 'Public web', 'Cloudflare D1 metadata store', ?, ?, ?, ?, ?, ?)"""
         ).bind(
-            source_id, candidate["display_name"], candidate["operator_name"],
+            source_id, candidate["display_name"], channel_name, candidate["operator_name"],
             "Public breach-report metadata source; analyst review required.",
             payload.permission_basis, terms_url, feed_url, payload.retention_policy,
             payload.attribution_template, now, due, now, now,
