@@ -232,9 +232,15 @@ def collect(catalogue: list[dict], opener=None) -> tuple[list[dict], list[dict]]
     """Legacy stateless helper retained for existing callers and tests."""
     records, statuses, _ = collect_incremental(catalogue, {"state_version": STATE_VERSION,
                                                             "seen_urls": {}}, opener)
-    return records, [{"feed_id": s["feed_id"], "status": s["status"],
-                      "items_added": s.get("new", 0), **({"error": s["error"]} if "error" in s else {})}
-                     for s in statuses]
+    legacy_statuses = []
+    for status in statuses:
+        if "error" in status:
+            legacy_statuses.append({"feed_id": status["feed_id"], "status": "error",
+                                    "error": status["error"]})
+        else:
+            legacy_statuses.append({"feed_id": status["feed_id"], "status": status["status"],
+                                    "items_added": status.get("new", 0)})
+    return records, legacy_statuses
 
 
 def main() -> int:
