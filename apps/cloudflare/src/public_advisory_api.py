@@ -162,7 +162,7 @@ async def review_public_advisory(
     if not isinstance(payload, dict) or set(payload) != {"decision", "reviewer_id", "reviewer_note"}:
         raise HTTPException(status_code=422, detail="Expected decision, reviewer_id and reviewer_note")
     decision, reviewer, note = payload["decision"], payload["reviewer_id"], payload["reviewer_note"]
-    if decision not in STATUSES:
+    if not isinstance(decision, str) or decision not in STATUSES:
         raise HTTPException(status_code=422, detail="Unsupported review decision")
     if not isinstance(reviewer, str) or not 1 <= len(reviewer.strip()) <= 120:
         raise HTTPException(status_code=422, detail="Reviewer identity is required")
