@@ -4,7 +4,7 @@ import hashlib
 TOKEN = "source-discovery-test-token-" + ("x" * 40)
 
 
-def seed_candidate(worker, category="public_disclosure"):
+def seed_candidate(worker, category="public_disclosure", verification_status="reachable"):
     now = datetime.now(timezone.utc).isoformat()
     run_id = "11111111-1111-4111-8111-111111111111"
     worker.db.conn.execute(
@@ -24,6 +24,10 @@ def seed_candidate(worker, category="public_disclosure"):
          "https://publisher.example.com/security", "Example Publisher",
          "Public incident disclosures and data breach reporting.", 90, 85, "low",
          "unclear", "[]", "Candidate metadata only; rights require independent review.", now),
+    )
+    worker.db.conn.execute(
+        "UPDATE source_discovery_candidates SET verification_status=? WHERE candidate_id=?",
+        (verification_status, candidate_id),
     )
     return candidate_id
 
@@ -158,3 +162,15 @@ def test_approved_source_cannot_be_activated_after_review_expiry(worker):
         headers=auth,
     )
     assert activated.status_code == 423
+
+
+
+def test_candidate_must_be_verified_before_source_assessment(worker):
+    auth = headers(worker)
+    candidate_id = seed_candidate(worker, verification_status="not_checked")
+    response = worker.client.post(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/assess",
+        json=assessment(), headers=auth,
+    )
+    assert response.status_code == 423
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
