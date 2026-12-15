@@ -1,9 +1,13 @@
 import json
 import urllib.error
+from pathlib import Path
+import sys
 
 import pytest
 
-from public_report_feed_ingest import collect, parse_feed
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from public_report_feed_ingest import collect, fetch_feed, parse_feed
 
 
 FEED = {
@@ -94,3 +98,14 @@ def test_feed_errors_are_bounded_and_do_not_include_response_body():
     records, statuses = collect([FEED], opener=FakeOpener())
     assert records == []
     assert statuses == [{"feed_id": "unit42", "status": "error", "error": "feed_http_error_403"}]
+
+
+def test_fetch_rejects_ip_literal_and_onion_hosts_before_network_access():
+    class NeverOpen:
+        def open(self, *args, **kwargs):
+            raise AssertionError("network must not be called")
+
+    for url in ("https://127.0.0.1/feed.xml", "https://example.onion/feed.xml"):
+        feed = {**FEED, "feed_url": url}
+        with pytest.raises(ValueError):
+            fetch_feed(feed, opener=NeverOpen())
