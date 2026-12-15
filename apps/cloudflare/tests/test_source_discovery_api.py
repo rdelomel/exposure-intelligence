@@ -242,6 +242,22 @@ def test_openrouter_discovery_uses_separate_research_and_assessment_requests(wor
 
 
 
+def test_source_discovery_diagnostic_error_contains_only_safe_metadata(worker):
+    from source_discovery_api import SourceDiscoveryDiagnosticError
+
+    error = SourceDiscoveryDiagnosticError(
+        "research_response_validation",
+        "research response contained no completed web search",
+        {"root_type": "dict", "response_status": "completed",
+         "output_type": "list", "output_item_count": 1,
+         "output_items": [{"type": "message", "status": "completed"}]},
+    )
+    assert error.phase == "research_response_validation"
+    assert error.reason == "research response contained no completed web search"
+    assert "query" not in str(error.response_metadata)
+    assert "text" not in str(error.response_metadata)
+
+
 def test_responses_diagnostic_metadata_exposes_shape_not_content(worker):
     from source_discovery_api import _responses_diagnostic_metadata
 
