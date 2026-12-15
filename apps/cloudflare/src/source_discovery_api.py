@@ -14,6 +14,18 @@ from pydantic import BaseModel, ConfigDict, Field
 from workers import env as worker_env, fetch
 
 router = APIRouter()
+
+
+class SourceDiscoveryDiagnosticError(Exception):
+    """Safe, metadata-only research validation failure for run history."""
+
+    def __init__(self, phase: str, reason: str, response_metadata: dict):
+        super().__init__(reason)
+        self.phase = phase
+        self.reason = reason
+        self.response_metadata = response_metadata
+
+
 TOKEN_NAME = "EI_SOURCE_DISCOVERY_TOKEN"
 CATEGORIES = {
     "ransomware_dls", "breach_forum", "public_telegram", "initial_access_reporting",
@@ -309,7 +321,9 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
         except ValueError as exc:
             # Extractor messages are fixed, safe reason codes; never log provider text.
             print(f"source discovery research validation failure: reason={exc}")
-            raise
+            raise SourceDiscoveryDiagnosticError(
+                phase, str(exc), response_metadata
+            ) from exc
         if len(research_text) > 16000:
             research_text = research_text[:16000]
 
@@ -365,6 +379,8 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
             else assessment_tokens
         )
         return parsed_candidates, str(assessment_data.get("model") or model), total_tokens
+    except SourceDiscoveryDiagnosticError:
+        raise
     except HTTPException:
         raise
     except Exception as exc:
@@ -383,6 +399,23 @@ async def create_discovery_run(payload: DiscoveryRequest, authorization: str | N
         candidates, model, _tokens = await _openrouter_discover(
             payload.campaign, payload.categories, payload.max_candidates
         )
+    except SourceDiscoveryDiagnosticError as exc:
+        # Persist only fixed validation reasons and bounded response-shape metadata.
+        diagnostic = json.dumps({
+            "reason": exc.reason,
+            "response": exc.response_metadata,
+        }, separators=(",", ":"), sort_keys=True)[:4000]
+        try:
+            await db.prepare(
+                """INSERT INTO source_discovery_runs
+                   (run_id,campaign,categories_json,model,status,candidate_count,error_code,
+                    error_phase,error_diagnostics_json,created_at)
+                   VALUES (?,?,?,?, 'failed',0,'provider_error',?,?,?)"""
+            ).bind(run_id, payload.campaign, json.dumps(payload.categories),
+                   configured_model, exc.phase, diagnostic, now).run()
+        except Exception as persist_exc:
+            print(f"source discovery failed-run persistence error: {type(persist_exc).__name__}")
+        raise HTTPException(status_code=502, detail="OpenRouter source discovery failed")
     except HTTPException as exc:
         # Keep failure history metadata-only; never persist provider bodies/prompts.
         error_code = "configuration_error" if exc.status_code == 503 else "provider_error"
@@ -447,7 +480,8 @@ async def list_discovery_runs(limit: int = 20, authorization: str | None = Heade
     if not 1 <= limit <= 100:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
     rows = (await worker_env.DB.prepare(
-        "SELECT run_id,campaign,categories_json,model,status,candidate_count,error_code,created_at "
+        "SELECT run_id,campaign,categories_json,model,status,candidate_count,error_code,"
+        "error_phase,error_diagnostics_json,created_at "
         "FROM source_discovery_runs ORDER BY created_at DESC LIMIT ?"
     ).bind(limit).all()).results
     return {"count":len(rows),"runs":rows}
