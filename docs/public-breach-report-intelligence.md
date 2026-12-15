@@ -8,8 +8,8 @@ This workflow is separate from vulnerability advisories and customer exposure cl
 2. Verify a candidate using the existing HEAD-only verification endpoint. Reachability is not trust or permission.
 3. Review the original operator terms, collection rights, processing, retention, privacy, provenance, security and jurisdiction.
 4. Submit the assessment through the source-governance API. Approval creates a source-registry record with `enabled=0`.
-5. A second explicit activation action enables the source for `public_breach_reporting` only.
-6. Fetch a bounded RSS/Atom feed using the generic `rss_atom` adapter and submit only metadata to the public breach report intake.
+5. A second explicit activation action enables the source for `public_breach_reporting` only and queues its first poll.
+6. The scheduled poller fetches bounded RSS/Atom metadata every six hours by default, with back-off after failures. It is globally disabled unless `EI_PUBLIC_BREACH_REPORT_POLLING_ENABLED=true`.
 7. Analysts accept, reject or mark each observation as duplicate. Decisions are one-way and audited.
 
 ## Discovery
@@ -57,6 +57,6 @@ Use `GET /internal/v1/public-breach-reports?status=pending` and `POST /internal/
 - Source discovery and governance use `EI_SOURCE_DISCOVERY_TOKEN` (minimum 32 characters).
 - Report intake and review use a separate `EI_PUBLIC_BREACH_REPORT_TOKEN` (minimum 32 characters).
 - Keep both tokens in server-side secret storage. Never embed them in a browser bundle.
-- No automatic scheduler or feed poller is enabled by this change. Collection must be deliberately orchestrated after source approval and activation.
+- The scheduled poller runs from the existing five-minute Worker cron, but is globally disabled unless `EI_PUBLIC_BREACH_REPORT_POLLING_ENABLED=true`. Each source must also be explicitly approved and activated. The default source interval is six hours.
 - Do not store report bodies, leaked datasets, credentials or raw personal information in this metadata pipeline.
 - Source permission is purpose-specific and time-bounded. Reassess sources before the review-due date.
