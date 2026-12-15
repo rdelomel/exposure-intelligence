@@ -103,7 +103,7 @@ def _parse_feed_with_counts(feed: dict, payload: bytes, collected_at: str | None
         records.append({
             "feed_id": feed["id"],
             "publisher": feed["publisher"],
-            "title": re.sub(r"\\s+", " ", title)[:240],
+            "title": re.sub(r"\s+", " ", title)[:240],
             "published_at": published[:80] if published else None,
             "url": article_url,
             "collected_at": collected_at or datetime.now(timezone.utc).isoformat(),
