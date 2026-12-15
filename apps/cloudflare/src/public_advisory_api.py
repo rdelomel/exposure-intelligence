@@ -1,4 +1,4 @@
-"""Governed intake and human review for public security advisory metadata.
+"""Manual governed intake and human review for public security advisory metadata.
 
 Advisories are kept separate from exposure claims: no organisation/domain
 association, AI classification, customer finding or automated approval occurs.
@@ -104,7 +104,7 @@ async def ingest_public_advisories(payload: dict, authorization: str | None = He
     try:
         await require_approved_source(
             worker_env.DB, source_id, purpose="public_advisory_monitoring",
-            expected_source_types={"public"},
+            expected_source_types={"public"}, require_enabled=False,
         )
     except SourceNotApproved:
         raise HTTPException(status_code=423, detail="Source is not approved for public advisory monitoring")

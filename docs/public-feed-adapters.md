@@ -8,13 +8,16 @@ Public feed connectors are split into three layers:
    identity, publisher, feed URL, adapter name and permission metadata.
 2. Adapter in apps/cloudflare/src/public_feed_adapters.py:
    format-specific parsing of bounded bytes into the canonical public-advisory record.
-3. Governed ingestion in public_advisory_api.py:
+3. Manual governed ingestion in public_advisory_api.py:
    validates the record, checks source_registry approval for
    public_advisory_monitoring, stores metadata idempotently and requires analyst review.
+   This token-protected endpoint is a manual submission path; it accepts an approved
+   source even when its general enabled flag is false. Automated retrieval must continue
+   to require enabled=true through the default governance gate.
 
 The parser does not fetch URLs, approve sources, write to D1, create exposure claims,
 or activate collection. Transport and scheduling are separate and must call the
-existing source-governance gate before retrieval.
+existing source-governance gate with its default require_enabled=true before retrieval.
 
 ## Canonical record
 
@@ -46,7 +49,9 @@ and is registered explicitly in default_adapter_registry().
 - Publication dates, when supplied, must be timezone-aware.
 - The parser does not fetch linked article pages.
 - Every record requires analyst review.
-- ACSC metadata permission is recorded as approved; collection remains disabled.
+- ACSC metadata permission is recorded as approved in the source catalogue and runtime registry; `enabled=0` remains in force.
+- The manual advisory intake endpoint may accept explicitly submitted ACSC metadata while the source remains disabled. It does not fetch the feed.
+- Automated transport/scheduling remains blocked unless a future, separately reviewed change enables the source and uses the default enabled-source gate.
 - The synthetic example remains pending and disabled.
 
 The ACSC live endpoint was tested on 15 December 2026: HTTP 200,

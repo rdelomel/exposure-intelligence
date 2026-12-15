@@ -4,7 +4,7 @@ import hashlib
 TOKEN = "public-advisory-test-token-" + ("x" * 40)
 
 
-def seed_public_source(worker, *, approved=True, purpose="public_advisory_monitoring"):
+def seed_public_source(worker, *, approved=True, enabled=True, purpose="public_advisory_monitoring"):
     now = datetime.now(timezone.utc)
     due = (now + timedelta(days=30)).isoformat()
     worker.db.conn.execute(
@@ -15,7 +15,7 @@ def seed_public_source(worker, *, approved=True, purpose="public_advisory_monito
             attribution_template, last_reviewed_at, review_due_at, created_at, updated_at
         ) VALUES (?, ?, 'public', ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         ("test-advisory-source", "Test advisory source", "Synthetic test-only advisory feed",
-         "approved" if approved else "pending_review", 1 if approved else 0,
+         "approved" if approved else "pending_review", 1 if enabled else 0,
          f'["{purpose}"]', "Synthetic test authority only",
          "Explicit synthetic test permission", "https://source.example.test/terms",
          "Metadata only", "{display_name}", now.isoformat(), due,
@@ -69,6 +69,22 @@ def test_advisory_intake_requires_approved_purpose_and_is_separate_from_claims(w
     assert accepted.json() == {"received": 1, "inserted": 1, "duplicates": 0}
     assert worker.db.scalar("SELECT COUNT(*) FROM exposure_claims") == 0
     assert worker.db.scalar("SELECT COUNT(*) FROM public_advisory_observations") == 1
+
+
+def test_approved_disabled_source_allows_manual_advisory_intake_only(worker):
+    headers = auth(worker)
+    seed_public_source(worker, enabled=False)
+    response = worker.client.post(
+        "/internal/v1/public-advisories",
+        json={"source_id": "test-advisory-source", "records": [advisory_record()]},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"received": 1, "inserted": 1, "duplicates": 0}
+    assert worker.db.scalar(
+        "SELECT enabled FROM source_registry WHERE source_id='test-advisory-source'"
+    ) == 0
+    assert worker.db.scalar("SELECT COUNT(*) FROM exposure_claims") == 0
 
 
 def test_advisory_intake_is_idempotent_and_rejects_extra_content(worker):
