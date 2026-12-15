@@ -98,6 +98,7 @@ def worker(monkeypatch):
     sys.modules.pop("public_advisory_api", None)
     sys.modules.pop("source_governance_api", None)
     sys.modules.pop("public_breach_report_api", None)
+    sys.modules.pop("public_breach_report_poller", None)
     sys.modules.pop("exposure_review_api", None)
     sys.modules.pop("exposure_source_health_api", None)
     sys.modules.pop("source_discovery_api", None)
