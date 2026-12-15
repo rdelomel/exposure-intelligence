@@ -14,6 +14,10 @@ def test_public_url_canonicalisation_strips_tracking_and_rejects_onion():
     assert canonical_public_url("https://Example.com/a?token=secret#x") == "https://example.com/a"
     with pytest.raises(ValueError):
         canonical_public_url("https://hiddenservice.onion/")
+    with pytest.raises(ValueError):
+        canonical_public_url("https://127.0.0.1/admin")
+    with pytest.raises(ValueError):
+        canonical_public_url("https://example.com:8443/")
 
 
 def test_candidate_deduplication_preserves_distinct_evidence():
