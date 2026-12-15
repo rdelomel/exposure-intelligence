@@ -1,6 +1,3 @@
-from source_discovery_campaign_api import run_due_campaigns
-
-
 TOKEN = "test-source-discovery-token-" + ("x" * 40)
 
 
@@ -43,13 +40,17 @@ def test_campaign_rejects_excessive_query_and_category_budgets(worker):
 
 
 def test_scheduled_campaign_runner_is_disabled_unless_explicitly_enabled(worker):
+    import asyncio
+    from source_discovery_campaign_api import run_due_campaigns
     worker.env.EI_SOURCE_DISCOVERY_TOKEN = TOKEN
-    result = __import__("asyncio").run(run_due_campaigns())
+    result = asyncio.run(run_due_campaigns())
     assert result == {"status": "disabled", "campaigns_considered": 0, "runs_started": 0}
 
 
 def test_scheduled_campaign_runner_does_not_run_when_schedule_flag_is_off(worker):
+    import asyncio
+    from source_discovery_campaign_api import run_due_campaigns
     worker.env.EI_SOURCE_DISCOVERY_TOKEN = TOKEN
     worker.env.EI_SOURCE_DISCOVERY_SCHEDULE_ENABLED = "false"
-    result = __import__("asyncio").run(run_due_campaigns())
+    result = asyncio.run(run_due_campaigns())
     assert result["status"] == "disabled"
