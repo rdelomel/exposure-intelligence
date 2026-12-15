@@ -286,3 +286,45 @@ def test_responses_diagnostic_metadata_bounds_output_items(worker):
     })
     assert len(metadata["output_items"]) == 12
     assert metadata["output_item_count"] == 20
+
+
+
+def test_research_validation_failure_has_safe_specific_reason(worker):
+    import pytest
+    from source_discovery_api import _extract_responses_text
+
+    response = {
+        "status": "completed",
+        "output": [
+            {"type": "web_search_call", "status": "completed"},
+            {"type": "message", "status": "completed",
+             "content": [{"type": "refusal", "refusal": "PRIVATE PROVIDER CONTENT"}]},
+        ],
+    }
+    with pytest.raises(ValueError, match="no completed text message"):
+        _extract_responses_text(response)
+
+
+def test_responses_diagnostic_metadata_is_suitable_for_split_logs(worker):
+    from source_discovery_api import _responses_diagnostic_metadata
+
+    metadata = _responses_diagnostic_metadata({
+        "status": "completed",
+        "output": [
+            {"type": "web_search_call", "status": "completed", "query": "PRIVATE QUERY"},
+            {"type": "message", "status": "completed",
+             "content": [{"type": "output_text", "text": "PRIVATE RESPONSE"}]},
+        ],
+    })
+    items = metadata.pop("output_items")
+    assert metadata == {
+        "root_type": "dict",
+        "response_status": "completed",
+        "output_type": "list",
+        "output_item_count": 2,
+    }
+    assert items == [
+        {"type": "web_search_call", "status": "completed"},
+        {"type": "message", "status": "completed", "content_types": ["output_text"]},
+    ]
+    assert "PRIVATE" not in str(metadata) + str(items)
