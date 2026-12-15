@@ -181,3 +181,46 @@ def test_run_rejected_if_global_kill_switch_is_engaged(worker):
         headers={"Authorization": f"Bearer {TOKEN}"},
     )
     assert response.status_code == 423
+
+
+def test_synthetic_fixture_run_persists_with_global_tor_kill_switch_engaged(worker):
+    configure_token(worker)
+    payload = {
+        "run_id": str(uuid4()), "target_id": "nas-synthetic-fixture",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "completed_at": (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat(),
+        "status": "succeeded", "pages_requested": 1, "pages_accepted": 1,
+        "bytes_received": 610, "error_code": None,
+        "observations": [{
+            "source_reference": "ei-synthetic-notice-001",
+            "document_fingerprint": "1a9fdb391c44c38f28eedaeee7e8892cf466eee72c4a1d5d8bcea897de6eb03f",
+            "incident_type": "breach_notice", "incident_date": "2026-12-01",
+        }],
+    }
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    first = worker.client.post("/internal/v1/research/fixture-runs", json=payload, headers=headers)
+    assert first.status_code == 200, first.text
+    assert first.json()["persisted"] is True
+    assert first.json()["observations_submitted"] == 1
+    replay = worker.client.post("/internal/v1/research/fixture-runs", json=payload, headers=headers)
+    assert replay.status_code == 200 and replay.json()["already_recorded"] is True
+    assert worker.db.scalar("SELECT COUNT(*) FROM research_collection_runs") == 1
+    assert worker.db.scalar("SELECT COUNT(*) FROM research_observations") == 1
+    assert worker.db.scalar("SELECT source_id FROM research_observations") == "synthetic-fixtures"
+    control = worker.db.conn.execute("SELECT enabled, kill_switch FROM research_collector_control WHERE control_id='tor-research'").fetchone()
+    assert tuple(control) == (0, 1)
+    target = worker.db.conn.execute("SELECT enabled FROM research_source_targets WHERE target_id='nas-synthetic-fixture'").fetchone()
+    assert target["enabled"] == 0
+
+
+def test_synthetic_fixture_ingest_rejects_any_other_target(worker):
+    configure_token(worker)
+    payload = {
+        "run_id": str(uuid4()), "target_id": "unapproved-target",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+        "status": "succeeded", "pages_requested": 0, "pages_accepted": 0,
+        "bytes_received": 0, "observations": [],
+    }
+    response = worker.client.post("/internal/v1/research/fixture-runs", json=payload, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 404

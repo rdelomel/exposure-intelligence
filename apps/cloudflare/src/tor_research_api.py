@@ -248,6 +248,66 @@ async def list_research_targets(authorization: str | None = Header(default=None)
     return {"targets": targets, "count": len(targets)}
 
 
+async def _persist_research_run(db, payload: ResearchRunInput, target: dict):
+    started = _parse_aware(payload.started_at)
+    completed = _parse_aware(payload.completed_at)
+    if completed < started:
+        raise HTTPException(status_code=422, detail="Run completion precedes its start")
+    if payload.pages_accepted > payload.pages_requested:
+        raise HTTPException(status_code=422, detail="Accepted page count exceeds requested page count")
+    if payload.pages_requested > target["max_pages"]:
+        raise HTTPException(status_code=422, detail="Requested page count exceeds approved target budget")
+    if payload.bytes_received > payload.pages_accepted * target["max_bytes_per_page"]:
+        raise HTTPException(status_code=422, detail="Received bytes exceed accepted page budget")
+    if payload.status == "succeeded" and payload.error_code is not None:
+        raise HTTPException(status_code=422, detail="Successful run cannot include an error code")
+    canonical_payload = json.dumps(payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    payload_sha256 = hashlib.sha256(canonical_payload).hexdigest()
+    existing = await db.prepare("SELECT target_id, payload_sha256 FROM research_collection_runs WHERE run_id = ?").bind(payload.run_id).first()
+    if existing:
+        if existing["target_id"] == payload.target_id and existing["payload_sha256"] == payload_sha256:
+            return {"run_id": payload.run_id, "already_recorded": True, "persisted": True}
+        raise HTTPException(status_code=409, detail="Run identifier already exists with a different or unverifiable payload")
+    observed_at = _now_iso()
+    statements = [db.prepare(
+        """INSERT INTO research_collection_runs
+           (run_id, target_id, started_at, completed_at, status, pages_requested, pages_accepted,
+            observations_emitted, bytes_received, error_code, payload_sha256)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+    ).bind(payload.run_id, payload.target_id, payload.started_at, payload.completed_at,
+           payload.status, payload.pages_requested, payload.pages_accepted,
+           len(payload.observations), payload.bytes_received, payload.error_code, payload_sha256)]
+    for item in payload.observations:
+        statements.append(db.prepare(
+            """INSERT OR IGNORE INTO research_observations
+               (observation_id, run_id, source_id, source_reference, document_fingerprint,
+                incident_type, incident_date, source_published_at, observed_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)"""
+        ).bind(str(uuid4()), payload.run_id, target["source_id"], item.source_reference,
+               item.document_fingerprint, item.incident_type, item.incident_date, observed_at))
+    await db.batch(statements)
+    return {"run_id": payload.run_id, "already_recorded": False,
+            "observations_submitted": len(payload.observations), "persisted": True}
+
+@router.post("/internal/v1/research/fixture-runs")
+async def record_synthetic_fixture_run(payload: ResearchRunInput, authorization: str | None = Header(default=None)):
+    """Persist metadata from the single owned fixture without enabling Tor research."""
+    _authenticate(authorization)
+    if payload.target_id != "nas-synthetic-fixture":
+        raise HTTPException(status_code=404, detail="Synthetic fixture target not found")
+    db = worker_env.DB
+    row = await db.prepare(
+        """SELECT t.target_id, t.source_id, t.onion_origin, t.enabled, t.max_pages,
+                  t.max_bytes_per_page, s.source_type, s.permission_status,
+                  s.enabled AS source_enabled
+           FROM research_source_targets t JOIN source_registry s ON s.source_id = t.source_id
+           WHERE t.target_id = ?"""
+    ).bind("nas-synthetic-fixture").first()
+    if not row or row["source_id"] != "synthetic-fixtures" or row["source_type"] != "synthetic" or row["permission_status"] != "synthetic_only" or int(row["source_enabled"]) != 1 or int(row["enabled"]) != 0 or row["onion_origin"] != "http://qc7ccsu7xnw5jrwyv2epyu6hjndf4hhhx6y55bg5xnpe7azklgjp34ad.onion":
+        raise HTTPException(status_code=423, detail="Owned synthetic fixture is not configured")
+    target = {"source_id": row["source_id"], "max_pages": int(row["max_pages"]), "max_bytes_per_page": int(row["max_bytes_per_page"])}
+    return await _persist_research_run(db, payload, target)
+
 @router.post("/internal/v1/research/runs")
 async def record_research_run(
     payload: ResearchRunInput,
@@ -257,76 +317,4 @@ async def record_research_run(
     db = worker_env.DB
     target = await _approved_target(db, payload.target_id)
 
-    started = _parse_aware(payload.started_at)
-    completed = _parse_aware(payload.completed_at)
-    if completed < started:
-        raise HTTPException(status_code=422, detail="Run completion precedes its start")
-    if payload.pages_accepted > payload.pages_requested:
-        raise HTTPException(status_code=422, detail="Accepted page count exceeds requested page count")
-    if payload.pages_requested > target["max_pages"]:
-        raise HTTPException(status_code=422, detail="Requested page count exceeds approved target budget")
-    max_reported_bytes = payload.pages_accepted * target["max_bytes_per_page"]
-    if payload.bytes_received > max_reported_bytes:
-        raise HTTPException(status_code=422, detail="Received bytes exceed accepted page budget")
-    if payload.status == "succeeded" and payload.error_code is not None:
-        raise HTTPException(status_code=422, detail="Successful run cannot include an error code")
-
-    canonical_payload = json.dumps(
-        payload.model_dump(mode="json"),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    ).encode("utf-8")
-    payload_sha256 = hashlib.sha256(canonical_payload).hexdigest()
-
-    existing = await db.prepare(
-        "SELECT target_id, payload_sha256 FROM research_collection_runs WHERE run_id = ?"
-    ).bind(payload.run_id).first()
-    if existing:
-        if (
-            existing["target_id"] == payload.target_id
-            and existing["payload_sha256"] == payload_sha256
-        ):
-            return {"run_id": payload.run_id, "already_recorded": True, "persisted": True}
-        raise HTTPException(
-            status_code=409,
-            detail="Run identifier already exists with a different or unverifiable payload",
-        )
-
-    observed_at = _now_iso()
-    statements = [
-        db.prepare(
-            """INSERT INTO research_collection_runs
-               (run_id, target_id, started_at, completed_at, status,
-                pages_requested, pages_accepted, observations_emitted,
-                bytes_received, error_code, payload_sha256)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
-        ).bind(
-            payload.run_id, payload.target_id, payload.started_at,
-            payload.completed_at, payload.status, payload.pages_requested,
-            payload.pages_accepted, len(payload.observations),
-            payload.bytes_received, payload.error_code, payload_sha256,
-        )
-    ]
-    for item in payload.observations:
-        statements.append(
-            db.prepare(
-                """INSERT OR IGNORE INTO research_observations
-                   (observation_id, run_id, source_id, source_reference,
-                    document_fingerprint, incident_type, incident_date,
-                    source_published_at, observed_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)"""
-            ).bind(
-                str(uuid4()), payload.run_id, target["source_id"],
-                item.source_reference, item.document_fingerprint,
-                item.incident_type, item.incident_date, observed_at,
-            )
-        )
-
-    await db.batch(statements)
-    return {
-        "run_id": payload.run_id,
-        "already_recorded": False,
-        "observations_submitted": len(payload.observations),
-        "persisted": True,
-    }
+    return await _persist_research_run(db, payload, target)

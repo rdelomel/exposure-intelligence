@@ -107,7 +107,7 @@ The hybrid design is documented in:
 
 Migration `0016_intelligence_repository.sql` adds the first metadata-only intelligence repository tables. The canonical evidence validator is `apps/cloudflare/src/intelligence_evidence.py`, with unit tests in `apps/cloudflare/tests/test_intelligence_evidence.py`.
 
-**Remote migration status:** migrations 0016–0018 are committed, but their application to the remote D1 database must be confirmed from the D1 migration ledger before the NAS bridge is used. The configured Workers Build command applies pending migrations before deployment; do not assume a GitHub test run proves a Cloudflare deployment or migration succeeded.
+**Remote migration status:** migrations 0016–0018 are committed, but their application to the remote D1 database must be confirmed from the D1 migration ledger before the NAS bridge is used. The configured Workers Build command applies pending migrations before deployment; do not assume a GitHub test run proves a Cloudflare deployment or migration succeeded. Migration `0027_owned_synthetic_research_fixture.sql` adds one disabled target for the repository-owned synthetic onion fixture; it does not approve or enable that target.
 
 Cloudflare Containers are not yet configured in `wrangler.jsonc`. The current application remains a Python Worker. Container deployment requires a Durable Object class and Container configuration; validate Python Worker interoperability and the Workers Builds image-build path before adding these bindings. The project owner does not have local Docker, so do not make a local-Docker deployment step a prerequisite. The bounded metadata-only crawler core is in `apps/cloudflare/src/tor_research_collector.py`, with transport-independent tests in `apps/cloudflare/tests/test_tor_research_collector.py`. The NAS Tor collector has passed a three-page synthetic fixture test through the isolated SOCKS sidecar. The Python Worker control-plane API and NAS host bridge are now implemented, but remote deployment and D1 persistence still require verification. No onion target is seeded; the global kill switch remains engaged. No automated collection schedule is enabled. No FireIntel adapter is enabled.
 
@@ -151,7 +151,7 @@ python3 cloudflare_runner.py
 
 The bridge returns without starting a collector when Cloudflare reports that the kill switch is engaged or no approved target is available. Do not put either token in Git, shell history or chat.
 
-The global control remains disabled (`enabled=0`, `kill_switch=1`) and no research targets are seeded by migrations. A deliberately disabled registration script is provided at `research-onion-collector/register-owned-fixture.sql`. After confirming migrations 0017 and 0018 in the remote D1 ledger, it can be run to register the NAS fixture as `pending_review` and disabled:
+The global control remains disabled (`enabled=0`, `kill_switch=1`). Migration 0027 seeds only the disabled `nas-synthetic-fixture` target, mapped to the existing `synthetic-fixtures` source-registry record; no external research targets are seeded. A deliberately disabled registration script is provided at `research-onion-collector/register-owned-fixture.sql`. After confirming migrations 0017 and 0018 in the remote D1 ledger, it can be run to register the NAS fixture as `pending_review` and disabled:
 
 ```bash
 uv run pywrangler d1 execute exposure-intelligence-db --remote --file research-onion-collector/register-owned-fixture.sql
@@ -160,3 +160,20 @@ uv run pywrangler d1 execute exposure-intelligence-db --remote --file research-o
 Review `docs/owned-onion-fixture-authorisation.md` before changing the source to `approved` or enabling its target. The registration script does not approve or enable anything. The global control must remain disabled until the source and target reviews are recorded and the owner deliberately releases the kill switch. Do not enable a source merely because an onion address is reachable.
 
 This is the first control-plane integration, not yet a continuously scheduled production service. The NAS bridge can be run manually after the owner-authorised fixture target has been approved and the global control deliberately enabled. Only after a successful manual Cloudflare/D1 round trip should it be scheduled. The future Cloudflare Container deployment remains a separate step; it must not weaken the collector's network isolation or bypass these D1 approval checks.
+
+### One-shot synthetic fixture round trip
+
+The dedicated `POST /internal/v1/research/fixture-runs` endpoint accepts only the fixed `nas-synthetic-fixture` target mapped to the enabled `synthetic-fixtures` registry record. It persists run telemetry and explicit incident metadata using the existing idempotent research tables. It deliberately does not consult or change the global Tor research switch because it cannot start a crawl; the caller runs the fixed, owned fixture locally and submits its result. The fixture target itself remains disabled and is never returned by the approved-target endpoint.
+
+After PR #31 is merged and the Workers Build has applied migration 0027 and deployed the endpoint, set the Worker secret `TOR_RESEARCH_INGEST_TOKEN` to a random value of at least 32 bytes. From a repository checkout on a machine with Docker Engine and Docker Compose v2, run:
+
+```bash
+cd ~/exposure-intelligence
+export EI_CONTROL_PLANE_URL="https://<your-worker-hostname>"
+read -rsp "Worker ingest token: " EI_CONTROL_PLANE_TOKEN; echo
+export EI_CONTROL_PLANE_TOKEN
+python3 research-onion-collector/cloudflare_runner.py --fixture-once
+unset EI_CONTROL_PLANE_TOKEN
+```
+
+The command runs only the fixed synthetic onion origin and `/research` path, with a two-page maximum, then submits metadata to the fixture endpoint. It does not submit page bodies, enable the target, release the kill switch, or start a schedule. If Cloudflare Access requires a service token, also export `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` locally. Never put either token in Git or chat.

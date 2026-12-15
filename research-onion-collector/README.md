@@ -44,3 +44,21 @@ and at least five seconds between requests.
 Do not edit the NAS onion service's existing project, its `ei_tor_keys` volume,
 or its Tor configuration. Do not publish port 9050. Keep this test manual until
 the collector is connected to the approved source registry and audit pipeline.
+
+
+## One-shot fixture ingestion into Cloudflare D1
+
+The optional control-plane bridge is separate from normal approved-source polling. It accepts only the repository-owned fixture target and maps its observations to the existing `synthetic-fixtures` source-registry entry. It does not enable the global Tor research control or enable the target.
+
+After migration 0027 is deployed and the `TOR_RESEARCH_INGEST_TOKEN` Worker secret is configured (at least 32 characters), run from the repository root:
+
+```bash
+export EI_CONTROL_PLANE_URL="https://YOUR-WORKER.workers.dev"
+read -rsp "Research ingest token: " EI_CONTROL_PLANE_TOKEN
+echo
+export EI_CONTROL_PLANE_TOKEN
+python research-onion-collector/cloudflare_runner.py --fixture-once
+unset EI_CONTROL_PLANE_TOKEN
+```
+
+This runs only the fixed owned fixture with the two-page budget and posts the minimised run report to `/internal/v1/research/fixture-runs`. The endpoint rejects any other target and stores only run telemetry and explicit incident metadata. The ordinary `/internal/v1/research/targets` and `/runs` routes remain behind the global Tor research kill switch and current source approvals.
