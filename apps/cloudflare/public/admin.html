@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
+<title>Exposure Intelligence · Source Administration</title>
+<style>
+:root{color-scheme:dark;font:14px/1.5 Inter,system-ui,sans-serif;background:#08111f;color:#e8eef7;--panel:#101d2d;--raised:#142338;--line:#293d53;--muted:#91a4ba;--accent:#55d7c5;--warn:#f2c56f;--bad:#ff827d}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 10% 0%,#17334a 0,transparent 38rem),#08111f}
+header{padding:18px max(22px,calc((100vw - 1440px)/2));border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{font-weight:800;letter-spacing:.02em}.brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.16em;text-transform:uppercase}
+main{max-width:1440px;margin:auto;padding:30px 22px 70px}.eyebrow{color:var(--accent);font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}
+h1{font-size:34px;letter-spacing:-.04em;margin:5px 0}h2{font-size:18px;margin:0 0 14px}h3{font-size:15px;margin:0 0 7px}
+.muted{color:var(--muted)}.banner,.panel,.card{border:1px solid var(--line);background:linear-gradient(145deg,#142338,#0e1b2b);border-radius:14px}
+.banner{padding:16px;margin:20px 0}.panel{padding:18px;margin:18px 0}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:20px 0}
+.stat{padding:15px;border:1px solid var(--line);border-radius:12px;background:#101d2d}.stat strong{display:block;font-size:27px}.stat span{color:var(--muted);font-size:12px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0}button,.tab{border:1px solid #38516a;background:#172a40;color:#dbe7f3;padding:9px 13px;border-radius:9px;font:inherit;font-weight:700;cursor:pointer}
+button.primary{background:linear-gradient(135deg,#70e0d1,#38c6b6);color:#06201f;border:0}button.danger{color:#ffd5d2;border-color:#75413f;background:#321e25}button:disabled{opacity:.5;cursor:not-allowed}
+.tab[aria-selected=true]{border-color:var(--accent);color:var(--accent);background:#123039}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{padding:16px;min-width:0}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.pill{display:inline-block;padding:3px 8px;border-radius:999px;background:#23384d;color:#c9d8e8;font-size:11px;font-weight:750}.pill.good{color:#85e4d0;background:#123b38}.pill.warn{color:#f2d28d;background:#3a3020}.pill.bad{color:#ffaaa5;background:#3d2428}
+.meta{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.scores{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.actions button{width:auto}
+label{display:block;color:#cbd7e4;font-size:12px;font-weight:700;margin:10px 0 5px}input,select,textarea{width:100%;padding:10px 11px;border:1px solid #354b63;border-radius:8px;background:#091726;color:#edf3fa;font:inherit}textarea{min-height:85px;resize:vertical}.checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:12px 0}.checks label{display:flex;align-items:center;gap:8px;margin:0;font-weight:500}.checks input{width:auto}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.form-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.form-actions button{width:auto}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:#9eb0c4;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+a{color:var(--accent)}.empty{padding:26px;text-align:center;color:var(--muted)}.hidden{display:none!important}.error{color:var(--bad)}.ok{color:var(--accent)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#091726;padding:12px;border-radius:8px}
+@media(max-width:760px){.stats{grid-template-columns:repeat(2,1fr)}.grid,.form-grid{grid-template-columns:1fr}header{padding:15px 18px}main{padding:22px 14px 50px}h1{font-size:28px}table{font-size:12px}th,td{padding:8px}}
+</style></head>
+<body>
+<header><div class="brand">EXPOSURE INTELLIGENCE<small>Source intelligence · private administration</small></div><div class="row"><span id="account" class="meta"></span><button id="logout">Log out</button></div></header>
+<main>
+<div class="eyebrow">Governance workspace</div><h1>Source intelligence</h1>
+<p class="muted">Discover potential sources, assess evidence and permissions, approve individual collection channels, then activate collection separately.</p>
+<div id="notice" class="banner">Checking administrator access…</div>
+<div id="workspace" class="hidden">
+<div class="stats">
+<div class="stat"><strong id="n-candidates">—</strong><span>Pending candidates</span></div>
+<div class="stat"><strong id="n-approved">—</strong><span>Approved channels</span></div>
+<div class="stat"><strong id="n-active">—</strong><span>Active channels</span></div>
+<div class="stat"><strong id="n-reports">—</strong><span>Reports awaiting review</span></div>
+</div>
+<section class="panel">
+<div class="row"><div><h2>Discover potential sources</h2><div class="muted">AI discovery produces research leads only. It does not approve or collect.</div></div><button id="run-discovery" class="primary">Run discovery</button></div>
+<div class="form-grid">
+<div><label for="campaign">Campaign</label><input id="campaign" value="Australian and global public data breach disclosures, ransomware incident reports and breach research"></div>
+<div><label for="categories">Discovery channels</label><select id="categories" multiple size="5"><option value="public_disclosure" selected>Public disclosures</option><option value="research_blog" selected>Research publications</option><option value="licensed_feed" selected>Licensed feeds</option><option value="ransomware_dls">Ransomware leak sites</option><option value="breach_forum">Breach forums</option><option value="initial_access_reporting">Initial access reporting</option></select></div>
+</div><p class="meta">Select multiple categories with Ctrl/Cmd. Restricted or access-controlled sources are research leads only; no credential or raw leaked-data collection is authorised by discovery.</p>
+</section>
+<nav aria-label="Source administration views">
+<button class="tab" data-tab="candidates" aria-selected="true">Discovery queue</button><button class="tab" data-tab="sources" aria-selected="false">Approved channels</button><button class="tab" data-tab="reports" aria-selected="false">Breach reports</button><button class="tab" data-tab="runs" aria-selected="false">Discovery history</button>
+</nav>
+<section id="view-candidates"><div class="row"><h2>Candidate assessment queue</h2><button id="refresh">Refresh</button></div><div id="candidates" class="grid"></div></section>
+<section id="view-sources" class="hidden"><h2>Approved channels</h2><div id="sources" class="grid"></div></section>
+<section id="view-reports" class="hidden"><h2>Public breach report review</h2><div id="reports" class="grid"></div></section>
+<section id="view-runs" class="hidden"><h2>Discovery history</h2><div id="runs"></div></section>
+<section id="assessment" class="panel hidden">
+<div class="row"><h2>Assess source / channel</h2><button id="close-assessment">Close</button></div>
+<form id="assessment-form">
+<input type="hidden" id="candidate-id">
+<div class="form-grid">
+<div><label for="channel-name">Channel name / collection scope</label><input id="channel-name" required maxlength="120"></div>
+<div><label for="feed-url">RSS/Atom feed URL</label><input id="feed-url" type="url" required></div>
+<div><label for="terms-url">Terms / licence URL</label><input id="terms-url" type="url" required></div>
+<div><label for="review-due">Next review due</label><input id="review-due" type="datetime-local" required></div>
+</div>
+<label for="permission-basis">Permission basis and scope (cite exact terms / written permission)</label><textarea id="permission-basis" minlength="20" required placeholder="Explain what the publisher permits, including the exact metadata fields and any restrictions."></textarea>
+<label for="retention">Retention policy</label><textarea id="retention" required>Store metadata only. No article body, credentials, raw leaked records or sensitive personal data. Review and delete observations according to the documented source permission and retention schedule.</textarea>
+<label for="attribution">Attribution template</label><input id="attribution" required value="{publisher} · {title} · {report_url}">
+<label for="display-conditions">Display conditions (required only if display permission is granted)</label><textarea id="display-conditions"></textarea>
+<div class="checks">
+<label><input type="checkbox" id="permission-access"> Access permitted</label>
+<label><input type="checkbox" id="permission-collection"> Collection permitted</label>
+<label><input type="checkbox" id="permission-processing"> Processing permitted</label>
+<label><input type="checkbox" id="permission-retention"> Retention permitted</label>
+<label><input type="checkbox" id="permission-display"> Public display permitted</label>
+<label><input type="checkbox" id="terms-reviewed"> Terms reviewed</label>
+<label><input type="checkbox" id="privacy-reviewed"> Privacy reviewed</label>
+<label><input type="checkbox" id="provenance-reviewed"> Provenance reviewed</label>
+<label><input type="checkbox" id="retention-reviewed"> Retention reviewed</label>
+<label><input type="checkbox" id="security-reviewed"> Security reviewed</label>
+<label><input type="checkbox" id="jurisdiction-reviewed"> Jurisdiction reviewed</label>
+</div>
+<label for="review-note">Analyst rationale</label><textarea id="review-note" minlength="10" required placeholder="Summarise supporting evidence, limitations, contradictions and why this decision is appropriate."></textarea>
+<label for="decision">Decision</label><select id="decision"><option value="deferred">Investigate further / defer</option><option value="rejected">Reject</option><option value="approved">Approve this channel (collection remains off)</option></select>
+<div class="form-actions"><button class="primary" type="submit">Record assessment</button></div>
+</form>
+</section>
+</div></main>
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+let data=null,accountId=null;
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const date=v=>v?new Date(v).toLocaleString():"Not recorded";
+async function api(path,options={}){const r=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});let j={};try{j=await r.json()}catch{}if(!r.ok)throw new Error(j.detail||("HTTP "+r.status));return j}
+function notice(message,kind=""){const n=$("#notice");n.className="banner "+kind;n.textContent=message}
+async function boot(){
+ try{const s=await api("/v1/auth/session");accountId=s.account_id;$("#account").textContent="Account "+accountId;
+ }catch{notice("Sign in to the main Exposure Intelligence workspace first, then reopen /admin.");return}
+ try{data=await api("/v1/admin/source-intelligence");$("#workspace").classList.remove("hidden");notice("Administrator access verified. All approval and activation actions are separately audited.","ok");render()}
+ catch(e){if(e.message.includes("Administrator")){notice("This account is not on the administrator allowlist. Copy the account ID shown above, then run: uv run pywrangler secret put EI_ADMIN_ACCOUNT_IDS. Enter the account ID as the secret value and reload /admin. The page itself exposes no source data until server-side authorisation succeeds.");}
+ else notice("Admin API unavailable: "+e.message,"error")}
+}
+async function refresh(){data=await api("/v1/admin/source-intelligence");render()}
+function render(){
+ $("#n-candidates").textContent=data.counts.pending_candidates;$("#n-approved").textContent=data.counts.approved_sources;$("#n-active").textContent=data.counts.active_sources;$("#n-reports").textContent=data.counts.pending_reports;
+ $("#candidates").innerHTML=data.candidates.filter(x=>x.review_status==="pending").map(c=>`<article class="card">
+ <div class="row"><h3>${esc(c.display_name)}</h3><span class="pill ${c.verification_status==="reachable"?"good":"warn"}">${esc(c.verification_status)}</span></div>
+ <div class="meta">${esc(c.operator_name||"Operator unknown")} · ${esc(c.source_category)} · ${esc(c.source_kind)} · ${esc(c.created_at)}</div>
+ <p>${esc(c.summary)}</p><div class="scores"><span class="pill">AI relevance ${c.relevance_score}/100</span><span class="pill">AI credibility ${c.credibility_score}/100</span><span class="pill">Classification ${c.classification_confidence}/100</span><span class="pill ${c.access_risk==="low"?"good":"warn"}">Access risk: ${esc(c.access_risk)}</span></div>
+ <div class="meta">Permission signal: ${esc(c.permission_signal)} · HTTP: ${esc(c.verification_http_status||"not checked")} · ${esc(c.source_url)}</div>
+ <div class="actions"><button data-verify="${esc(c.candidate_id)}">${c.verification_status==="reachable"?"Re-verify":"Verify public URL"}</button><button class="primary" data-assess="${esc(c.candidate_id)}" ${c.verification_status!=="reachable"?"disabled":""}>Assess channel</button></div>
+ <p class="meta">AI scores are prioritisation hints, not evidence of legitimacy, permission or operational status.</p></article>`).join("")||'<div class="empty">No pending candidates. Run a discovery campaign to find more.</div>';
+ $("#sources").innerHTML=data.sources.map(s=>`<article class="card"><div class="row"><h3>${esc(s.display_name)}</h3><span class="pill ${s.enabled?"good":"warn"}">${s.enabled?"Collecting":"Approved · inactive"}</span></div><p><strong>${esc(s.channel_name||s.display_name)}</strong></p><div class="meta">${esc(s.operator_name)} · ${esc(s.source_url)}</div><p>${esc(s.permission_basis)}</p><div class="meta">Review due: ${date(s.review_due_at)} · Purpose: public_breach_reporting</div>${s.enabled?"":`<label>Activation rationale</label><input id="activation-${esc(s.source_id)}" placeholder="Why should this channel start collecting?"><div class="actions"><button class="primary" data-activate="${esc(s.source_id)}">Activate collection</button></div>`}</article>`).join("")||'<div class="empty">No channels have been approved yet.</div>';
+ $("#reports").innerHTML=data.pending_reports.map(r=>`<article class="card"><div class="row"><h3>${esc(r.title)}</h3><span class="pill warn">${esc(r.report_type)}</span></div><p>${esc(r.publisher)} · Published: ${date(r.published_at)}</p><div class="meta">Organisation: ${esc(r.organisation_label||"Not identified")} · Incident date: ${esc(r.incident_date||"Unknown")}</div><p><a href="${esc(r.report_url)}" target="_blank" rel="noopener noreferrer">Open original report</a></p><div class="meta">Source: ${esc(r.source_id)} · First observed: ${date(r.first_observed_at)}</div><label>Analyst note</label><input id="report-note-${esc(r.observation_id)}" placeholder="Evidence and rationale for decision"><div class="actions"><button data-report="accepted" data-id="${esc(r.observation_id)}">Accept</button><button data-report="duplicate" data-id="${esc(r.observation_id)}">Duplicate</button><button class="danger" data-report="rejected" data-id="${esc(r.observation_id)}">Reject</button></div></article>`).join("")||'<div class="empty">No public breach reports awaiting review. Reports will appear after an approved channel has been activated and collection is enabled.</div>';
+ $("#runs").innerHTML=data.discovery_runs.map(r=>`<div class="card" style="margin-bottom:10px"><div class="row"><strong>${esc(r.campaign)}</strong><span class="pill">${esc(r.status)}</span></div><div class="meta">${date(r.created_at)} · ${esc(r.model)} · ${r.candidate_count} candidates · ${esc(r.categories_json)}</div></div>`).join("")||'<div class="empty">No discovery runs yet.</div>';
+}
+function showTab(name){$$(".tab").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===name)));["candidates","sources","reports","runs"].forEach(x=>$("#view-"+x).classList.toggle("hidden",x!==name));$("#assessment").classList.add("hidden")}
+$$(".tab").forEach(b=>b.addEventListener("click",()=>showTab(b.dataset.tab)));
+$("#refresh").onclick=()=>refresh().catch(e=>notice(e.message,"error"));
+$("#run-discovery").onclick=async()=>{try{const categories=$$("#categories option:checked").map(x=>x.value);if(!categories.length)throw new Error("Select at least one discovery channel");const r=await api("/v1/admin/discovery/runs",{method:"POST",body:JSON.stringify({campaign:$("#campaign").value,categories,max_candidates:10})});notice("Discovery completed: "+r.candidate_count+" new candidates. Refreshing queue.");await refresh()}catch(e){notice(e.message,"error")}};
+$("#candidates").addEventListener("click",async e=>{
+ const v=e.target.closest("[data-verify]");if(v){v.disabled=true;try{const r=await api("/v1/admin/discovery-candidates/"+v.dataset.verify+"/verify",{method:"POST",body:"{}"});notice("Verification: "+r.verification_status+". This does not approve collection.");await refresh()}catch(x){notice(x.message,"error")}return}
+ const a=e.target.closest("[data-assess]");if(a){const c=data.candidates.find(x=>x.candidate_id===a.dataset.assess);$("#candidate-id").value=c.candidate_id;$("#channel-name").value=c.channel_name||c.display_name;$("#feed-url").value=c.source_url;$("#terms-url").value=c.source_url;$("#review-note").value="";$("#decision").value="deferred";$("#assessment").classList.remove("hidden");$("#assessment").scrollIntoView({behavior:"smooth"});}
+});
+$("#close-assessment").onclick=()=>$("#assessment").classList.add("hidden");
+$("#assessment-form").onsubmit=async e=>{e.preventDefault();const v=id=>$("#"+id).value;const c=id=>$("#"+id).checked;const due=new Date(v("review-due"));if(!Number.isFinite(due.getTime())){notice("Set a valid review due date.","error");return}
+const body={reviewer_id:"admin",channel_name:v("channel-name"),feed_url:v("feed-url"),terms_url:v("terms-url"),permission_basis:v("permission-basis"),retention_policy:v("retention"),attribution_template:v("attribution"),review_due_at:due.toISOString(),permission_access:c("permission-access"),permission_collection:c("permission-collection"),permission_processing:c("permission-processing"),permission_retention:c("permission-retention"),permission_display:c("permission-display"),terms_reviewed:c("terms-reviewed"),privacy_reviewed:c("privacy-reviewed"),provenance_reviewed:c("provenance-reviewed"),retention_reviewed:c("retention-reviewed"),security_reviewed:c("security-reviewed"),jurisdiction_reviewed:c("jurisdiction-reviewed"),display_conditions:v("display-conditions"),reviewer_note:v("review-note"),decision:v("decision")};
+try{const r=await api("/v1/admin/discovery-candidates/"+v("candidate-id")+"/assess",{method:"POST",body:JSON.stringify(body)});notice("Assessment recorded: "+r.decision+". Collection remains disabled.");$("#assessment").classList.add("hidden");await refresh();showTab("sources")}catch(x){notice(x.message,"error")}};
+$("#sources").addEventListener("click",async e=>{const b=e.target.closest("[data-activate]");if(!b)return;const note=$("#activation-"+b.dataset.activate).value;if(note.trim().length<10){notice("Provide an activation rationale of at least 10 characters.","error");return}b.disabled=true;try{await api("/v1/admin/sources/"+b.dataset.activate+"/activate",{method:"POST",body:JSON.stringify({reviewer_note:note})});notice("Channel activated. Scheduled collection still requires the global polling switch.");await refresh()}catch(x){notice(x.message,"error")}});
+$("#reports").addEventListener("click",async e=>{const b=e.target.closest("[data-report]");if(!b)return;const id=b.dataset.id,note=$("#report-note-"+id).value;if(!note.trim()){notice("An analyst note is required.","error");return}b.disabled=true;try{await api("/v1/admin/breach-reports/"+id+"/review",{method:"POST",body:JSON.stringify({decision:b.dataset.report,reviewer_note:note})});notice("Report review recorded.");await refresh()}catch(x){notice(x.message,"error")}});
+$("#logout").onclick=async()=>{try{await api("/v1/auth/logout",{method:"POST",body:"{}"})}finally{location.href="/"}};
+const due=new Date(Date.now()+90*86400000);due.setMinutes(due.getMinutes()-due.getTimezoneOffset());$("#review-due").value=due.toISOString().slice(0,16);
+boot();
+</script></body></html>
