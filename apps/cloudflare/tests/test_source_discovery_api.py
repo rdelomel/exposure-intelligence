@@ -234,6 +234,7 @@ def test_openrouter_discovery_uses_separate_research_and_assessment_requests(wor
     assert research_url.endswith("/responses")
     assert assessment_url.endswith("/chat/completions")
     assert research_body["tools"][0]["type"] == "openrouter:web_search"
+    assert research_body["tool_choice"] == "any"
     assert "text" not in research_body
     assert "tools" not in assessment_body
     assert assessment_body["response_format"]["type"] == "json_schema"
