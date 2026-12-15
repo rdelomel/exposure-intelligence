@@ -290,9 +290,23 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
             raise
 
         response_metadata = _responses_diagnostic_metadata(research_data)
-        print("source discovery research response metadata: " + json.dumps(response_metadata, separators=(",", ":")))
+        # Emit short, independently searchable log records so Cloudflare Issues
+        # does not truncate the item-level shape details in one large message.
+        output_items = response_metadata.pop("output_items", [])
+        print("source discovery research response summary: " + json.dumps(
+            response_metadata, separators=(",", ":")
+        ))
+        for index, item in enumerate(output_items):
+            print("source discovery research response item: " + json.dumps(
+                {"index": index, **item}, separators=(",", ":")
+            ))
         phase = "research_response_validation"
-        research_text = _extract_responses_text(research_data)
+        try:
+            research_text = _extract_responses_text(research_data)
+        except ValueError as exc:
+            # Extractor messages are fixed, safe reason codes; never log provider text.
+            print(f"source discovery research validation failure: reason={exc}")
+            raise
         if len(research_text) > 16000:
             research_text = research_text[:16000]
 
