@@ -97,6 +97,8 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
         raise HTTPException(status_code=409, detail="Discovery candidate has already been reviewed")
     if candidate["source_category"] not in REPORT_CATEGORIES:
         raise HTTPException(status_code=422, detail="Only public disclosure, research publication and licensed feed candidates can enter this approval workflow")
+    if candidate["verification_status"] != "reachable" or not _safe_public_https_url(candidate["source_url"]):
+        raise HTTPException(status_code=423, detail="Candidate must pass public HTTPS reachability verification before source assessment")
 
     feed_url = _https(payload.feed_url, "feed_url")
     terms_url = _https(payload.terms_url, "terms_url")
