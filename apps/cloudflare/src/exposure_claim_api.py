@@ -169,3 +169,50 @@ async def find_exposure_claims(
             "last_observed_at": row["last_observed_at"],
         })
     return {"domain": domain, "count": len(claims), "claims": claims}
+
+
+
+@router.post("/internal/v1/exposure-claims/reconcile")
+async def reconcile_exposure_claims(
+    domain: str = Query(min_length=3, max_length=253),
+    limit: int = Query(default=100, ge=2, le=100),
+    authorization: str | None = Header(default=None),
+):
+    """Return deterministic, provenance-preserving clusters for one exact domain."""
+    _authenticate(authorization)
+    try:
+        domain = normalise_domain(domain)
+    except ClaimValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    from exposure_reconciliation import reconcile_claims
+
+    rows = (await worker_env.DB.prepare(
+        """SELECT c.claim_id, c.source_id, c.source_family, c.organisation,
+                  c.claimed_incident_date, c.claimed_actor, c.data_categories_json,
+                  c.claim_status, c.summary, c.published_at
+           FROM exposure_claims c
+           INNER JOIN exposure_claim_domains d ON d.claim_id = c.claim_id
+           WHERE d.domain = ?
+           ORDER BY c.last_observed_at DESC LIMIT ?"""
+    ).bind(domain, limit).all()).results
+    observations = []
+    for row in rows:
+        observations.append({
+            "claim_id": row["claim_id"],
+            "source_id": row["source_id"],
+            "source_family": row["source_family"],
+            "organisation": row["organisation"],
+            "domains": [domain],
+            "claimed_incident_date": row["claimed_incident_date"],
+            "claimed_actor": row["claimed_actor"],
+            "data_categories": json.loads(row["data_categories_json"] or "[]"),
+            "claim_status": row["claim_status"],
+            "summary": row["summary"],
+            "published_at": row["published_at"],
+        })
+    result = reconcile_claims(observations)
+    return {
+        "domain": domain,
+        **result,
+        "note": "Clusters represent likely related claims, not verified incidents. Original claims and source provenance are preserved. AI suggestions and source approvals are not applied.",
+    }
