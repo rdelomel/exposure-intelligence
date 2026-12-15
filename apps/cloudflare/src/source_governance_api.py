@@ -99,6 +99,13 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
         raise HTTPException(status_code=422, detail="Only public disclosure, research publication and licensed feed candidates can enter this approval workflow")
     if candidate["verification_status"] != "reachable" or not _safe_public_https_url(candidate["source_url"]):
         raise HTTPException(status_code=423, detail="Candidate must pass public HTTPS reachability verification before source assessment")
+    try:
+        verified_at = datetime.fromisoformat(candidate["verification_checked_at"].replace("Z", "+00:00"))
+    except (TypeError, ValueError, AttributeError):
+        raise HTTPException(status_code=423, detail="Candidate reachability verification is missing or invalid")
+    age = datetime.now(timezone.utc) - verified_at
+    if verified_at.tzinfo is None or age < timedelta(minutes=-5) or age > timedelta(days=7):
+        raise HTTPException(status_code=423, detail="Candidate reachability verification must be no more than seven days old")
 
     feed_url = _https(payload.feed_url, "feed_url")
     terms_url = _https(payload.terms_url, "terms_url")
