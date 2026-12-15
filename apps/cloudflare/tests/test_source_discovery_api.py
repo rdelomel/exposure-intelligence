@@ -77,7 +77,23 @@ def test_discovery_output_prefix_classification_is_safe_and_bounded(worker):
     assert _classify_output_prefix("Provider returned an error") == "prose_or_unknown"
     assert _classify_output_prefix("   ") == "empty"
 
-def test_research_response_extractor_uses_completed_message_after_tool_call(worker):
+def test_research_response_extractor_accepts_openrouter_search_events(worker):
+    from source_discovery_api import _extract_responses_text
+
+    response = {
+        "status": "completed",
+        "output": [
+            {"type": "openrouter:web_search", "status": "completed"},
+            {"type": "reasoning", "status": "completed"},
+            {"type": "openrouter:web_search", "status": "completed"},
+            {"type": "message", "status": "completed",
+             "content": [{"type": "output_text", "text": "Source A: https://example.com"}]},
+        ],
+    }
+    assert _extract_responses_text(response) == "Source A: https://example.com"
+
+
+def test_research_response_extractor_retains_standard_search_event_support(worker):
     from source_discovery_api import _extract_responses_text
 
     response = {
@@ -89,6 +105,22 @@ def test_research_response_extractor_uses_completed_message_after_tool_call(work
         ],
     }
     assert _extract_responses_text(response) == "Source A: https://example.com"
+
+
+def test_research_response_extractor_rejects_failed_openrouter_search(worker):
+    import pytest
+    from source_discovery_api import _extract_responses_text
+
+    response = {
+        "status": "completed",
+        "output": [
+            {"type": "openrouter:web_search", "status": "failed"},
+            {"type": "message", "status": "completed",
+             "content": [{"type": "output_text", "text": "Unverified source notes"}]},
+        ],
+    }
+    with pytest.raises(ValueError, match="no completed web search"):
+        _extract_responses_text(response)
 
 
 def test_research_response_extractor_rejects_tool_call_only_response(worker):
@@ -207,7 +239,7 @@ def test_openrouter_discovery_uses_separate_research_and_assessment_requests(wor
             return FakeResponse({
                 "status": "completed",
                 "output": [
-                    {"type": "web_search_call", "status": "completed"},
+                    {"type": "openrouter:web_search", "status": "completed"},
                     {"type": "message", "status": "completed",
                      "content": [{"type": "output_text", "text": "Example source at https://example.com/security"}]},
                 ],
