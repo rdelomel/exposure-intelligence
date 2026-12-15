@@ -621,7 +621,7 @@ async def verify_discovery_candidate(candidate_id: str, authorization: str | Non
         checks.append(await _head_check_public_url(value))
     primary = checks[0] if checks else {"status": "network_error", "http_status": None, "content_type": None}
     kind, confidence = _classify_source_kind(item["display_name"], item["summary"], item["source_category"])
-    verification_status = "verified" if primary["status"] == "reachable" else (
+    verification_status = "reachable" if primary["status"] == "reachable" else (
         "review_required" if primary["status"] == "rejected_url" else "unreachable"
     )
     checked_at = _now()
