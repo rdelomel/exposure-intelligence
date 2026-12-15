@@ -151,7 +151,7 @@ def test_public_breach_report_feed_uses_separate_report_contract():
 
 
 def test_breach_report_feed_rejects_unapproved_or_unenabled_source():
-    with pytest.raises(ClaimValidationError, match="enabled sources"):
+    with pytest.raises(ClaimValidationError, match="Enabled sources"):
         PublicFeedSource(
             source_id="breach-reports", publisher="Example Publisher",
             feed_url="https://feeds.example.test/breaches.xml",
