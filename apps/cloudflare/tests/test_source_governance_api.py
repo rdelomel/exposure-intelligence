@@ -103,6 +103,9 @@ def test_activation_is_separate_and_audited(worker):
         "SELECT COUNT(*) FROM source_review_events WHERE source_id=? AND decision='metadata_updated'",
         source_id,
     ) == 1
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM public_breach_report_poll_state WHERE source_id=?", source_id
+    ) == 1
     assert worker.client.post(
         f"/internal/v1/source-governance/sources/{source_id}/activate",
         json={"reviewer_id": "operator-1", "reviewer_note": "Attempt second activation."},
