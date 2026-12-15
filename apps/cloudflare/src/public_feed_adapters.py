@@ -164,7 +164,7 @@ class RSSAtomAdvisoryAdapter:
             if reference in seen:
                 continue
             seen.add(reference)
-            records.append({
+            record = {
                 "source_id": source.source_id,
                 "source_family": source.source_family,
                 "source_reference": reference,
@@ -175,7 +175,14 @@ class RSSAtomAdvisoryAdapter:
                 ("report_url" if source.record_type == "public_breach_report" else "advisory_url"): article_url,
                 "record_type": source.record_type,
                 "requires_analyst_review": True,
-            })
+            }
+            if source.record_type == "public_breach_report":
+                record.update({
+                    "report_type": "breach_disclosure",
+                    "organisation_label": None,
+                    "incident_date": None,
+                })
+            records.append(record)
         return records
 
 
