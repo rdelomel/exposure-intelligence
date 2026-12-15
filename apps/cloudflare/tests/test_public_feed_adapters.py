@@ -110,13 +110,17 @@ def test_registry_is_explicit_and_rejects_duplicate_adapter_names():
         registry.register(RSSAtomAdvisoryAdapter())
 
 
-def test_source_definitions_load_acsc_pending_and_disabled():
+def test_acsc_metadata_permission_is_documented_but_collection_remains_disabled():
     sources = load_public_feed_sources(SOURCES)
     acsc = sources["acsc-advisories"]
     assert acsc.adapter == "rss_atom"
-    assert acsc.permission_status == "pending"
+    assert acsc.permission_status == "approved"
     assert acsc.enabled is False
-    assert sources["synthetic-rss-example"].enabled is False
+    assert "CC BY 4.0" in acsc.permission_basis
+    assert acsc.terms_url == "https://www.cyber.gov.au/about-us/copyright"
+    synthetic = sources["synthetic-rss-example"]
+    assert synthetic.permission_status == "pending"
+    assert synthetic.enabled is False
 
 
 def test_enabled_source_requires_explicit_permission_evidence():
