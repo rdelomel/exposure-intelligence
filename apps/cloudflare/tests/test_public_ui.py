@@ -15,8 +15,8 @@ ADMIN = (PUBLIC / "admin.html").read_text(encoding="utf-8")
 def test_brand_and_logo_present():
     assert "Aussie Data Watch" in INDEX
     assert "Know where your data surfaced" in INDEX
-    assert "/assets/aussie-data-watch-logo.webp" in INDEX
-    assert (PUBLIC / "assets" / "aussie-data-watch-logo.webp").exists()
+    assert "/assets/aussie-data-watch-logo.svg" in INDEX
+    assert (PUBLIC / "assets" / "aussie-data-watch-logo.svg").exists()
     assert "Aussie Data Watch" in ADMIN
 
 
