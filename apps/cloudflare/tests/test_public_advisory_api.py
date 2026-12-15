@@ -126,3 +126,39 @@ def test_advisory_review_is_one_way_and_does_not_create_claim(worker):
 
 def test_advisory_routes_require_dedicated_token(worker):
     assert worker.client.get("/internal/v1/public-advisories").status_code == 503
+
+
+
+def test_advisory_review_rejects_non_string_decisions_without_mutating_record(worker):
+    headers = auth(worker)
+    seed_public_source(worker)
+    created = worker.client.post(
+        "/internal/v1/public-advisories",
+        json={"source_id": "test-advisory-source", "records": [advisory_record()]},
+        headers=headers,
+    )
+    assert created.status_code == 200
+    row = worker.db.conn.execute(
+        "SELECT observation_id FROM public_advisory_observations"
+    ).fetchone()
+    observation_id = row["observation_id"]
+    path = f"/internal/v1/public-advisories/{observation_id}/review"
+
+    for invalid_decision in ([], {}, 1, True, None):
+        response = worker.client.post(
+            path,
+            json={
+                "decision": invalid_decision,
+                "reviewer_id": "analyst-1",
+                "reviewer_note": "Synthetic validation test",
+            },
+            headers=headers,
+        )
+        assert response.status_code == 422, response.text
+
+    status = worker.db.scalar(
+        "SELECT review_status FROM public_advisory_observations WHERE observation_id=?",
+        observation_id,
+    )
+    assert status == "pending"
+    assert worker.db.scalar("SELECT COUNT(*) FROM exposure_claims") == 0
