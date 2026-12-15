@@ -49,6 +49,18 @@ def test_source_kind_classifier_is_conservative(worker):
     assert _classify_source_kind("Unknown", "A source with no clear description", "public_disclosure") == (
         "unclassified", 0
     )
+    assert _classify_source_kind(
+        "Have I Been Pwned", "A service for checking reported data breaches", "public_disclosure"
+    ) == ("commercial_vendor", 85)
+    assert _classify_source_kind(
+        "Security Boulevard", "Coverage of breach and exposure monitoring", "research_blog"
+    ) == ("publication", 85)
+    assert _classify_source_kind(
+        "ShieldView", "Threat intelligence platform for security teams", "other"
+    )[0] == "commercial_vendor"
+    assert _classify_source_kind(
+        "EchelonGraph", "Responsible disclosure programme", "public_disclosure"
+    )[0] == "disclosure_portal"
 
 
 def test_candidate_verification_uses_head_only_and_persists_metadata_not_content(worker, monkeypatch):
