@@ -95,7 +95,7 @@ def parse_feed(feed: dict, payload: bytes, collected_at: str | None = None) -> l
         records.append({
             "feed_id": feed["id"],
             "publisher": feed["publisher"],
-            "title": re.sub(r"\\s+", " ", title)[:240],
+            "title": re.sub(r"\s+", " ", title)[:240],
             "published_at": published[:80] if published else None,
             "url": article_url,
             "collected_at": collected_at or datetime.now(timezone.utc).isoformat(),
@@ -181,7 +181,7 @@ def main() -> int:
         "records": records,
         "feed_status": statuses,
     }
-    rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\\n"
+    rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.write_text(rendered, encoding="utf-8")
     else:
