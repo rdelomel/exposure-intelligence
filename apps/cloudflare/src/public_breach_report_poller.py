@@ -112,7 +112,7 @@ async def run_due_public_breach_report_polls(max_sources: int = MAX_SOURCES_PER_
             )
             headers = {
                 "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
-                "User-Agent": "ExposureIntelligence/1.0 (+https://exposure-intelligence.example)",
+                "User-Agent": "ExposureIntelligence/1.0",
             }
             if source["etag"]:
                 headers["If-None-Match"] = source["etag"]
