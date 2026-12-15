@@ -704,7 +704,7 @@ async def private_admin_page():
     # below independently enforces the authenticated administrator allowlist.
     asset_response = await worker_env.ASSETS.fetch("https://assets.local/admin.html")
     return Response(content=await asset_response.bytes(), status_code=asset_response.status,
-                    headers={**dict(asset_response.headers), "Cache-Control": "no-store"})
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.get("/v1/admin/source-intelligence")
