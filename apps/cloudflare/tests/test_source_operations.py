@@ -14,8 +14,10 @@ def test_source_candidate_and_operations_endpoints_are_authenticated(worker):
     assert candidates.status_code == 200
     assert candidates.json() == {"candidates": [], "count": 0}
     assert operations.status_code == 200
-    source = operations.json()["sources"][0]
-    assert source["source_id"] == "synthetic-fixtures"
+    source = next(
+        item for item in operations.json()["sources"]
+        if item["source_id"] == "synthetic-fixtures"
+    )
     assert source["latest_health"] is None
     assert source["latest_run_status"] is None
 

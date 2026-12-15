@@ -13,16 +13,26 @@ def test_source_catalogue_requires_authenticated_account(worker):
     response = worker.client.get("/v1/sources")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["count"] == 1
+    assert payload["count"] == 2
     assert payload["live_sources_connected"] is False
-    source = payload["sources"][0]
-    assert source["source_id"] == "synthetic-fixtures"
+    source = next(
+        item for item in payload["sources"]
+        if item["source_id"] == "synthetic-fixtures"
+    )
     assert source["source_type"] == "synthetic"
     assert source["permission_status"] == "synthetic_only"
     assert source["enabled"] is True
     assert source["currently_eligible"] is True
     assert set(source["supported_identifier_kinds"]) == {"email", "username"}
     assert "investigation_matching" in source["permitted_purposes"]
+
+    acsc = next(item for item in payload["sources"] if item["source_id"] == "acsc-advisories")
+    assert acsc["source_type"] == "public"
+    assert acsc["permission_status"] == "approved"
+    assert acsc["enabled"] is False
+    assert acsc["currently_eligible"] is False
+    assert acsc["supported_identifier_kinds"] == []
+    assert acsc["permitted_purposes"] == ["public_advisory_monitoring"]
 
 
 def test_synthetic_fixture_findings_use_registry_provenance(worker):
