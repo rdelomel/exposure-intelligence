@@ -269,6 +269,9 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
                         },
                     }],
                     "max_tool_calls": 2,
+                    # The only tool is public web search. Force its use so a model
+                    # cannot return an ungrounded prose answer without searching.
+                    "tool_choice": "any",
                     "max_output_tokens": 3500,
                 }),
                 redirect="manual",
