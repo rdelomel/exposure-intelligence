@@ -46,8 +46,21 @@ and is registered explicitly in default_adapter_registry().
 - Publication dates, when supplied, must be timezone-aware.
 - The parser does not fetch linked article pages.
 - Every record requires analyst review.
-- Both example source definitions are pending and disabled.
+- ACSC metadata permission is recorded as approved; collection remains disabled.
+- The synthetic example remains pending and disabled.
 
-The ACSC endpoint is a candidate only. Live GET behaviour, feed format, terms,
-licence, attribution and permitted use have not been validated by this implementation.
-Do not enable or poll it until those checks and source-registry approval are complete.
+The ACSC live endpoint was tested on 15 December 2026: HTTP 200,
+application/rss+xml, 3,712 bytes, and five entries parsed successfully by
+the rss_atom adapter. No D1 ingestion or scheduled retrieval was performed.
+
+The cyber.gov.au copyright statement applies CC BY 4.0 to website material except
+the Commonwealth Coat of Arms, ACSC logo, third-party content and other
+specifically excluded material. Required attribution is:
+"© Commonwealth of Australia 2026."
+Source terms: https://www.cyber.gov.au/about-us/copyright
+
+The approval recorded here is deliberately narrow: metadata-only use of
+non-excluded material with attribution. It is not blanket permission to copy
+article bodies, images, logos or third-party material. Reassess those uses
+separately. Source-registry approval and an explicit enablement decision are
+still required before any production ingestion or polling.

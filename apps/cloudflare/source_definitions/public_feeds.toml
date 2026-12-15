@@ -1,5 +1,5 @@
-# Candidate catalogue only. Both entries are deliberately disabled.
-# Permission is not inferred from public reachability or feed format.
+# Source catalogue. Approval records permitted metadata use; enabled controls collection.
+# No source is polled merely because its endpoint is publicly reachable.
 
 [[sources]]
 source_id = "acsc-advisories"
@@ -9,10 +9,10 @@ feed_url = "https://www.cyber.gov.au/rss/advisories"
 source_type = "public"
 source_family = "public_disclosure"
 record_type = "public_advisory"
-permission_status = "pending"
+permission_status = "approved"
 enabled = false
-permission_basis = "Pending validation of endpoint availability and permitted use."
-terms_url = ""
+permission_basis = "Metadata-only reuse of material covered by the cyber.gov.au CC BY 4.0 copyright statement, with required attribution. Excludes third-party material, logos, the Commonwealth Coat of Arms and any specifically excluded content. Reassess before copying article text or media."
+terms_url = "https://www.cyber.gov.au/about-us/copyright"
 
 [[sources]]
 source_id = "synthetic-rss-example"
