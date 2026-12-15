@@ -6,18 +6,15 @@ activation is a separate action. This API never approves sources for identifier 
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
-import hmac
 import json
 import re
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from workers import env as worker_env
 
-from source_discovery_api import _auth, _now
+from source_discovery_api import _auth, _now, _safe_public_https_url
 
 router = APIRouter(prefix="/internal/v1/source-governance")
 TOKEN_NAME = "EI_SOURCE_DISCOVERY_TOKEN"
@@ -25,12 +22,7 @@ REPORT_CATEGORIES = {"public_disclosure", "research_blog", "licensed_feed"}
 
 
 def _https(value: str, field: str) -> str:
-    try:
-        parsed = urlsplit(value)
-        if (parsed.scheme != "https" or not parsed.hostname or parsed.username
-                or parsed.password or parsed.port not in (None, 443)):
-            raise ValueError
-    except (TypeError, ValueError):
+    if not isinstance(value, str) or not _safe_public_https_url(value):
         raise HTTPException(status_code=422, detail=f"{field} must be a public HTTPS URL")
     return value
 
