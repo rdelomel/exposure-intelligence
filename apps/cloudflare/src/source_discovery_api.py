@@ -89,17 +89,29 @@ def _safe_public_https_url(value: str) -> bool:
 
 def _classify_source_kind(name: str, summary: str, category: str) -> tuple[str, int]:
     """Conservative metadata heuristic; this is triage, never a permission decision."""
+    name_value = name.casefold()
     text_value = f"{name} {summary}".casefold()
+
+    # Explicit, well-known source names are stronger metadata signals than generic
+    # words. This labels the source's apparent function, not its trust or rights.
+    if "have i been pwned" in name_value:
+        return "commercial_vendor", 85
+    if "security boulevard" in name_value:
+        return "publication", 85
+
     rules = (
         ("feed_or_api", ("rss", "atom feed", "api endpoint", "json feed", "security feed")),
         ("vulnerability_program", ("vulnerability disclosure program", "vulnerability disclosure programme",
                                    "bug bounty", "coordinated vulnerability disclosure", "vdp")),
         ("framework_or_reference", ("framework", "standard", "guidance", "methodology", "reference model")),
-        ("publication", ("news", "journal", "magazine", "blog", "article", "publication")),
-        ("commercial_vendor", ("intelligence platform", "security vendor", "commercial service",
-                               "managed service", "pricing", "credential monitoring service")),
+        ("publication", ("news", "journal", "magazine", "blog", "article", "publication",
+                         "security news", "cybersecurity publication")),
         ("disclosure_portal", ("security advisories", "security disclosure", "breach notification",
                                "incident disclosure", "responsible disclosure")),
+        ("commercial_vendor", ("intelligence platform", "threat intelligence", "threat-intelligence",
+                               "threat intel", "security vendor", "commercial service",
+                               "managed service", "pricing", "credential monitoring service",
+                               "credential exposure", "exposure monitoring", "intelligence service")),
     )
     for kind, terms in rules:
         if any(term in text_value for term in terms):
