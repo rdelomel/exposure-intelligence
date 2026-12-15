@@ -114,7 +114,10 @@ async def ingest_public_advisories(payload: dict, authorization: str | None = He
         observation_id = hashlib.sha256(
             f"{source_id}:{record['source_reference']}".encode()
         ).hexdigest()
-        result = await worker_env.DB.prepare(
+        existing = await worker_env.DB.prepare(
+            "SELECT observation_id FROM public_advisory_observations WHERE source_id=? AND source_reference=?"
+        ).bind(source_id, record["source_reference"]).first()
+        await worker_env.DB.prepare(
             """INSERT INTO public_advisory_observations
                (observation_id,source_id,source_reference,feed_url,advisory_url,
                 publisher,title,published_at,first_observed_at,last_observed_at)
@@ -125,8 +128,7 @@ async def ingest_public_advisories(payload: dict, authorization: str | None = He
             record["advisory_url"], record["publisher"], record["title"],
             record["published_at"], now, now,
         ).run()
-        meta = getattr(result, "meta", None)
-        if meta and getattr(meta, "changes", 0):
+        if not existing:
             inserted += 1
     return {"received": len(clean), "inserted": inserted, "duplicates": len(clean) - inserted}
 
@@ -166,17 +168,17 @@ async def review_public_advisory(
         raise HTTPException(status_code=422, detail="Reviewer identity is required")
     if not isinstance(note, str) or not 1 <= len(note.strip()) <= 1000:
         raise HTTPException(status_code=422, detail="Reviewer note is required")
-    result = await worker_env.DB.prepare(
+    reviewed_at = _now()
+    await worker_env.DB.prepare(
         """UPDATE public_advisory_observations
            SET review_status=?, reviewer_id=?, reviewer_note=?, reviewed_at=?, last_observed_at=?
            WHERE observation_id=? AND review_status='pending'"""
-    ).bind(decision, reviewer.strip(), note.strip(), _now(), _now(), observation_id).run()
-    meta = getattr(result, "meta", None)
-    if not meta or getattr(meta, "changes", 0) != 1:
-        exists = await worker_env.DB.prepare(
-            "SELECT observation_id FROM public_advisory_observations WHERE observation_id=?"
-        ).bind(observation_id).first()
-        if not exists:
-            raise HTTPException(status_code=404, detail="Advisory observation not found")
+    ).bind(decision, reviewer.strip(), note.strip(), reviewed_at, reviewed_at, observation_id).run()
+    row = await worker_env.DB.prepare(
+        "SELECT review_status, reviewer_id, reviewed_at FROM public_advisory_observations WHERE observation_id=?"
+    ).bind(observation_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Advisory observation not found")
+    if row["review_status"] != decision or row["reviewer_id"] != reviewer.strip() or row["reviewed_at"] != reviewed_at:
         raise HTTPException(status_code=409, detail="Advisory has already been reviewed")
     return {"observation_id": observation_id, "review_status": decision, "reviewed": True}
