@@ -125,9 +125,15 @@ def test_rejects_oversized_and_overfull_feeds():
 
 
 def test_rejects_missing_stable_reference_or_link():
-    no_guid = rss().replace(b"<guid>urn:example:advisory:123</guid>", b"")
+    no_reference_or_link = rss().replace(
+        b"<guid>urn:example:advisory:123</guid>", b""
+    ).replace(
+        b"<link>https://advisories.example.test/advisories/123</link>", b""
+    )
     with pytest.raises(ClaimValidationError):
-        parse_public_advisory_feed(no_guid, source_id="test-feed", feed_url=FEED_URL)
+        parse_public_advisory_feed(
+            no_reference_or_link, source_id="test-feed", feed_url=FEED_URL
+        )
     no_link = rss().replace(
         b"<link>https://advisories.example.test/advisories/123</link>", b""
     )
