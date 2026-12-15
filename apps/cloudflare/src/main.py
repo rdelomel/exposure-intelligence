@@ -319,7 +319,7 @@ class BrevoDeliveryProvider:
         self.sender_email = str(getattr(worker_env, "BREVO_SENDER_EMAIL", "") or "").strip()
         self.sender_name = str(getattr(worker_env, "BREVO_SENDER_NAME", "Exposure Intelligence") or "Exposure Intelligence").strip()
     def can_deliver(self, channel: str, address: str) -> bool:
-        return channel == "email" and bool(self.api_key and self.sender_email) and bool(re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", address))
+        return channel == "email" and bool(self.api_key and self.sender_email) and bool(re.fullmatch("[^\\s@]+@[^\\s@]+\\.[^\\s@]+", address))
     async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
         if not self.can_deliver(channel, address):
             raise HTTPException(status_code=503, detail="Transactional email delivery is not configured")
