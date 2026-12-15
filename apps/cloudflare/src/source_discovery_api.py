@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import ipaddress
 import hmac
 import json
 import re
@@ -64,6 +65,84 @@ def _safe_https_url(value: str) -> bool:
                 and not p.password and len(value) <= 2048)
     except ValueError:
         return False
+
+
+def _safe_public_https_url(value: str) -> bool:
+    """Reject URL forms that could target local, private or non-web services."""
+    if not _safe_https_url(value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        host = (parsed.hostname or "").rstrip(".").lower()
+        if not host or host.endswith((".localhost", ".local", ".internal", ".test", ".onion")):
+            return False
+        if host in {"localhost", "metadata.google.internal"} or parsed.port not in (None, 443):
+            return False
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return "." in host and all(part and len(part) <= 63 for part in host.split("."))
+        return address.is_global
+    except (ValueError, UnicodeError):
+        return False
+
+
+def _classify_source_kind(name: str, summary: str, category: str) -> tuple[str, int]:
+    """Conservative metadata heuristic; this is triage, never a permission decision."""
+    text_value = f"{name} {summary}".casefold()
+    rules = (
+        ("feed_or_api", ("rss", "atom feed", "api endpoint", "json feed", "security feed")),
+        ("vulnerability_program", ("vulnerability disclosure program", "vulnerability disclosure programme",
+                                   "bug bounty", "coordinated vulnerability disclosure", "vdp")),
+        ("framework_or_reference", ("framework", "standard", "guidance", "methodology", "reference model")),
+        ("publication", ("news", "journal", "magazine", "blog", "article", "publication")),
+        ("commercial_vendor", ("intelligence platform", "security vendor", "commercial service",
+                               "managed service", "pricing", "credential monitoring service")),
+        ("disclosure_portal", ("security advisories", "security disclosure", "breach notification",
+                               "incident disclosure", "responsible disclosure")),
+    )
+    for kind, terms in rules:
+        if any(term in text_value for term in terms):
+            return kind, 70
+    if category == "research_blog":
+        return "publication", 55
+    if category == "licensed_feed":
+        return "feed_or_api", 45
+    return "unclassified", 0
+
+
+async def _head_check_public_url(value: str) -> dict:
+    """Check public HTTPS reachability using HEAD; never download or persist page content."""
+    if not _safe_public_https_url(value):
+        return {"url": value, "status": "rejected_url", "http_status": None, "content_type": None}
+    try:
+        response = await fetch(
+            value, method="HEAD",
+            headers={"Accept": "text/html,application/json,application/rss+xml,application/atom+xml"},
+            redirect="manual",
+        )
+        status = int(response.status)
+        headers = getattr(response, "headers", None)
+        content_type = headers.get("content-type") if headers and hasattr(headers, "get") else None
+        content_type = content_type[:160] if isinstance(content_type, str) else None
+        if 200 <= status < 300:
+            outcome = "reachable"
+        elif 300 <= status < 400:
+            outcome = "redirect_manual_review"
+        elif status in (401, 403):
+            outcome = "access_restricted"
+        elif status == 404:
+            outcome = "not_found"
+        elif status >= 500:
+            outcome = "remote_server_error"
+        else:
+            outcome = "http_error"
+        return {"url": value, "status": outcome, "http_status": status,
+                "content_type": content_type}
+    except Exception as exc:
+        return {"url": value, "status": "network_error",
+                "http_status": None, "content_type": None,
+                "error_type": type(exc).__name__}
 
 
 def _classify_output_prefix(text_value: str) -> str:
@@ -503,12 +582,64 @@ async def list_discovery_candidates(status: str = "pending", limit: int = 50,
     stmt = worker_env.DB.prepare(
         f"""SELECT candidate_id,run_id,display_name,source_category,source_url,operator_name,
                    summary,relevance_score,credibility_score,access_risk,permission_signal,
-                   evidence_json,ai_reasoning,review_status,promoted_candidate_id,created_at
+                   evidence_json,ai_reasoning,review_status,promoted_candidate_id,created_at,
+                   verification_status,verification_checked_at,verification_http_status,
+                   verification_content_type,verification_result_json,source_kind,
+                   classification_confidence
             FROM source_discovery_candidates {where}
             ORDER BY relevance_score DESC,created_at DESC LIMIT ?"""
     )
     rows = (await (stmt.bind(limit) if status == "all" else stmt.bind(status,limit)).all()).results
     return {"count":len(rows),"candidates":rows}
+
+
+@router.post("/internal/v1/source-discovery/candidates/{candidate_id}/verify")
+async def verify_discovery_candidate(candidate_id: str, authorization: str | None = Header(default=None)):
+    """Verify public URL reachability and classify the lead; never approve or activate it."""
+    _auth(authorization)
+    if not re.fullmatch(r"[a-f0-9]{64}", candidate_id):
+        raise HTTPException(status_code=422, detail="Invalid candidate ID")
+    db = worker_env.DB
+    item = await db.prepare(
+        "SELECT * FROM source_discovery_candidates WHERE candidate_id=?"
+    ).bind(candidate_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Discovery candidate not found")
+    if item["review_status"] in {"promoted", "rejected", "duplicate"}:
+        raise HTTPException(status_code=409, detail="Reviewed candidates cannot be re-verified")
+    try:
+        evidence = json.loads(item["evidence_json"] or "[]")
+    except (TypeError, ValueError):
+        evidence = []
+    urls = [item["source_url"]]
+    if isinstance(evidence, list):
+        for entry in evidence[:5]:
+            if isinstance(entry, dict) and isinstance(entry.get("url"), str) and entry["url"] not in urls:
+                urls.append(entry["url"])
+    checks = []
+    for value in urls[:6]:
+        checks.append(await _head_check_public_url(value))
+    primary = checks[0] if checks else {"status": "network_error", "http_status": None, "content_type": None}
+    kind, confidence = _classify_source_kind(item["display_name"], item["summary"], item["source_category"])
+    verification_status = "reachable" if primary["status"] == "reachable" else (
+        "review_required" if primary["status"] == "rejected_url" else "unreachable"
+    )
+    checked_at = _now()
+    await db.prepare(
+        """UPDATE source_discovery_candidates
+           SET verification_status=?,verification_checked_at=?,verification_http_status=?,
+               verification_content_type=?,verification_result_json=?,source_kind=?,
+               classification_confidence=?
+           WHERE candidate_id=?"""
+    ).bind(verification_status, checked_at, primary["http_status"], primary["content_type"],
+           json.dumps(checks, separators=(",", ":")), kind, confidence, candidate_id).run()
+    return {
+        "candidate_id": candidate_id, "verification_status": verification_status,
+        "verification_checked_at": checked_at, "source_kind": kind,
+        "classification_confidence": confidence, "permission_status": "not_assessed",
+        "checks": checks,
+        "note": "HEAD-only public URL checks. No page content was downloaded or stored. Verification does not establish ownership, licensing, permission, source quality, or approval. No source was promoted, polled, or activated.",
+    }
 
 
 @router.post("/internal/v1/source-discovery/candidates/{candidate_id}/promote")
