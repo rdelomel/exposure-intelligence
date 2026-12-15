@@ -103,7 +103,7 @@ def _parse_feed_with_counts(feed: dict, payload: bytes, collected_at: str | None
         records.append({
             "feed_id": feed["id"],
             "publisher": feed["publisher"],
-            "title": re.sub(r"\\s+", " ", title)[:240],
+            "title": re.sub(r"\s+, " ", title)[:240],
             "published_at": published[:80] if published else None,
             "url": article_url,
             "collected_at": collected_at or datetime.now(timezone.utc).isoformat(),
@@ -179,7 +179,7 @@ def save_json_atomic(path: Path, data: dict) -> None:
                                          delete=False) as handle:
             temp_name = handle.name
             json.dump(data, handle, ensure_ascii=False, indent=2)
-            handle.write("\\n")
+            handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_name, path)
@@ -260,7 +260,7 @@ def main() -> int:
                 "rejected": sum(item.get("rejected", 0) for item in statuses),
             },
         }
-        rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\\n"
+        rendered = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
         if args.output:
             # Publish output first. A crash before state commit can cause safe re-emission,
             # but cannot silently mark records as delivered when output was not written.
