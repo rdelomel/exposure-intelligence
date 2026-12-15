@@ -102,7 +102,10 @@ def run_collector(target: dict) -> tuple[dict, int]:
     command = shlex.split(os.getenv("EI_DOCKER_COMPOSE", "docker compose"))
     if not command:
         raise RuntimeError("EI_DOCKER_COMPOSE must name a command")
-    command.extend(["--profile", "manual", "run", "--rm", "-T"])
+    compose_file = ROOT / "docker-compose.yml"
+    if not compose_file.is_file():
+        raise RuntimeError("Docker Compose file not found: docker-compose.yml")
+    command.extend(["-f", str(compose_file), "--profile", "manual", "run", "--rm", "-T"])
     environment = {
         "EI_ONION_ORIGIN": target["onion_origin"],
         "EI_START_PATH": target["start_path"],
@@ -130,6 +133,10 @@ def run_collector(target: dict) -> tuple[dict, int]:
         )
         completed_returncode = completed.returncode
         stdout = completed.stdout
+        if completed_returncode != 0 and completed.stderr:
+            diagnostic = completed.stderr.strip()[-1200:]
+            if diagnostic:
+                print(f"Collector container command failed: {diagnostic}", file=sys.stderr)
     except subprocess.TimeoutExpired:
         timed_out = True
         completed_returncode = 124
