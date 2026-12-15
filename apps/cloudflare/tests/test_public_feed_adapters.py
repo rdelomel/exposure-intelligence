@@ -129,3 +129,32 @@ def test_enabled_source_requires_explicit_permission_evidence():
             source_id="bad-source", publisher="Example", feed_url="https://example.test/feed",
             enabled=True, permission_status="approved",
         ).validate()
+
+
+def test_public_breach_report_feed_uses_separate_report_contract():
+    feed_source = PublicFeedSource(
+        source_id="breach-reports", publisher="Example Publisher",
+        feed_url="https://feeds.example.test/breaches.xml",
+        record_type="public_breach_report", permission_status="approved",
+        enabled=True, permission_basis="Synthetic test permission",
+        terms_url="https://publisher.example.test/terms",
+    )
+    record = RSSAtomAdvisoryAdapter().parse(rss(), feed_source)[0]
+    assert record["source_reference"].startswith("report:")
+    assert record["report_url"] == "https://publisher.example.test/advisory/1"
+    assert record["report_type"] == "breach_disclosure"
+    assert record["organisation_label"] is None
+    assert record["incident_date"] is None
+    assert record["record_type"] == "public_breach_report"
+    assert "advisory_url" not in record
+    assert record["requires_analyst_review"] is True
+
+
+def test_breach_report_feed_rejects_unapproved_or_unenabled_source():
+    with pytest.raises(ClaimValidationError, match="Enabled sources"):
+        PublicFeedSource(
+            source_id="breach-reports", publisher="Example Publisher",
+            feed_url="https://feeds.example.test/breaches.xml",
+            record_type="public_breach_report", enabled=True,
+            permission_status="pending",
+        ).validate()

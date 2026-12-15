@@ -51,7 +51,7 @@ class PublicFeedSource:
             raise ClaimValidationError("Unsupported public feed adapter")
         if self.source_type != "public" or self.source_family != "public_disclosure":
             raise ClaimValidationError("Unsupported public feed source classification")
-        if self.record_type != "public_advisory":
+        if self.record_type not in {"public_advisory", "public_breach_report"}:
             raise ClaimValidationError("Unsupported public feed record type")
         if self.enabled and (self.permission_status != "approved" or
                              not self.permission_basis or not self.terms_url):
@@ -159,11 +159,12 @@ class RSSAtomAdvisoryAdapter:
                 title = _text(item.find(f"{ATOM_NS}title"), "title", MAX_TITLE_LENGTH)
                 published = (_text(item.find(f"{ATOM_NS}published"), "publication date", 80, required=False)
                              or _text(item.find(f"{ATOM_NS}updated"), "updated date", 80, required=False))
-            reference = "advisory:" + sha256((identifier or article_url).encode("utf-8")).hexdigest()
+            reference_prefix = "report:" if source.record_type == "public_breach_report" else "advisory:"
+            reference = reference_prefix + sha256((identifier or article_url).encode("utf-8")).hexdigest()
             if reference in seen:
                 continue
             seen.add(reference)
-            records.append({
+            record = {
                 "source_id": source.source_id,
                 "source_family": source.source_family,
                 "source_reference": reference,
@@ -171,10 +172,17 @@ class RSSAtomAdvisoryAdapter:
                 "publisher": " ".join(source.publisher.split()),
                 "title": title,
                 "published_at": _date(published),
-                "advisory_url": article_url,
+                ("report_url" if source.record_type == "public_breach_report" else "advisory_url"): article_url,
                 "record_type": source.record_type,
                 "requires_analyst_review": True,
-            })
+            }
+            if source.record_type == "public_breach_report":
+                record.update({
+                    "report_type": "breach_disclosure",
+                    "organisation_label": None,
+                    "incident_date": None,
+                })
+            records.append(record)
         return records
 
 

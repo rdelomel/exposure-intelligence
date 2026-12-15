@@ -1,0 +1,261 @@
+"""Human source assessment, approval and activation for public breach reporting.
+
+AI discovery produces leads only. Approval records explicit rights and review evidence;
+activation is a separate action. This API never approves sources for identifier matching.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+import re
+from uuid import uuid4
+
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from workers import env as worker_env
+
+from source_discovery_api import _auth, _now, _safe_public_https_url
+
+router = APIRouter(prefix="/internal/v1/source-governance")
+TOKEN_NAME = "EI_SOURCE_DISCOVERY_TOKEN"
+REPORT_CATEGORIES = {"public_disclosure", "research_blog", "licensed_feed"}
+
+
+def _https(value: str, field: str) -> str:
+    if not isinstance(value, str) or not _safe_public_https_url(value):
+        raise HTTPException(status_code=422, detail=f"{field} must be a public HTTPS URL")
+    return value
+
+
+class SourceAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    reviewer_id: str = Field(min_length=2, max_length=120)
+    reviewer_note: str = Field(min_length=10, max_length=1000)
+    decision: str = Field(pattern="^(approved|rejected|deferred)$")
+    feed_url: str = Field(min_length=10, max_length=2048)
+    terms_url: str = Field(min_length=10, max_length=2048)
+    permission_basis: str = Field(min_length=20, max_length=2000)
+    retention_policy: str = Field(min_length=10, max_length=1000)
+    attribution_template: str = Field(min_length=2, max_length=300)
+    review_due_at: str = Field(min_length=20, max_length=80)
+    permission_access: StrictBool
+    permission_collection: StrictBool
+    permission_processing: StrictBool
+    permission_retention: StrictBool
+    permission_display: StrictBool = False
+    terms_reviewed: StrictBool
+    privacy_reviewed: StrictBool
+    provenance_reviewed: StrictBool
+    retention_reviewed: StrictBool
+    security_reviewed: StrictBool
+    jurisdiction_reviewed: StrictBool
+    display_conditions: str = Field(default="", max_length=1000)
+
+
+def _review_due(value: str) -> str:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="review_due_at must be an ISO-8601 timestamp")
+    if parsed.tzinfo is None or parsed <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=422, detail="review_due_at must be a future timezone-aware timestamp")
+    return parsed.isoformat()
+
+
+@router.get("/discovery-candidates")
+async def list_candidates(status: str = "pending", limit: int = 50,
+                           authorization: str | None = Header(default=None)):
+    _auth(authorization)
+    if status not in {"pending", "promoted", "rejected", "duplicate", "all"} or not 1 <= limit <= 100:
+        raise HTTPException(status_code=422, detail="Invalid candidate filter")
+    where = "" if status == "all" else "WHERE c.review_status=?"
+    stmt = worker_env.DB.prepare(
+        f"""SELECT c.candidate_id,c.run_id,c.display_name,c.source_category,c.source_url,
+                   c.operator_name,c.summary,c.relevance_score,c.credibility_score,c.access_risk,
+                   c.permission_signal,c.evidence_json,c.review_status,c.verification_status,
+                   c.source_kind,c.classification_confidence,c.created_at
+            FROM source_discovery_candidates c {where}
+            ORDER BY c.relevance_score DESC,c.created_at DESC LIMIT ?"""
+    )
+    rows = (await (stmt.bind(limit) if status == "all" else stmt.bind(status, limit)).all()).results
+    return {"count": len(rows), "candidates": [dict(row) for row in rows]}
+
+
+@router.post("/discovery-candidates/{candidate_id}/assess")
+async def assess_candidate(candidate_id: str, payload: SourceAssessment,
+                           authorization: str | None = Header(default=None)):
+    _auth(authorization)
+    if not re.fullmatch(r"[a-f0-9]{64}", candidate_id):
+        raise HTTPException(status_code=422, detail="Invalid discovery candidate ID")
+    db = worker_env.DB
+    candidate = await db.prepare(
+        "SELECT * FROM source_discovery_candidates WHERE candidate_id=?"
+    ).bind(candidate_id).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Discovery candidate not found")
+    if candidate["review_status"] != "pending":
+        raise HTTPException(status_code=409, detail="Discovery candidate has already been reviewed")
+    if candidate["source_category"] not in REPORT_CATEGORIES:
+        raise HTTPException(status_code=422, detail="Only public disclosure, research publication and licensed feed candidates can enter this approval workflow")
+    if candidate["verification_status"] != "reachable" or not _safe_public_https_url(candidate["source_url"]):
+        raise HTTPException(status_code=423, detail="Candidate must pass public HTTPS reachability verification before source assessment")
+    try:
+        verified_at = datetime.fromisoformat(candidate["verification_checked_at"].replace("Z", "+00:00"))
+    except (TypeError, ValueError, AttributeError):
+        raise HTTPException(status_code=423, detail="Candidate reachability verification is missing or invalid")
+    if verified_at.tzinfo is None:
+        raise HTTPException(status_code=423, detail="Candidate reachability verification timestamp must include a timezone")
+    age = datetime.now(timezone.utc) - verified_at
+    if age < timedelta(minutes=-5) or age > timedelta(days=7):
+        raise HTTPException(status_code=423, detail="Candidate reachability verification must be no more than seven days old")
+
+    feed_url = _https(payload.feed_url, "feed_url")
+    terms_url = _https(payload.terms_url, "terms_url")
+    due = _review_due(payload.review_due_at)
+    approved = payload.decision == "approved"
+    required_checks = (
+        payload.permission_access, payload.permission_collection,
+        payload.permission_processing, payload.permission_retention,
+        payload.terms_reviewed, payload.privacy_reviewed,
+        payload.provenance_reviewed, payload.retention_reviewed,
+        payload.security_reviewed, payload.jurisdiction_reviewed,
+    )
+    if approved and not all(required_checks):
+        raise HTTPException(status_code=422, detail="Approval requires confirmed access, collection, processing and retention permissions plus all mandatory reviews")
+    if approved and payload.permission_display and not payload.display_conditions.strip():
+        raise HTTPException(status_code=422, detail="Display permission requires documented display conditions")
+
+    now = _now()
+    source_candidate_id = str(uuid4())
+    assessment_id = str(uuid4())
+    source_id = "public-report-" + candidate_id[:24]
+    assessment_status = "approved" if approved else payload.decision
+    await db.prepare(
+        """INSERT INTO source_candidates
+           (candidate_id,display_name,source_type,operator_name,source_url,discovery_method,
+            discovery_notes,assessment_status,proposed_identifier_kinds_json,
+            proposed_purposes_json,created_at,updated_at)
+           VALUES (?,?, 'public', ?, ?, 'ai_public_web_discovery', ?, ?, '[]',
+                   '["public_breach_reporting"]', ?, ?)"""
+    ).bind(source_candidate_id, candidate["display_name"], candidate["operator_name"],
+           feed_url, candidate["summary"], assessment_status, now, now).run()
+
+    await db.prepare(
+        """INSERT INTO source_assessments
+           (assessment_id,candidate_id,reviewer_reference,permission_access,permission_collection,
+            permission_processing,permission_retention,permission_display,terms_reviewed,
+            privacy_reviewed,provenance_reviewed,retention_reviewed,security_reviewed,
+            jurisdiction_reviewed,decision,permission_basis,terms_url,retention_policy,
+            display_conditions,review_notes,reviewed_at,review_due_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
+    ).bind(
+        assessment_id, source_candidate_id, payload.reviewer_id,
+        int(payload.permission_access), int(payload.permission_collection),
+        int(payload.permission_processing), int(payload.permission_retention),
+        int(payload.permission_display), int(payload.terms_reviewed), int(payload.privacy_reviewed),
+        int(payload.provenance_reviewed), int(payload.retention_reviewed),
+        int(payload.security_reviewed), int(payload.jurisdiction_reviewed),
+        payload.decision, payload.permission_basis, terms_url, payload.retention_policy,
+        payload.display_conditions.strip() or None, payload.reviewer_note, now, due,
+    ).run()
+
+    if approved:
+        await db.prepare(
+            """INSERT INTO source_registry
+               (source_id,display_name,source_type,operator_name,description,permission_status,
+                enabled,supported_identifier_kinds_json,permitted_purposes_json,collection_method,
+                permission_basis,terms_url,source_url,geographic_scope,data_location,
+                retention_policy,attribution_template,last_reviewed_at,review_due_at,created_at,updated_at)
+               VALUES (?,?, 'public', ?, ?, 'approved', 0, '[]',
+                       '["public_breach_reporting"]', 'Approved RSS/Atom metadata-only feed adapter',
+                       ?, ?, ?, 'Public web', 'Cloudflare D1 metadata store', ?, ?, ?, ?, ?, ?)"""
+        ).bind(
+            source_id, candidate["display_name"], candidate["operator_name"],
+            "Public breach-report metadata source; analyst review required.",
+            payload.permission_basis, terms_url, feed_url, payload.retention_policy,
+            payload.attribution_template, now, due, now, now,
+        ).run()
+        await db.prepare(
+            """INSERT INTO source_review_events
+               (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
+                review_notes,reviewed_at,review_due_at)
+               VALUES (?,?, 'approved', ?, ?, ?, ?, ?, ?)"""
+        ).bind(
+            str(uuid4()), source_id, payload.reviewer_id, payload.permission_basis,
+            terms_url, payload.reviewer_note, now, due,
+        ).run()
+
+    await db.prepare(
+        "UPDATE source_discovery_candidates SET review_status=?,promoted_candidate_id=? WHERE candidate_id=? AND review_status='pending'"
+    ).bind("promoted" if approved else ("rejected" if payload.decision == "rejected" else "pending"),
+           source_candidate_id, candidate_id).run()
+    return {
+        "candidate_id": candidate_id,
+        "source_candidate_id": source_candidate_id,
+        "source_id": source_id if approved else None,
+        "decision": payload.decision,
+        "permission_status": "approved" if approved else payload.decision,
+        "enabled": False,
+        "note": "Approval records public_breach_reporting permission only. Activation is separate. No collection was started.",
+    }
+
+
+@router.post("/sources/{source_id}/activate")
+async def activate_source(source_id: str, payload: dict,
+                          authorization: str | None = Header(default=None)):
+    _auth(authorization)
+    if not re.fullmatch(r"public-report-[a-f0-9]{24}", source_id):
+        raise HTTPException(status_code=422, detail="Invalid public report source ID")
+    if not isinstance(payload, dict) or set(payload) != {"reviewer_id", "reviewer_note"}:
+        raise HTTPException(status_code=422, detail="Reviewer identity and activation rationale are required")
+    reviewer, note = payload["reviewer_id"], payload["reviewer_note"]
+    if not isinstance(reviewer, str) or not 2 <= len(reviewer.strip()) <= 120:
+        raise HTTPException(status_code=422, detail="Invalid reviewer identity")
+    if not isinstance(note, str) or not 10 <= len(note.strip()) <= 1000:
+        raise HTTPException(status_code=422, detail="Invalid activation rationale")
+    db = worker_env.DB
+    source = await db.prepare(
+        "SELECT * FROM source_registry WHERE source_id=?"
+    ).bind(source_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Source not found")
+    try:
+        purposes = json.loads(source["permitted_purposes_json"] or "[]")
+        due = datetime.fromisoformat(source["review_due_at"].replace("Z", "+00:00"))
+    except (TypeError, ValueError, AttributeError):
+        raise HTTPException(status_code=423, detail="Source approval metadata is incomplete")
+    if (source["permission_status"] != "approved" or source["source_type"] != "public"
+            or "public_breach_reporting" not in purposes or not source["permission_basis"]
+            or not source["terms_url"] or due.tzinfo is None or due <= datetime.now(timezone.utc)):
+        raise HTTPException(status_code=423, detail="Source is not currently approved for public breach reporting")
+    assessment = await db.prepare(
+        """SELECT a.permission_collection,a.permission_access,a.permission_processing,
+                  a.permission_retention,a.decision
+           FROM source_assessments a JOIN source_candidates c ON c.candidate_id=a.candidate_id
+           WHERE c.source_url=? AND a.decision='approved'
+           ORDER BY a.reviewed_at DESC LIMIT 1"""
+    ).bind(source["source_url"]).first()
+    if not assessment or not all(int(assessment[k]) == 1 for k in (
+        "permission_collection", "permission_access", "permission_processing", "permission_retention"
+    )):
+        raise HTTPException(status_code=423, detail="Required collection permissions are not approved")
+    if int(source["enabled"]) == 1:
+        raise HTTPException(status_code=409, detail="Source is already active")
+    now = _now()
+    await db.prepare("UPDATE source_registry SET enabled=1,updated_at=? WHERE source_id=? AND enabled=0"
+                     ).bind(now, source_id).run()
+    await db.prepare(
+        """INSERT INTO public_breach_report_poll_state(source_id,next_poll_at,updated_at)
+           VALUES (?,?,?) ON CONFLICT(source_id) DO UPDATE SET
+           next_poll_at=excluded.next_poll_at,updated_at=excluded.updated_at"""
+    ).bind(source_id, now, now).run()
+    await db.prepare(
+        """INSERT INTO source_review_events
+           (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
+            review_notes,reviewed_at,review_due_at)
+           VALUES (?,?, 'metadata_updated', ?, ?, ?, ?, ?, ?)"""
+    ).bind(str(uuid4()), source_id, reviewer.strip(), source["permission_basis"],
+           source["terms_url"], "Activated for public breach-report metadata collection: " + note.strip(),
+           now, source["review_due_at"]).run()
+    return {"source_id": source_id, "enabled": True, "purpose": "public_breach_reporting",
+            "activated_at": now, "note": "Source activated for metadata-only report collection; analyst review remains mandatory."}
