@@ -21,7 +21,7 @@ def seed_candidate(worker, category="public_disclosure"):
             ai_reasoning,created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (candidate_id, run_id, "Example breach disclosure feed", category,
-         "https://publisher.example.test/security", "Example Publisher",
+         "https://publisher.example.com/security", "Example Publisher",
          "Public incident disclosures and data breach reporting.", 90, 85, "low",
          "unclear", "[]", "Candidate metadata only; rights require independent review.", now),
     )
@@ -39,8 +39,8 @@ def assessment(**overrides):
         "reviewer_id": "analyst-1",
         "reviewer_note": "Reviewed publisher terms and metadata collection scope.",
         "decision": "approved",
-        "feed_url": "https://publisher.example.test/rss/breaches.xml",
-        "terms_url": "https://publisher.example.test/terms",
+        "feed_url": "https://publisher.example.com/rss/breaches.xml",
+        "terms_url": "https://publisher.example.com/terms",
         "permission_basis": "Publisher terms explicitly permit retrieval and storage of RSS metadata for this purpose.",
         "retention_policy": "Metadata retained for 24 months; no article bodies or raw datasets.",
         "attribution_template": "{publisher} — {title}",
