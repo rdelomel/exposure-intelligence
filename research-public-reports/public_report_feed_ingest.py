@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import ipaddress
 from pathlib import Path
 import re
 import sys
@@ -62,7 +63,8 @@ def _safe_article_url(value: str, feed_host: str) -> str | None:
         parsed = urlsplit(value)
         host = (parsed.hostname or "").lower().rstrip(".")
         if (parsed.scheme != "https" or host != feed_host or parsed.username
-                or parsed.password or parsed.port not in (None, 443)):
+                or parsed.password or parsed.port not in (None, 443)
+                or host.endswith((".onion", ".localhost", ".local", ".internal", ".test"))):
             return None
         # Drop fragments and query strings (tracking parameters and accidental tokens).
         return urlunsplit(("https", host, parsed.path or "/", "", ""))
@@ -109,6 +111,15 @@ def fetch_feed(feed: dict, opener=None) -> bytes:
         raise ValueError("feed_url_not_allowed")
     if parsed.port not in (None, 443):
         raise ValueError("feed_url_port_not_allowed")
+    host = parsed.hostname.lower().rstrip(".")
+    if host.endswith((".onion", ".localhost", ".local", ".internal", ".test")):
+        raise ValueError("feed_url_host_not_allowed")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("feed_url_ip_literal_not_allowed")
     opener = opener or build_opener(NoRedirect())
     request = Request(feed["feed_url"], headers={
         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
