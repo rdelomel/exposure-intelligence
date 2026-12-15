@@ -5,7 +5,7 @@ This workflow is separate from vulnerability advisories and customer exposure cl
 ## End-to-end lifecycle
 
 1. Run public-web discovery with categories `public_disclosure`, `research_blog` and/or `licensed_feed`.
-2. Verify a candidate using the existing HEAD-only verification endpoint. Reachability is not trust or permission.
+2. Verify a candidate using the existing HEAD-only verification endpoint. Only candidates marked `reachable` can enter source assessment. Reachability is not trust or permission.
 3. Review the original operator terms, collection rights, processing, retention, privacy, provenance, security and jurisdiction.
 4. Submit the assessment through the source-governance API. Approval creates a source-registry record with `enabled=0`.
 5. A second explicit activation action enables the source for `public_breach_reporting` only and queues its first poll.
@@ -18,7 +18,7 @@ Use the existing `POST /internal/v1/source-discovery/runs` endpoint with a focus
 
 ```json
 {
-  "campaign": "Australian and international public data-breach disclosures, regulator notifications, ransomware incident reports and reputable breach research. Prefer primary disclosures, regulator notices, official RSS/Atom feeds and established security researchers. Exclude vulnerability advisories unless they describe a confirmed data breach.",
+  "campaign": "Australian and global public data breach disclosures and incident reports",
   "categories": ["public_disclosure", "research_blog", "licensed_feed"],
   "max_candidates": 10
 }
