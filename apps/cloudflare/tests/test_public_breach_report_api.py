@@ -11,14 +11,15 @@ def seed_source(worker, *, enabled=True, purpose="public_breach_reporting"):
         """INSERT INTO source_registry (
             source_id,display_name,source_type,description,permission_status,enabled,
             supported_identifier_kinds_json,permitted_purposes_json,collection_method,
-            permission_basis,terms_url,retention_policy,attribution_template,
+            permission_basis,terms_url,source_url,retention_policy,attribution_template,
             last_reviewed_at,review_due_at,created_at,updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         ("test-public-report-source", "Example Publisher", "public",
          "Synthetic test-only public report feed", "approved", int(enabled), "[]",
          f'["{purpose}"]', "Approved RSS/Atom metadata-only adapter",
          "Synthetic test permission", "https://publisher.example.test/terms",
-         "Metadata only", "{publisher}", now.isoformat(), due, now.isoformat(), now.isoformat()),
+         "https://publisher.example.test/rss/breaches.xml", "Metadata only", "{publisher}",
+         now.isoformat(), due, now.isoformat(), now.isoformat()),
     )
 
 
