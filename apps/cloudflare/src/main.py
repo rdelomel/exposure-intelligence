@@ -1737,3 +1737,8 @@ class Default(ASGIEntrypoint):
         from source_discovery_campaign_api import run_due_campaigns
         discovery_result = await run_due_campaigns()
         print("Scheduled source discovery: " + json.dumps(discovery_result, separators=(",", ":")))
+        # Public breach-report polling has an independent global opt-in and also
+        # requires each source to have been explicitly approved and activated.
+        from public_breach_report_poller import run_due_public_breach_report_polls
+        report_result = await run_due_public_breach_report_polls()
+        print("Scheduled public breach-report polling: " + json.dumps(report_result, separators=(",", ":")))
