@@ -188,8 +188,8 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
         ).run()
 
     await db.prepare(
-        "UPDATE source_discovery_candidates SET review_status=?,promoted_candidate_id=? WHERE candidate_id=? AND review_status='pending'"
-    ).bind("promoted" if approved else ("rejected" if payload.decision == "rejected" else "pending"),
+        "UPDATE source_discovery_candidates SET channel_name=?,review_status=?,promoted_candidate_id=? WHERE candidate_id=? AND review_status='pending'"
+    ).bind(channel_name, "promoted" if approved else ("rejected" if payload.decision == "rejected" else "pending"),
            source_candidate_id, candidate_id).run()
     return {
         "candidate_id": candidate_id,
