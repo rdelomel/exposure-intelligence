@@ -14,7 +14,7 @@ def seed_source(worker, *, enabled=True, purpose="public_breach_reporting"):
             permission_basis,terms_url,retention_policy,attribution_template,
             last_reviewed_at,review_due_at,created_at,updated_at
         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        ("test-public-report-source", "Test breach report feed", "public",
+        ("test-public-report-source", "Example Publisher", "public",
          "Synthetic test-only public report feed", "approved", int(enabled), "[]",
          f'["{purpose}"]', "Approved RSS/Atom metadata-only adapter",
          "Synthetic test permission", "https://publisher.example.test/terms",
@@ -124,3 +124,15 @@ def test_report_ingestion_rejects_naive_dates_and_bad_references(worker):
 
 def test_report_intake_requires_its_own_token(worker):
     assert worker.client.get("/internal/v1/public-breach-reports").status_code == 503
+
+
+
+def test_report_ingestion_rejects_non_string_report_type(worker):
+    headers = auth(worker)
+    seed_source(worker)
+    response = worker.client.post(
+        "/internal/v1/public-breach-reports",
+        json={"source_id": "test-public-report-source", "records": [record(report_type=[])]},
+        headers=headers,
+    )
+    assert response.status_code == 422
