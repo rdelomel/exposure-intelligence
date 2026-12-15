@@ -7,7 +7,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from public_report_feed_ingest import (\n    collect, collect_incremental, fetch_feed, load_state, parse_feed, save_json_atomic,\n)
+from public_report_feed_ingest import (
+    collect, collect_incremental, fetch_feed, load_state, parse_feed, save_json_atomic,
+)
 
 
 FEED = {
