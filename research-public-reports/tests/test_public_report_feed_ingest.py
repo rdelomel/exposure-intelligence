@@ -7,7 +7,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from public_report_feed_ingest import collect, fetch_feed, parse_feed
+from public_report_feed_ingest import (
+    collect, collect_incremental, fetch_feed, load_state, parse_feed, save_json_atomic,
+)
 
 
 FEED = {
@@ -109,3 +111,78 @@ def test_fetch_rejects_ip_literal_and_onion_hosts_before_network_access():
         feed = {**FEED, "feed_url": url}
         with pytest.raises(ValueError):
             fetch_feed(feed, opener=NeverOpen())
+
+
+
+def _fake_opener(payload):
+    class FakeResponse:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, limit): return payload
+
+    class FakeOpener:
+        def open(self, request, timeout):
+            return FakeResponse()
+    return FakeOpener()
+
+
+def test_incremental_collection_marks_first_run_new_and_second_run_seen():
+    payload = b"""<rss><channel>
+      <item><title>New report</title><link>https://unit42.paloaltonetworks.com/new</link></item>
+      <item><title>Bad external link</title><link>https://evil.example/report</link></item>
+      <item><title>Missing link</title></item>
+    </channel></rss>"""
+    state = {"state_version": 1, "seen_urls": {}}
+
+    first, first_status, proposed = collect_incremental([FEED], state, _fake_opener(payload))
+    assert len(first) == 1
+    assert first_status == [{
+        "feed_id": "unit42", "status": "ok", "new": 1,
+        "already_seen": 0, "rejected": 2,
+    }]
+    assert state["seen_urls"] == {}  # collection itself never commits caller state
+
+    second, second_status, proposed_again = collect_incremental(
+        [FEED], proposed, _fake_opener(payload)
+    )
+    assert second == []
+    assert second_status == [{
+        "feed_id": "unit42", "status": "ok", "new": 0,
+        "already_seen": 1, "rejected": 2,
+    }]
+    assert proposed_again["seen_urls"] == proposed["seen_urls"]
+
+
+def test_state_round_trip_and_corrupt_state_fails_closed(tmp_path):
+    path = tmp_path / "state.json"
+    state = {"state_version": 1, "seen_urls": {
+        "https://unit42.paloaltonetworks.com/old": {
+            "first_seen_at": "2026-12-15T00:00:00+00:00", "feed_id": "unit42"
+        }
+    }}
+    save_json_atomic(path, state)
+    assert load_state(path) == state
+
+    path.write_text("{not-json", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="state_file_invalid"):
+        load_state(path)
+    assert path.read_text(encoding="utf-8") == "{not-json"
+
+
+def test_interrupted_collection_does_not_mutate_or_commit_state():
+    first_payload = b"""<rss><channel><item><title>First</title>
+      <link>https://unit42.paloaltonetworks.com/first</link></item></channel></rss>"""
+    state = {"state_version": 1, "seen_urls": {}}
+
+    class InterruptingOpener:
+        calls = 0
+        def open(self, request, timeout):
+            self.calls += 1
+            if self.calls == 1:
+                return _fake_opener(first_payload).open(request, timeout)
+            raise KeyboardInterrupt()
+
+    with pytest.raises(KeyboardInterrupt):
+        collect_incremental([FEED, FEED], state, InterruptingOpener())
+    assert state == {"state_version": 1, "seen_urls": {}}
