@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from hashlib import sha256
+import ipaddress
 import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -75,10 +76,20 @@ def canonical_public_url(value: str) -> str:
         raise ValueError("Only public HTTPS URLs without credentials are accepted")
     if host.endswith((".onion", ".localhost", ".local", ".internal", ".test")):
         raise ValueError("Non-public web destinations are not accepted by the web adapter")
-    if parsed.port not in (None, 443):
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid HTTPS port") from exc
+    if port not in (None, 443):
         raise ValueError("Non-standard HTTPS ports are not accepted")
-    if not re.fullmatch(r"[a-z0-9.-]+", host) or "." not in host:
-        raise ValueError("Invalid public hostname")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if not re.fullmatch(r"[a-z0-9.-]+", host) or "." not in host:
+            raise ValueError("Invalid public hostname")
+    else:
+        if not address.is_global:
+            raise ValueError("Private or non-global IP destinations are not accepted")
     path = parsed.path or "/"
     return urlunsplit(("https", host, path, "", ""))
 
