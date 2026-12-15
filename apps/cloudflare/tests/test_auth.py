@@ -234,3 +234,30 @@ def test_rate_limit_resets_expired_window_atomically(worker):
     ).fetchone()
     assert row["count"] == 1
     assert row["window_start"] > old
+
+def test_brevo_provider_sends_transactional_code_without_exposing_it(worker, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    worker.env.ENVIRONMENT = "production"
+    worker.env.DELIVERY_PROVIDER = "brevo"
+    worker.env.BREVO_API_KEY = "test-brevo-api-key"
+    worker.env.BREVO_SENDER_EMAIL = "security@example.com"
+    calls = []
+    async def fake_fetch(url, **kwargs):
+        calls.append((url, kwargs))
+        return SimpleNamespace(status=201)
+    monkeypatch.setattr(worker.main, "fetch", fake_fetch)
+    provider = worker.main.get_delivery_provider()
+    assert provider.can_deliver("email", "alice@example.com")
+    result = asyncio.run(provider.send_code("email", "alice@example.com", "123456", "login"))
+    assert result == {"provider": "brevo", "channel": "email", "expose_code": False}
+    assert calls[0][0] == "https://api.brevo.com/v3/smtp/email"
+    assert calls[0][1]["headers"]["api-key"] == "test-brevo-api-key"
+    assert "123456" in calls[0][1]["body"]
+
+def test_brevo_provider_fails_closed_without_credentials(worker):
+    worker.env.ENVIRONMENT = "production"
+    worker.env.DELIVERY_PROVIDER = "brevo"
+    provider = worker.main.get_delivery_provider()
+    assert not provider.can_deliver("email", "alice@example.com")
