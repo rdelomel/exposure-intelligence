@@ -4,7 +4,7 @@ import hashlib
 TOKEN = "public-advisory-test-token-" + ("x" * 40)
 
 
-def seed_public_source(worker, *, approved=True, enabled=True, purpose="public_advisory_monitoring"):
+def seed_public_source(worker, *, approved=True, enabled=None, purpose="public_advisory_monitoring"):
     now = datetime.now(timezone.utc)
     due = (now + timedelta(days=30)).isoformat()
     worker.db.conn.execute(
@@ -15,7 +15,8 @@ def seed_public_source(worker, *, approved=True, enabled=True, purpose="public_a
             attribution_template, last_reviewed_at, review_due_at, created_at, updated_at
         ) VALUES (?, ?, 'public', ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         ("test-advisory-source", "Test advisory source", "Synthetic test-only advisory feed",
-         "approved" if approved else "pending_review", 1 if enabled else 0,
+         "approved" if approved else "pending_review",
+         1 if approved and enabled is not False else 0,
          f'["{purpose}"]', "Synthetic test authority only",
          "Explicit synthetic test permission", "https://source.example.test/terms",
          "Metadata only", "{display_name}", now.isoformat(), due,
