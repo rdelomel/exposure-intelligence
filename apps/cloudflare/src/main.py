@@ -20,6 +20,8 @@ from exposure_review_api import router as exposure_review_router
 from source_discovery_api import router as source_discovery_router
 from source_discovery_campaign_api import router as source_discovery_campaign_router
 from public_advisory_api import router as public_advisory_router
+from source_governance_api import router as source_governance_router
+from public_breach_report_api import router as public_breach_report_router
 
 app = FastAPI(title="Exposure Intelligence", version="0.8.0")
 app.include_router(tor_research_router)
@@ -29,6 +31,8 @@ app.include_router(exposure_review_router)
 app.include_router(source_discovery_router)
 app.include_router(source_discovery_campaign_router)
 app.include_router(public_advisory_router)
+app.include_router(source_governance_router)
+app.include_router(public_breach_report_router)
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = RESULT_TTL
 STALE_JOB_AFTER = timedelta(hours=1)
