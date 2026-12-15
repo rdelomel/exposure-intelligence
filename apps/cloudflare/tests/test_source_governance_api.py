@@ -26,8 +26,8 @@ def seed_candidate(worker, category="public_disclosure", verification_status="re
          "unclear", "[]", "Candidate metadata only; rights require independent review.", now),
     )
     worker.db.conn.execute(
-        "UPDATE source_discovery_candidates SET verification_status=? WHERE candidate_id=?",
-        (verification_status, candidate_id),
+        "UPDATE source_discovery_candidates SET verification_status=?,verification_checked_at=? WHERE candidate_id=?",
+        (verification_status, now if verification_status == "reachable" else None, candidate_id),
     )
     return candidate_id
 
@@ -168,6 +168,23 @@ def test_approved_source_cannot_be_activated_after_review_expiry(worker):
 def test_candidate_must_be_verified_before_source_assessment(worker):
     auth = headers(worker)
     candidate_id = seed_candidate(worker, verification_status="not_checked")
+    response = worker.client.post(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/assess",
+        json=assessment(), headers=auth,
+    )
+    assert response.status_code == 423
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
+
+
+
+def test_stale_reachability_verification_must_be_refreshed(worker):
+    auth = headers(worker)
+    candidate_id = seed_candidate(worker)
+    stale = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    worker.db.conn.execute(
+        "UPDATE source_discovery_candidates SET verification_checked_at=? WHERE candidate_id=?",
+        (stale, candidate_id),
+    )
     response = worker.client.post(
         f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/assess",
         json=assessment(), headers=auth,
