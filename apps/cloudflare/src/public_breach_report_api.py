@@ -62,7 +62,7 @@ def _record(value: object) -> dict:
     reference = value["source_reference"]
     if not isinstance(reference, str) or not REFERENCE.fullmatch(reference):
         raise HTTPException(status_code=422, detail="Invalid opaque report reference")
-    if value["report_type"] not in REPORT_TYPES:
+    if not isinstance(value["report_type"], str) or value["report_type"] not in REPORT_TYPES:
         raise HTTPException(status_code=422, detail="Unsupported report_type")
     publisher, title = value["publisher"], value["title"]
     if not isinstance(publisher, str) or not 1 <= len(publisher.strip()) <= 200:
@@ -115,12 +115,19 @@ async def ingest_public_breach_reports(payload: dict, authorization: str | None 
     if any(item["source_id"] != source_id for item in clean):
         raise HTTPException(status_code=422, detail="Mixed source IDs are not allowed")
     try:
-        await require_approved_source(
+        source = await require_approved_source(
             worker_env.DB, source_id, purpose="public_breach_reporting",
             expected_source_types={"public"}, require_enabled=True,
         )
     except SourceNotApproved:
         raise HTTPException(status_code=423, detail="Source is not approved and enabled for public breach reporting")
+    approved_publishers = {str(source.get("display_name") or "").casefold(),
+                           str(source.get("operator_name") or "").casefold()}
+    for item in clean:
+        if item["feed_url"] != source.get("source_url"):
+            raise HTTPException(status_code=422, detail="feed_url does not match the approved source registry URL")
+        if item["publisher"].casefold() not in approved_publishers:
+            raise HTTPException(status_code=422, detail="publisher does not match the approved source registry")
     now = _now()
     inserted = 0
     for item in clean:
