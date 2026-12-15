@@ -234,6 +234,11 @@ async def activate_source(source_id: str, payload: dict,
     await db.prepare("UPDATE source_registry SET enabled=1,updated_at=? WHERE source_id=? AND enabled=0"
                      ).bind(now, source_id).run()
     await db.prepare(
+        """INSERT INTO public_breach_report_poll_state(source_id,next_poll_at,updated_at)
+           VALUES (?,?,?) ON CONFLICT(source_id) DO UPDATE SET
+           next_poll_at=excluded.next_poll_at,updated_at=excluded.updated_at"""
+    ).bind(source_id, now, now).run()
+    await db.prepare(
         """INSERT INTO source_review_events
            (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
             review_notes,reviewed_at,review_due_at)
