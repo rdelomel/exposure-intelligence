@@ -307,9 +307,13 @@ async def _openrouter_discover(campaign: str, categories: list[str], maximum: in
         response_metadata = _responses_diagnostic_metadata(research_data)
         # Emit short, independently searchable log records so Cloudflare Issues
         # does not truncate the item-level shape details in one large message.
-        output_items = response_metadata.pop("output_items", [])
+        output_items = response_metadata.get("output_items", [])
+        response_summary = {
+            key: value for key, value in response_metadata.items()
+            if key != "output_items"
+        }
         print("source discovery research response summary: " + json.dumps(
-            response_metadata, separators=(",", ":")
+            response_summary, separators=(",", ":")
         ))
         for index, item in enumerate(output_items):
             print("source discovery research response item: " + json.dumps(
