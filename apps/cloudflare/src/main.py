@@ -2075,7 +2075,12 @@ async def expire_results(db):
     await db.prepare(
         "DELETE FROM rate_limit_buckets WHERE window_start <= ?"
     ).bind((now - RATE_LIMIT_WINDOW).isoformat()).run()
-    # 2d. Audit events past retention (no identifiers stored; still time-bound).
+    # 2d. Synthetic HMAC index entries have a separate short retention period.
+    await db.prepare(
+        "DELETE FROM identity_exposure_index WHERE expires_at <= ?"
+    ).bind(now_s).run()
+
+    # 2e. Audit events past retention (no identifiers stored; still time-bound).
     await db.prepare(
         "DELETE FROM source_test_evidence WHERE expires_at <= ?"
     ).bind(now_s).run()
