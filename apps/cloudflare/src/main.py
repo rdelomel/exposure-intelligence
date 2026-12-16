@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import base64
 import hmac
 import json
 import re
@@ -23,6 +24,7 @@ from public_advisory_api import router as public_advisory_router
 from source_governance_api import router as source_governance_router
 from public_breach_report_api import router as public_breach_report_router
 from incident_investigation_api import router as incident_investigation_router
+from account_exposure_api import router as account_exposure_router
 import source_discovery_api as source_discovery_module
 import source_governance_api as source_governance_module
 import public_breach_report_api as public_breach_report_module
@@ -38,6 +40,7 @@ app.include_router(public_advisory_router)
 app.include_router(source_governance_router)
 app.include_router(public_breach_report_router)
 app.include_router(incident_investigation_router)
+app.include_router(account_exposure_router)
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = RESULT_TTL
 STALE_JOB_AFTER = timedelta(hours=1)
@@ -169,9 +172,13 @@ def normalise_identifier(kind: str, value: str) -> str:
             raise HTTPException(status_code=422, detail="Enter a valid email address")
     elif kind == "phone":
         digits = re.sub(r"\D", "", value)
-        if not 7 <= len(digits) <= 15:
+        if len(digits) == 10 and digits.startswith("0"):
+            digits = "61" + digits[1:]
+        elif len(digits) == 11 and digits.startswith("61"):
+            pass
+        elif not 7 <= len(digits) <= 15:
             raise HTTPException(status_code=422, detail="Enter a phone number with 7 to 15 digits")
-        value = ("+" if value.startswith("+") else "") + digits
+        value = "+" + digits
     elif kind == "username":
         value = value.casefold()
         if not re.fullmatch(r"[a-z0-9_.-]{1,64}", value):
@@ -335,6 +342,70 @@ class BrevoDeliveryProvider:
             raise HTTPException(status_code=503, detail="Verification email could not be delivered")
         return {"provider": self.name, "channel": "email", "expose_code": False}
 
+class TwilioDeliveryProvider:
+    """Optional SMS delivery through Twilio's fixed HTTPS Messages endpoint."""
+    name = "twilio"
+    endpoint = "https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+
+    def __init__(self):
+        self.account_sid = str(getattr(worker_env, "TWILIO_ACCOUNT_SID", "") or "").strip()
+        self.auth_token = str(getattr(worker_env, "TWILIO_AUTH_TOKEN", "") or "").strip()
+        self.from_number = str(getattr(worker_env, "TWILIO_FROM_NUMBER", "") or "").strip()
+
+    def can_deliver(self, channel: str, address: str) -> bool:
+        return bool(
+            channel == "phone" and self.account_sid and self.auth_token and self.from_number
+            and re.fullmatch(r"\+[1-9][0-9]{7,14}", address)
+        )
+
+    async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
+        if not self.can_deliver(channel, address):
+            raise HTTPException(status_code=503, detail="SMS verification delivery is not configured")
+        from urllib.parse import urlencode
+        auth = base64.b64encode(f"{self.account_sid}:{self.auth_token}".encode()).decode()
+        body = urlencode({
+            "From": self.from_number,
+            "To": address,
+            "Body": f"Your Exposure Intelligence verification code is {code}. It expires in 10 minutes. Do not share this code.",
+        })
+        try:
+            response = await fetch(
+                self.endpoint.format(sid=self.account_sid), method="POST",
+                headers={"Authorization": f"Basic {auth}", "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+                body=body, cache="no-store", redirect="manual",
+            )
+        except Exception:
+            raise HTTPException(status_code=503, detail="Verification SMS could not be delivered") from None
+        if int(response.status) < 200 or int(response.status) >= 300:
+            raise HTTPException(status_code=503, detail="Verification SMS could not be delivered")
+        return {"provider": self.name, "channel": "phone", "expose_code": False}
+
+
+class MultiChannelDeliveryProvider:
+    """Select email and SMS delivery independently; unavailable channels fail closed."""
+    name = "multi"
+
+    def __init__(self):
+        self.dev = DevDeliveryProvider()
+        self.email = BrevoDeliveryProvider()
+        self.sms = TwilioDeliveryProvider()
+
+    def _for(self, channel: str):
+        if dev_codes_allowed():
+            return self.dev
+        if channel == "email":
+            return self.email
+        if channel == "phone":
+            return self.sms
+        return NullDeliveryProvider()
+
+    def can_deliver(self, channel: str, address: str) -> bool:
+        return self._for(channel).can_deliver(channel, address)
+
+    async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
+        return await self._for(channel).send_code(channel, address, code, purpose)
+
+
 class NullDeliveryProvider:
     """Fail-closed provider: never delivers. Used when no real provider is configured
     outside development, or when DELIVERY_PROVIDER is unset/unknown in production."""
@@ -364,6 +435,12 @@ def get_delivery_provider() -> DeliveryProvider:
         return DevDeliveryProvider()
     if choice == "brevo":
         return BrevoDeliveryProvider()
+    if choice == "twilio":
+        return TwilioDeliveryProvider()
+    if choice == "multi":
+        return MultiChannelDeliveryProvider()
+    if not choice:
+        return MultiChannelDeliveryProvider()
     return NullDeliveryProvider()
 
 
@@ -959,6 +1036,16 @@ async def test_webz_connector(
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
 
     db = d1()
+    owned = await db.prepare(
+        """SELECT i.id FROM identity_identifiers i
+           JOIN identity_profiles p ON p.id = i.profile_id
+           WHERE p.account_id = ? AND p.status = 'active'
+             AND i.identifier_kind = 'email' AND i.identifier_fingerprint = ?
+             AND i.ownership_status = 'verified' LIMIT 1"""
+    ).bind(session["account_id"], fingerprint("email", value, hmac_secret)).first()
+    if not owned:
+        raise HTTPException(status_code=403, detail="Verify control of this email on your own identity profile before running a provider diagnostic")
+
     account_key = _keyed(
         hmac_secret, "exposure-intelligence:ratelimit-account:webz-test:v1",
         session["account_id"]
@@ -1304,6 +1391,30 @@ async def create_investigation(
     if not normalised:
         raise HTTPException(status_code=422, detail="At least one unique identifier is required")
 
+    synthetic_only = (
+        str(getattr(worker_env, "ENVIRONMENT", "")).lower() == "development"
+        and str(getattr(worker_env, "ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS", "")).lower() == "true"
+        and all(
+            (item["kind"] == "email" and item["value"].endswith(".test"))
+            or (item["kind"] == "phone" and re.sub(r"\\D", "", item["value"]) == "61400000000")
+            or (item["kind"] == "username" and item["value"] == "alice-demo")
+            for item in normalised
+        )
+    )
+    if not synthetic_only:
+        for item in normalised:
+            if item["kind"] not in {"email", "phone"}:
+                raise HTTPException(status_code=422, detail="Only verified email and phone identifiers can be checked")
+            verified = await db.prepare(
+                """SELECT i.id FROM identity_identifiers i
+                   JOIN identity_profiles p ON p.id = i.profile_id
+                   WHERE p.account_id = ? AND p.status = 'active'
+                     AND i.identifier_kind = ? AND i.identifier_fingerprint = ?
+                     AND i.ownership_status = 'verified' LIMIT 1"""
+            ).bind(session["account_id"], item["kind"], fingerprint(item["kind"], item["value"], secret)).first()
+            if not verified:
+                raise HTTPException(status_code=403, detail="Only identifiers verified on your own identity profile can be checked")
+
     investigation_id = str(uuid4())
     created_at = now_iso()
     expires = (datetime.now(timezone.utc) + RESULT_TTL).isoformat()
@@ -1480,6 +1591,8 @@ async def create_identity_profile(
         raise HTTPException(status_code=429, detail="Profile creation limit reached; try again later")
     normalised, seen = [], set()
     for item in payload.identifiers:
+        if item.kind not in {"email", "phone"}:
+            raise HTTPException(status_code=422, detail="Only email and phone identifiers can be added to a verified identity profile")
         value = normalise_identifier(item.kind, item.value)
         key = (item.kind, value)
         if key in seen:
@@ -1499,9 +1612,9 @@ async def create_identity_profile(
         identifier_id = str(uuid4())
         statements.append(db.prepare(
             """INSERT INTO identity_identifiers
-               (id, profile_id, identifier_kind, identifier_fingerprint,
+               (id, profile_id, identifier_kind, identifier_fingerprint, fingerprint_key_version,
                 ownership_status, association_basis, created_at)
-               VALUES (?, ?, ?, ?, 'unverified', 'user_asserted_grouping', ?)"""
+               VALUES (?, ?, ?, ?, 'legacy-v1', 'unverified', 'user_asserted_grouping', ?)"""
         ).bind(identifier_id, profile_id, item["kind"], item["fingerprint"], created_at))
         response_identifiers.append({
             "id": identifier_id, "kind": item["kind"],
@@ -1613,7 +1726,7 @@ async def create_verification_challenge(
     db = d1()
     await get_owned_profile(db, profile_id, session["account_id"])
     identifier = await db.prepare(
-        """SELECT id, identifier_kind, identifier_fingerprint, ownership_status
+        """SELECT id, identifier_kind, identifier_fingerprint, fingerprint_key_version, ownership_status
            FROM identity_identifiers WHERE id = ? AND profile_id = ?"""
     ).bind(identifier_id, profile_id).first()
     if not identifier:
