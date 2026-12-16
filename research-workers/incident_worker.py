@@ -220,12 +220,12 @@ def _load_telegram_offset() -> int:
 
 def _save_telegram_offset(offset: int) -> None:
     path = _telegram_state_path()
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     temporary = path + ".tmp"
     try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(temporary, "w", encoding="utf-8") as handle:
             json.dump({"next_offset": offset}, handle)
-            handle.write("\\n")
+            handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
