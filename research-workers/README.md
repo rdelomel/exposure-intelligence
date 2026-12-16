@@ -20,7 +20,7 @@ them in logs. Run `python incident_worker.py --once` from this directory.
 | Channel | Current behaviour | Important limitation |
 |---|---|---|
 | Open web | Fetches approved RSS/Atom feeds; matches item titles; submits same-origin metadata | Feed must be approved and activated for `incident_research` |
-| Public Telegram | Checks the public `t.me/s/<handle>` preview endpoint; does not read message bodies | No incident observations are emitted until a separately approved provider supplies post-level metadata |
+| Public Telegram | Uses the official Telegram Bot API to receive new `channel_post` updates from approved public channels where the bot has been added as an administrator; matches text transiently and stores only permalink metadata | Does not search historical posts; requires `EI_TELEGRAM_BOT_TOKEN` and bot admin access to each approved public channel |
 | Deep web | Fetches the exact approved HTTPS source URL and inspects document title metadata only | No login bypass, crawling beyond the registered URL, or private content |
 | Dark web | NAS host bridge claims incident tasks, revalidates the approved Tor target catalogue, and invokes the isolated Tor collector | Requires both separate service tokens, current source/target approval, and the Tor kill switch to be off; never use clearnet fallback |
 
@@ -45,9 +45,13 @@ docker compose -f research-workers/docker-compose.yml up -d --build
 ```
 
 This starts separate continuously polling open-web, Telegram and deep-web processes.
-The Telegram process deliberately marks tasks failed with
-`telegram_post_metadata_provider_not_configured` until an approved post-metadata
-provider is implemented. It does not falsely report a completed investigation.
+The Telegram process requires `EI_TELEGRAM_BOT_TOKEN` and uses the official Bot API
+`getUpdates` endpoint for `channel_post` and `edited_channel_post` only. Add the bot as
+an administrator to each approved public channel. It sees new channel posts only (not
+historical channel archives), matches post text transiently in memory, and stores only
+a canonical public permalink plus a generic metadata title. The post text is never
+persisted or logged. The Telegram update offset is stored in the dedicated Compose
+volume. Private groups, member lists, attachments and credentials are excluded.
 
 Before production use, enforce outbound network policy at the host/firewall or an
 egress proxy: allow only the Cloudflare control-plane hostname and currently approved
