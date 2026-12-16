@@ -1,0 +1,37 @@
+# Candidate incident-research aggregator sources.
+# This file is a review catalogue only. It is NOT auto-imported or polled.
+# Register each source through the admin governance workflow, record the
+# source's actual terms/licence and commercial-use position, then separately
+# activate it for incident_research. Public API access is not itself a licence.
+
+[[sources]]
+source_id = "ransomware-live"
+publisher = "Ransomware.live"
+adapter = "ransomware_live_v2"
+source_url = "https://api.ransomware.live/v2/recentvictims"
+source_type = "community"
+source_family = "ransomware_dls"
+record_type = "unverified_ransomware_claim"
+permission_status = "pending"
+enabled = false
+collection_mode = "metadata_only"
+data_fields = ["victim", "group", "country", "discovered"]
+excluded_fields = ["descriptions", "screenshots", "victim_websites", "press_links", "infostealer_data", "ransom_notes", "iocs", "files"]
+permission_basis = "Public unauthenticated API endpoint identified; reuse, attribution, commercial-use and retention terms must be reviewed before approval."
+terms_url = "https://www.ransomware.live/"
+
+[[sources]]
+source_id = "ransomwatch-historical"
+publisher = "Ransomwatch (joshhighet/ransomwatch)"
+adapter = "historical_json_archive"
+source_url = "https://raw.githubusercontent.com/joshhighet/ransomwatch/main/posts.json"
+source_type = "community"
+source_family = "ransomware_dls"
+record_type = "historical_unverified_ransomware_claim"
+permission_status = "pending"
+enabled = false
+collection_mode = "historical_reference_only"
+last_known_collection_date = "2025-06-17"
+repository_status = "archived_2026-03-03"
+permission_basis = "Public historical archive; verify Unlicense terms, attribution and commercial reuse before any import. Not a live monitoring feed."
+terms_url = "https://github.com/joshhighet/ransomwatch/blob/main/LICENSE"
