@@ -1,4 +1,4 @@
-"""Static checks for the Aussie Data Watch public UI.
+"""Static checks for the Aussie Breach Watch public UI.
 
 The page is a single static file; these tests guard the brand, the
 plain-English identification flow, and the element IDs / API endpoints
@@ -10,14 +10,17 @@ from pathlib import Path
 PUBLIC = Path(__file__).resolve().parents[1] / "public"
 INDEX = (PUBLIC / "index.html").read_text(encoding="utf-8")
 ADMIN = (PUBLIC / "admin.html").read_text(encoding="utf-8")
+PRIVACY = (PUBLIC / "privacy.html").read_text(encoding="utf-8")
+TERMS = (PUBLIC / "terms.html").read_text(encoding="utf-8")
+FAQ = (PUBLIC / "faq.html").read_text(encoding="utf-8")
 
 
 def test_brand_and_logo_present():
-    assert "Aussie Data Watch" in INDEX
+    assert "Aussie Breach Watch" in INDEX
     assert "Know where your data surfaced" in INDEX
     assert "/assets/aussie-data-watch-logo.svg" in INDEX
     assert (PUBLIC / "assets" / "aussie-data-watch-logo.svg").exists()
-    assert "Aussie Data Watch" in ADMIN
+    assert "Aussie Breach Watch" in ADMIN
 
 
 def test_identification_flow_explained_in_plain_english():
@@ -39,7 +42,7 @@ def test_dev_and_privacy_warnings_preserved():
         "raw identifiers are never stored",
         "HMAC fingerprints",
         "metadata only",
-        "real addresses do not receive a code",
+        "standard checks still use fictional test details",
     ):
         assert phrase.lower() in INDEX.lower(), phrase
 
@@ -60,3 +63,54 @@ def test_script_contract_ids_and_endpoints_preserved():
         "/v1/sources/webz/test",
     ):
         assert endpoint in INDEX, endpoint
+
+
+def test_footer_and_legal_links_on_all_pages():
+    for page in (INDEX, ADMIN, PRIVACY, TERMS, FAQ):
+        for href in ("/privacy.html", "/terms.html", "/faq.html"):
+            assert f'href="{href}"' in page, href
+        assert "Aussie Breach Watch" in page
+        assert "Know where your data surfaced" in page
+        assert "Made in Australia" in page
+        assert "support email to be confirmed" in page.lower()
+        assert "© 2026 Aussie Breach Watch" in page
+
+
+def test_legal_pages_plain_english_and_accurate():
+    for page in (PRIVACY, TERMS, FAQ):
+        assert "Last updated: 16 December 2026" in page
+        assert "/assets/site.css" in page
+        assert "fictional" in page.lower()
+    for phrase in ("never store the raw", "HMAC fingerprints", "metadata only",
+                   "four hours", "Brevo", "Australian Privacy Act",
+                   "not legal advice", "do not sell"):
+        assert phrase.lower() in PRIVACY.lower(), phrase
+    for phrase in ("no match", "not</strong> a guarantee", "clear permission",
+                   "Australian Consumer Law"):
+        assert phrase.lower() in TERMS.lower(), phrase
+    for question in ("What is a data breach?", "Is it free?",
+                     "Do I need a password?", "Why do you need a code",
+                     "What do you store", "Can I check my family?",
+                     "How do I stop or delete"):
+        assert question in FAQ, question
+
+
+def test_grandma_friendly_auth_and_targets():
+    for phrase in (
+        'autocomplete="email"',
+        'autocomplete="one-time-code"',
+        'inputmode="numeric"',
+        'id="code-panel"',
+        'id="code-sent-to"',
+        'id="resend-code"',
+        'id="change-email"',
+        'id="login-error"',
+        "Spam</strong>, <strong>Junk</strong> or <strong>Promotions",
+        "Never share the code",
+        "30 minutes idle, up to 8 hours",
+        "font: 18px/1.6",
+        "min-height: 58px",
+        "min-height: 64px",
+    ):
+        assert phrase in INDEX, phrase
+    assert 'value="alice@example.test"' not in INDEX

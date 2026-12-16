@@ -323,8 +323,8 @@ class BrevoDeliveryProvider:
     async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
         if not self.can_deliver(channel, address):
             raise HTTPException(status_code=503, detail="Transactional email delivery is not configured")
-        subject = "Your Exposure Intelligence sign-in code" if purpose == "login" else "Your Exposure Intelligence verification code"
-        payload = {"sender": {"name": self.sender_name, "email": self.sender_email}, "to": [{"email": address}], "subject": subject, "textContent": f"Your Exposure Intelligence verification code is {code}. It expires in 10 minutes. If you did not request this code, ignore this email."}
+        subject = "Your Aussie Breach Watch sign-in code" if purpose == "login" else "Your Aussie Breach Watch verification code"
+        payload = {"sender": {"name": self.sender_name, "email": self.sender_email}, "to": [{"email": address}], "subject": subject, "textContent": f"Your Aussie Breach Watch code is {code}.\n\nType it into the Aussie Breach Watch website to sign in. It expires in 10 minutes and can be used once.\n\nNever share this code. We will never phone and ask for it. If you did not request it, ignore this email."}
         try:
             response = await fetch(self.endpoint, method="POST", headers={"accept": "application/json", "api-key": self.api_key, "content-type": "application/json"}, body=json.dumps(payload))
         except Exception:

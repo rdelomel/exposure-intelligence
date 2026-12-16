@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <meta name="color-scheme" content="light">
-  <meta name="description" content="Aussie Data Watch — know where your data surfaced. Privacy-first Australian breach exposure checks.">
-  <title>Aussie Data Watch · Know where your data surfaced</title>
+  <meta name="description" content="Aussie Breach Watch — know where your data surfaced. Privacy-first Australian breach exposure checks.">
+  <title>Aussie Breach Watch · Know where your data surfaced</title>
   <style>
     :root {
       color-scheme: light;
-      font: 16px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font: 18px/1.6 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       --teal: #075e6b;
       --teal-dark: #04434d;
       --teal-soft: #e3f2f1;
@@ -20,7 +20,7 @@
       --lavender-soft: #efecfb;
       --cream: #fffaf0;
       --ink: #17303a;
-      --muted: #55707c;
+      --muted: #3d5864;
       --border: #d7e4e2;
       --danger: #b3261e;
       --danger-soft: #fdecea;
@@ -51,29 +51,29 @@
     .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); }
     .brand img { width: 52px; height: 52px; object-fit: cover; object-position: 50% 22%; border-radius: 14px; border: 1px solid var(--border); background: #fff; }
     .brand-name { display: block; font-weight: 850; font-size: 17px; letter-spacing: -.01em; color: var(--teal-dark); }
-    .brand-tag { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+    .brand-tag { display: block; font-size: 14px; color: var(--muted); font-weight: 600; }
     .environment {
       display: inline-flex; align-items: center; gap: 8px;
       padding: 7px 12px; border-radius: 999px;
       border: 1px solid #ecd9a8; background: var(--gold-soft);
-      color: #7a5410; font-size: 12px; font-weight: 750; white-space: nowrap;
+      color: #6b4a0d; font-size: 14px; font-weight: 750; white-space: nowrap;
     }
     .environment::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
     main { width: min(1080px, 100%); margin: 0 auto; padding: 34px 20px 64px; }
     .hero { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, .8fr); gap: 28px; align-items: center; margin-bottom: 26px; }
-    .eyebrow { margin: 0 0 8px; color: var(--teal); font-size: 12px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; }
+    .eyebrow { margin: 0 0 8px; color: var(--teal); font-size: 14px; font-weight: 850; letter-spacing: .14em; text-transform: uppercase; }
     h1 { margin: 0; font-size: clamp(32px, 5vw, 48px); line-height: 1.08; letter-spacing: -.03em; color: var(--teal-dark); }
     h1 .accent { color: var(--gold); }
-    .hero-copy { margin: 14px 0 0; max-width: 620px; font-size: 17px; color: #33525e; }
+    .hero-copy { margin: 14px 0 0; max-width: 640px; font-size: 20px; color: #33525e; }
     .hero-promises { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
-    .hero-promises li { padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid var(--border); font-size: 13px; font-weight: 700; color: var(--teal-dark); }
+    .hero-promises li { padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid var(--border); font-size: 16px; font-weight: 700; color: var(--teal-dark); }
     .hero-logo { background: #fff; border: 1px solid var(--border); border-radius: 24px; box-shadow: var(--shadow); padding: 14px; }
     .hero-logo img { display: block; width: 100%; height: auto; border-radius: 14px; }
     .dev-banner {
       display: flex; gap: 12px; align-items: flex-start;
       margin: 0 0 22px; padding: 14px 18px;
       border: 1px solid #ecd9a8; border-radius: var(--radius);
-      background: var(--gold-soft); color: #5f430c; font-size: 14px;
+      background: var(--gold-soft); color: #543d0a; font-size: 17px;
     }
     .dev-banner strong { color: #7a5410; }
     .stepper { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0 0 22px; padding: 0; list-style: none; }
@@ -85,12 +85,12 @@
     }
     .stepper .num {
       flex: 0 0 auto; display: grid; place-items: center;
-      width: 30px; height: 30px; border-radius: 50%;
+      width: 38px; height: 38px; border-radius: 50%;
       background: var(--lavender-soft); color: var(--lavender);
       font-weight: 850; font-size: 14px;
     }
-    .stepper strong { display: block; color: var(--ink); font-size: 14px; }
-    .stepper span { font-size: 13px; }
+    .stepper strong { display: block; color: var(--ink); font-size: 18px; }
+    .stepper span { font-size: 16px; }
     .stepper li.current { border-color: var(--teal); background: var(--teal-soft); }
     .stepper li.current .num { background: var(--teal); color: #fff; }
     .stepper li.done { border-color: #bfe0cf; background: var(--ok-soft); }
@@ -103,31 +103,31 @@
     .card-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 8px; }
     .card-head .num {
       flex: 0 0 auto; display: grid; place-items: center;
-      width: 34px; height: 34px; border-radius: 50%;
+      width: 42px; height: 42px; border-radius: 50%;
       background: var(--teal); color: #fff; font-weight: 850;
     }
-    h2 { margin: 2px 0 4px; font-size: 22px; letter-spacing: -.02em; color: var(--teal-dark); }
+    h2 { margin: 2px 0 4px; font-size: 27px; letter-spacing: -.02em; color: var(--teal-dark); }
     h3 { color: var(--teal-dark); }
-    .card-sub { margin: 0; color: var(--muted); font-size: 15px; }
+    .card-sub { margin: 0; color: var(--muted); font-size: 18px; }
     .explain {
       margin: 14px 0; padding: 14px 16px; border-radius: 14px;
-      background: var(--lavender-soft); color: #3d3670; font-size: 14px;
+      background: var(--lavender-soft); color: #332d63; font-size: 17px;
     }
     .explain strong { color: #2e2860; }
-    label { display: block; margin: 16px 0 6px; font-size: 13px; font-weight: 800; color: var(--teal-dark); letter-spacing: .01em; }
-    .field-help { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+    label { display: block; margin: 20px 0 8px; font-size: 17px; font-weight: 800; color: var(--teal-dark); letter-spacing: .01em; }
+    .field-help { margin: 8px 0 0; font-size: 16px; color: var(--muted); }
     input, select, button { font: inherit; }
     input, select {
-      width: 100%; min-height: 48px; padding: 11px 14px;
+      width: 100%; min-height: 58px; padding: 14px 16px; font-size: 18px;
       border: 1.5px solid var(--border); border-radius: 12px;
       background: var(--cream); color: var(--ink); outline: none;
     }
     input::placeholder { color: #8aa3ac; }
     input:focus, select:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(7, 94, 107, .15); background: #fff; }
     button {
-      min-height: 48px; padding: 11px 20px; border-radius: 12px;
+      min-height: 58px; padding: 14px 24px; border-radius: 12px;
       border: 1.5px solid transparent; cursor: pointer;
-      font-weight: 800; font-size: 15px;
+      font-weight: 800; font-size: 18px;
       transition: filter .15s ease, transform .15s ease, background .15s ease;
     }
     button:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-1px); }
@@ -136,16 +136,16 @@
     .primary { background: linear-gradient(135deg, #0a7284, var(--teal)); color: #fff; box-shadow: 0 8px 20px rgba(7,94,107,.22); }
     .secondary { background: #fff; border-color: var(--border); color: var(--teal-dark); }
     .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-    .actions .primary { flex: 1 1 220px; }
+    .actions .primary { flex: 1 1 260px; min-height: 64px; font-size: 20px; }
     .actions .secondary { flex: 0 1 auto; }
     #session-state {
       display: inline-block; padding: 3px 11px; border-radius: 999px;
       background: var(--lavender-soft); color: #4a4090;
-      font-size: 12px; font-weight: 800; vertical-align: middle; margin-left: 8px;
+      font-size: 15px; font-weight: 800; vertical-align: middle; margin-left: 8px;
     }
     .kind-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin: 16px 0 4px; }
-    .kind-grid div { padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--cream); font-size: 13px; color: #33525e; }
-    .kind-grid strong { display: block; color: var(--teal-dark); font-size: 14px; margin-bottom: 2px; }
+    .kind-grid div { padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--cream); font-size: 16px; color: #2d4a55; }
+    .kind-grid strong { display: block; color: var(--teal-dark); font-size: 18px; margin-bottom: 2px; }
     .identifier-row {
       display: grid; grid-template-columns: minmax(150px, .7fr) minmax(0, 2fr) auto;
       gap: 12px; align-items: start;
@@ -154,9 +154,9 @@
       background: linear-gradient(180deg, #fff, var(--cream));
     }
     .identifier-row label { margin-top: 0; }
-    .row-help { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+    .row-help { margin: 8px 0 0; font-size: 16px; color: var(--muted); }
     .remove {
-      width: 48px; min-width: 48px; padding: 8px; margin-top: 25px;
+      width: 58px; min-width: 58px; min-height: 58px; padding: 8px; margin-top: 25px;
       background: #fff; border-color: var(--border); color: var(--danger);
       font-size: 20px; line-height: 1;
     }
@@ -164,10 +164,10 @@
     .honest-note {
       margin: 16px 0 0; padding: 14px 16px; border-radius: 14px;
       background: var(--gold-soft); border: 1px solid #ecd9a8;
-      color: #5f430c; font-size: 14px;
+      color: #543d0a; font-size: 17px;
     }
     .muted { color: var(--muted); }
-    .meta { font-size: 13px; overflow-wrap: anywhere; }
+    .meta { font-size: 16px; overflow-wrap: anywhere; }
     .status { margin: 0 0 20px; padding: clamp(20px, 3.5vw, 30px); background: #fff; border: 1px solid var(--border); border-radius: 22px; box-shadow: var(--shadow); }
     .status[hidden] { display: none; }
     .status h2 { margin-top: 0; }
@@ -176,7 +176,7 @@
     .finding h3.plain { text-transform: none; }
     .finding p { margin: 7px 0; }
     .finding ul { margin: .5rem 0; padding-left: 1.25rem; }
-    .pill { display: inline-block; padding: 3px 11px; border-radius: 999px; background: var(--teal-soft); color: var(--teal-dark); font-size: 12px; font-weight: 800; }
+    .pill { display: inline-block; padding: 3px 11px; border-radius: 999px; background: var(--teal-soft); color: var(--teal-dark); font-size: 15px; font-weight: 800; }
     .error { color: var(--danger); font-weight: 650; }
     #webz-output { margin-top: 14px; }
     #webz-output pre { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--cream); font-size: 12px; }
@@ -184,14 +184,36 @@
     details.diagnostic > summary {
       cursor: pointer; padding: 14px 18px; border-radius: 14px;
       background: #fff; border: 1px dashed var(--border);
-      color: var(--muted); font-weight: 750; font-size: 14px;
+      color: var(--muted); font-weight: 750; font-size: 17px; min-height: 56px;
     }
     details.diagnostic .card { margin-top: 12px; }
-    footer { margin-top: 30px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+    footer { margin-top: 30px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 16px; }
     footer .promises { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 0 0 16px; padding: 0; list-style: none; }
     footer .promises li { padding: 14px 16px; background: #fff; border: 1px solid var(--border); border-radius: 14px; }
     footer .promises strong { display: block; color: var(--teal-dark); margin-bottom: 2px; }
     a { color: var(--teal); }
+
+    .topnav { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+    .topnav a { display:inline-flex; align-items:center; min-height:48px; padding:10px 14px; border-radius:999px; font-weight:800; text-decoration:none; color:var(--teal-dark); }
+    .topnav a:hover { background:var(--teal-soft); }
+    .hero-cta { display:inline-flex; align-items:center; justify-content:center; min-height:64px; margin-top:20px; padding:14px 28px; border-radius:14px; background:linear-gradient(135deg,#0a7284,var(--teal)); color:#fff; font-size:20px; font-weight:850; text-decoration:none; box-shadow:0 8px 20px rgba(7,94,107,.22); }
+    .code-panel { margin-top:22px; padding:20px; border:2px solid var(--teal); border-radius:16px; background:var(--teal-soft); }
+    .code-panel[hidden] { display:none; }
+    #login-code { font-size:32px; letter-spacing:.28em; text-align:center; font-weight:850; min-height:72px; background:#fff; }
+    .sent-to { font-size:18px; margin:0 0 6px; }
+    .inline-error { margin:14px 0 0; padding:14px 16px; border-radius:12px; background:var(--danger-soft); color:#7c1d18; font-weight:700; }
+    .inline-error[hidden] { display:none; }
+    .help-links { font-size:17px; }
+    .site-footer { margin-top:44px; padding:28px; border-radius:22px; background:var(--teal-dark); color:#e8f3f2; }
+    .site-footer a { color:#fff; font-weight:800; }
+    .footer-grid { display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:24px; }
+    .footer-brand { display:flex; gap:14px; align-items:center; }
+    .footer-brand img { width:64px; height:64px; object-fit:cover; object-position:50% 22%; border-radius:14px; background:#fff; }
+    .footer-links { list-style:none; margin:0; padding:0; }
+    .footer-links li { margin:0 0 6px; }
+    .footer-links a { display:inline-flex; align-items:center; min-height:48px; padding:6px 4px; }
+    .footer-legal { margin-top:22px; padding-top:18px; border-top:1px solid rgba(255,255,255,.25); font-size:15px; color:#cfe3e1; }
+    @media (max-width: 760px) { .footer-grid { grid-template-columns:1fr; } .topnav { display:none; } }
     @media (max-width: 760px) {
       .hero { grid-template-columns: 1fr; }
       .hero-logo { max-width: 340px; }
@@ -208,10 +230,11 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#overview" aria-label="Aussie Data Watch home">
+    <a class="brand" href="#overview" aria-label="Aussie Breach Watch home">
       <img src="/assets/aussie-data-watch-logo.svg" alt="" width="52" height="52">
-      <span><span class="brand-name">Aussie Data Watch</span><span class="brand-tag">Know where your data surfaced</span></span>
+      <span><span class="brand-name">Aussie Breach Watch</span><span class="brand-tag">Know where your data surfaced</span></span>
     </a>
+    <nav class="topnav" aria-label="Help and legal"><a href="/faq.html">Help &amp; FAQ</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
     <span class="environment">Development build</span>
   </header>
   <main>
@@ -219,15 +242,17 @@
       <div>
         <p class="eyebrow">Australian breach exposure checks</p>
         <h1>Has your data surfaced somewhere it <span class="accent">shouldn’t</span>?</h1>
-        <p class="hero-copy">Aussie Data Watch checks whether details like your email, phone or username have appeared in known data breaches — then explains, in plain English, what it means and what to do next.</p>
+        <p class="hero-copy">Aussie Breach Watch checks whether details like your email, phone or username have appeared in known data breaches — then explains, in plain English, what it means and what to do next.</p>
         <ul class="hero-promises">
           <li>Free for Australians</li>
           <li>Raw identifiers never stored</li>
           <li>Metadata only, never stolen values</li>
         </ul>
+        <a class="hero-cta" href="#session">Start my free check</a>
+        <p class="field-help">No password to invent or remember. We email you a short code instead.</p>
       </div>
       <div class="hero-logo">
-        <img src="/assets/aussie-data-watch-logo.svg" alt="Aussie Data Watch logo: a cute quokka with a magnifying glass. Know where your data surfaced.">
+        <img src="/assets/aussie-data-watch-logo.svg" alt="Aussie Breach Watch logo: a cute quokka with a magnifying glass. Know where your data surfaced.">
       </div>
     </section>
 
@@ -247,20 +272,29 @@
           <p class="card-sub">No password. We send a 6-digit code to your email; typing it back proves you control that inbox. That’s the only identity claim sign-in makes — it doesn’t prove who you are in the real world, and we don’t pretend otherwise.</p>
         </div>
       </div>
-      <form id="login">
+      <form id="login" novalidate>
         <label for="login-email">Your email address</label>
-        <input id="login-email" type="email" autocomplete="username" value="alice@example.test" required aria-describedby="login-email-help">
-        <p class="field-help" id="login-email-help">Development build: use a fictional <strong>.test</strong> address (like the one filled in). Codes for .test addresses are returned by the API and filled in for you; real addresses do not receive a code.</p>
+        <input id="login-email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required aria-describedby="login-email-help">
+        <p class="field-help" id="login-email-help">Type the email you check most often. We’ll send a 6-digit code there — no password needed. In this development build, standard checks still use fictional test details, so a “no match” is not a real-world result yet.</p>
         <div class="actions">
           <button id="send-code" class="primary" type="submit">Email me a code</button>
           <button id="logout" class="secondary" type="button">Log out</button>
         </div>
-        <label for="login-code">6-digit code</label>
-        <input id="login-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="e.g. 123456" aria-describedby="login-code-help">
-        <p class="field-help" id="login-code-help">Enter the code from your email (in development it appears here automatically). Codes are single-use.</p>
-        <div class="actions">
-          <button id="verify-code" class="primary" type="button">Verify code and sign in</button>
+        <p id="login-error" class="inline-error" role="alert" hidden></p>
+        <div id="code-panel" class="code-panel" hidden>
+          <p class="sent-to" id="code-sent-to" role="status"></p>
+          <p class="field-help">Open that email and type the 6 numbers below. The code lasts 10 minutes and can be used once. Can’t see it? Wait a minute, then check <strong>Spam</strong>, <strong>Junk</strong> or <strong>Promotions</strong>. Never share the code with anyone — we will never phone and ask for it.</p>
+          <label for="login-code">6-digit code from your email</label>
+          <input id="login-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" aria-describedby="login-code-help">
+          <p class="field-help" id="login-code-help">You can paste the code. Spaces are fine — we’ll tidy them up.</p>
+          <div class="actions">
+            <button id="verify-code" class="primary" type="button">Sign me in</button>
+            <button id="resend-code" class="secondary" type="button" disabled>Send a new code</button>
+            <button id="change-email" class="secondary" type="button">Use a different email</button>
+          </div>
+          <p class="field-help" id="resend-help" role="status"></p>
         </div>
+        <p class="field-help">After sign-in, this browser stays signed in while you use it (about 30 minutes idle, up to 8 hours). Log out on a shared computer. Stuck? Read the <a href="/faq.html">plain-English help</a>.</p>
       </form>
     </section>
 
@@ -335,14 +369,19 @@
       </section>
     </details>
 
-    <footer>
+    <footer class="site-footer">
       <ul class="promises">
         <li><strong>Raw identifiers never stored</strong>Only one-way HMAC fingerprints are kept for matching — we can’t read your details back.</li>
         <li><strong>Metadata only</strong>We record where data surfaced and what type it was, never passwords or stolen values.</li>
         <li><strong>Short-lived results</strong>Investigation results expire four hours after processing.</li>
         <li><strong>Honest about limits</strong>Development build, fictional fixtures, no production monitoring yet. No match ≠ guaranteed safe.</li>
       </ul>
-      <p>Aussie Data Watch · Know where your data surfaced · Development build — Webz.io personal testing is isolated from standard investigations and is not enabled as a production source.</p>
+      <div class="footer-grid">
+        <div class="footer-brand"><img src="/assets/aussie-data-watch-logo.svg" alt=""><span><strong>Aussie Breach Watch</strong><br>Know where your data surfaced.<br>Made in Australia.</span></div>
+        <nav aria-label="Footer"><ul class="footer-links"><li><a href="/faq.html">Help &amp; FAQ</a></li><li><a href="/privacy.html">Privacy policy</a></li><li><a href="/terms.html">Terms &amp; conditions</a></li></ul></nav>
+        <div><strong>Honest status</strong><p>Free Australian breach exposure service, currently in development. Standard investigations use fictional fixtures; production monitoring is not enabled yet.</p><p>Contact: <span>support email to be confirmed</span></p></div>
+      </div>
+      <p class="footer-legal">© 2026 Aussie Breach Watch. Webz.io personal testing is isolated from standard investigations and is not enabled as a production source.</p>
     </footer>
   </main>
 <script>
@@ -569,7 +608,78 @@ const loginEmail = document.querySelector("#login-email");
 const loginCode = document.querySelector("#login-code");
 const verifyButton = document.querySelector("#verify-code");
 const logoutButton = document.querySelector("#logout");
+const sendCodeButton = document.querySelector("#send-code");
+const codePanel = document.querySelector("#code-panel");
+const codeSentTo = document.querySelector("#code-sent-to");
+const resendButton = document.querySelector("#resend-code");
+const resendHelp = document.querySelector("#resend-help");
+const changeEmailButton = document.querySelector("#change-email");
+const loginError = document.querySelector("#login-error");
 let challengeId = null;
+let resendTimer = null;
+
+function showLoginError(message) {
+  loginError.textContent = message;
+  loginError.hidden = false;
+}
+function clearLoginError() { loginError.hidden = true; loginError.textContent = ""; }
+function plainAuthError(error) {
+  const message = String(error?.message || "");
+  if (/incorrect verification code/i.test(message)) return "That code doesn’t match. Check the newest email and try again — older codes stop working when a new one is sent.";
+  if (/rate|too many/i.test(message)) return "Too many tries for now. Please wait a little while, then ask for a fresh code.";
+  if (/deliver|provider|configured/i.test(message)) return "We couldn’t send the email just now. Check the address is typed correctly, wait a minute, and try again.";
+  return message || "Something went wrong. Please try again.";
+}
+function startResendCountdown(seconds = 30) {
+  clearInterval(resendTimer);
+  let left = seconds;
+  resendButton.disabled = true;
+  const tick = () => {
+    if (left <= 0) {
+      clearInterval(resendTimer);
+      resendButton.disabled = false;
+      resendHelp.textContent = "Still no email? You can send a new code now. Only the newest code will work.";
+      return;
+    }
+    resendHelp.textContent = "You can ask for a new code in " + left + " seconds.";
+    left -= 1;
+  };
+  tick();
+  resendTimer = setInterval(tick, 1000);
+}
+async function requestCode() {
+  clearLoginError();
+  const email = loginEmail.value.trim().toLowerCase();
+  loginEmail.value = email;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    showLoginError("That email address doesn’t look complete. It should look like you@example.com.");
+    loginEmail.focus();
+    return;
+  }
+  sendCodeButton.disabled = true;
+  sendCodeButton.textContent = "Sending…";
+  try {
+    const data = await readJson(await fetch("/v1/auth/login-challenges", {
+      method: "POST",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify({email})
+    }));
+    challengeId = data.challenge_id;
+    codePanel.hidden = false;
+    codeSentTo.textContent = data.development_code
+      ? "Development code ready for " + email + "."
+      : "We sent a code to " + email + ".";
+    if (data.development_code) loginCode.value = data.development_code;
+    sessionState.textContent = data.development_code ? "code ready" : "check your email";
+    startResendCountdown();
+    loginCode.focus();
+  } catch (error) {
+    showLoginError(plainAuthError(error));
+  } finally {
+    sendCodeButton.disabled = false;
+    sendCodeButton.textContent = "Email me a code";
+  }
+}
 
 function apiErrorMessage(data, fallback) {
   const detail = data?.detail;
@@ -604,36 +714,57 @@ async function refreshSession() {
 
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  try {
-    const data = await readJson(await fetch("/v1/auth/login-challenges", {
-      method: "POST",
-      headers: {"content-type": "application/json"},
-      body: JSON.stringify({email: loginEmail.value})
-    }));
-    challengeId = data.challenge_id;
-    if (data.development_code) loginCode.value = data.development_code;
-    sessionState.textContent = data.development_code ? "code ready" : "check your email";
-  } catch (error) {
-    showError(error.message);
-  }
+  await requestCode();
+});
+resendButton.addEventListener("click", requestCode);
+changeEmailButton.addEventListener("click", () => {
+  challengeId = null;
+  codePanel.hidden = true;
+  loginCode.value = "";
+  clearLoginError();
+  loginEmail.focus();
+  loginEmail.select();
+});
+loginCode.addEventListener("input", () => {
+  loginCode.value = loginCode.value.replace(/\D/g, "").slice(0, 6);
+});
+loginCode.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); verifyButton.click(); }
 });
 
 verifyButton.addEventListener("click", async () => {
+  clearLoginError();
+  const code = loginCode.value.replace(/\D/g, "");
+  loginCode.value = code;
   if (!challengeId) {
-    showError("Send a code first.");
+    showLoginError("First tap “Email me a code”, then type the code from that email.");
     return;
   }
+  if (code.length !== 6) {
+    showLoginError("The code has 6 numbers. Please check your email and type all 6.");
+    loginCode.focus();
+    return;
+  }
+  verifyButton.disabled = true;
+  verifyButton.textContent = "Signing you in…";
   try {
     await readJson(await fetch("/v1/auth/login-challenges/" + challengeId + "/verify", {
       method: "POST",
       headers: {"content-type": "application/json"},
-      body: JSON.stringify({code: loginCode.value})
+      body: JSON.stringify({code})
     }));
     challengeId = null;
     loginCode.value = "";
+    codePanel.hidden = true;
     await refreshSession();
+    document.querySelector("#check-heading")?.scrollIntoView({behavior: "smooth", block: "start"});
   } catch (error) {
-    showError(error.message);
+    showLoginError(plainAuthError(error));
+    loginCode.focus();
+    loginCode.select();
+  } finally {
+    verifyButton.disabled = false;
+    verifyButton.textContent = "Sign me in";
   }
 });
 
@@ -649,7 +780,7 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const identifiers = [...rows.querySelectorAll(".identifier-row")].map(row => ({
     kind: row.querySelector(".kind").value,
-    value: row.querySelector(".value").value
+    value: row.querySelector(".value").value.trim()
   }));
   button.disabled = true;
   addButton.disabled = true;
@@ -662,7 +793,7 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify({identifiers})
     });
     const data = await response.json().catch(() => ({}));
-    if (response.status === 401) throw new Error("Sign in first. Investigations belong to the logged-in account.");
+    if (response.status === 401) throw new Error("Please sign in first (Step 1), then run your check.");
     if (!response.ok) throw new Error(data.detail || "Request failed");
     renderInvestigation(data);
   } catch (error) {
