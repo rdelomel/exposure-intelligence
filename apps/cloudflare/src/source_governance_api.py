@@ -302,7 +302,8 @@ def _telegram_username(source_url: str) -> str:
 
 
 async def register_incident_research_source(payload: IncidentResearchSourceRegistration,
-                                            authorization: str | None = None):
+                                            authorization: str | None = None,
+                                            reviewer_id: str = "operator"):
     _auth(authorization)
     username = _telegram_username(payload.source_url)
     terms_url = _https(payload.terms_url, "terms_url")
@@ -344,8 +345,8 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
             reviewed_at,review_due_at)
            VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,?, 'approved',?,?,?,NULL,?,?,?)"""
     ).bind(
-        assessment_id, candidate_id, "service-review", purposes,
-        1, 1, 1, 1, 1, 1, 1, 1, 1, payload.permission_basis,
+        assessment_id, candidate_id, reviewer_id, purposes,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, payload.permission_basis,
         terms_url, payload.retention_policy, payload.reviewer_note, now, due,
     ).run()
     await db.prepare(
@@ -368,7 +369,7 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
            (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
             review_notes,reviewed_at,review_due_at)
            VALUES (?,?, 'approved', ?, ?, ?, ?, ?, ?)"""
-    ).bind(str(uuid4()), source_id, "service-review", payload.permission_basis,
+    ).bind(str(uuid4()), source_id, reviewer_id, payload.permission_basis,
            terms_url, payload.reviewer_note, now, due).run()
     return {"source_id": source_id, "permission_status": "approved", "enabled": False,
             "permitted_purposes": ["incident_research"], "channel": "public_telegram",
