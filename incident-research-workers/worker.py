@@ -206,7 +206,8 @@ def collect_telegram(task,updates):
     for source in task.get("sources",[]):
         parsed=safe_registered_url(source.get("source_url",""))
         if parsed.hostname.casefold()!="t.me": continue
-        handle=parsed.path.strip("/").split("/")[0].removeprefix("s/")
+        path_parts=[part for part in parsed.path.split("/") if part]
+        handle=path_parts[1] if len(path_parts)>1 and path_parts[0]=="s" else (path_parts[0] if path_parts else "")
         if handle: allowed[handle.casefold()]=source
     evidence=[]
     for update in updates:
