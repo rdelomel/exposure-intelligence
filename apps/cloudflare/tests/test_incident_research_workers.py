@@ -80,6 +80,46 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertIsNone(result["incident_date"])
         self.assertEqual(result["source_reference"],"ransomware-live:abc123")
 
+    def test_misp_manifest_extracts_only_event_metadata(self):
+        payload = json.dumps({
+            "12345678-1234-4234-8234-123456789abc": {
+                "info": "Synthetic threat intelligence event",
+                "Orgc": {"name": "Example CERT"},
+                "date": "2026-12-16",
+                "timestamp": "1797408000",
+                "threat_level_id": "2",
+                "Attribute": [{"type": "email-src", "value": "person@example.com"}],
+                "Object": [{"name": "leaked-user-data"}],
+            }
+        }).encode()
+        endpoint = "https://www.circl.lu/doc/misp/feed-osint/manifest.json"
+        records = worker.misp_manifest_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertIn("Synthetic threat intelligence event", records[0]["title"])
+        self.assertIn("Example CERT", records[0]["title"])
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertEqual(records[0]["reference"], "misp-event:12345678-1234-4234-8234-123456789abc")
+        self.assertNotIn("person@example.com", str(records))
+        self.assertNotIn("Attribute", str(records))
+        self.assertNotIn("Object", str(records))
+
+    def test_misp_manifest_rejects_unapproved_host_and_non_manifest_path(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.misp_manifest_items(b'{}', "https://attacker.example/manifest.json")
+        with self.assertRaises(worker.WorkerError):
+            worker.misp_manifest_items(b'{}', "https://www.circl.lu/doc/misp/feed-osint/")
+
+    def test_misp_observation_is_low_confidence_and_not_a_personal_exposure(self):
+        item = {"title":"MISP OSINT event: Synthetic event","url":"https://www.circl.lu/doc/misp/feed-osint/manifest.json",
+                "reference":"misp-event:12345678-1234-4234-8234-123456789abc",
+                "reported_status":"unverified_claim","confidence":30,"incident_date":"2026-12-16"}
+        result = worker.observation({"source_id":"misp-circl-osint"},item,"open_web")
+        self.assertEqual(result["reported_status"],"unverified_claim")
+        self.assertEqual(result["evidence_type"],"media_report")
+        self.assertEqual(result["confidence"],30)
+        self.assertIsNone(result["incident_date"])
+
     def test_incident_matching_requires_distinctive_overlap(self):
         terms = {"example", "organisation", "security", "incident"}
         self.assertTrue(worker.matches("Example Organisation security incident notice", terms))
