@@ -175,3 +175,15 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
     assert report["individual_record_inclusion"] == "not_confirmed"
     assert report["account_relationship"] == "customer_declared"
     assert "Protect your email account" in [item["title"] for item in report["remediation"]]
+
+def test_existing_brevo_setting_selects_channel_specific_email_and_sms(worker):
+    worker.env.ENVIRONMENT = "production"
+    worker.env.DELIVERY_PROVIDER = "brevo"
+    worker.env.BREVO_API_KEY = "brevo-test-key"
+    worker.env.BREVO_SENDER_EMAIL = "verify@example.test"
+    worker.env.TWILIO_ACCOUNT_SID = "AC" + "a" * 32
+    worker.env.TWILIO_AUTH_TOKEN = "twilio-test-auth"
+    worker.env.TWILIO_FROM_NUMBER = "+61400000000"
+    provider = worker.main.get_delivery_provider()
+    assert provider.can_deliver("email", "alice@example.test")
+    assert provider.can_deliver("phone", "+61412345678")
