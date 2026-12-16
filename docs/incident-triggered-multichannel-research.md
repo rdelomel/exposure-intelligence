@@ -34,7 +34,7 @@ crawler channel. Use a channel label containing one of:
 - `deep` → `deep_web` (source type `commercial` or `community`)
 - `dark` or `onion` → `dark_web` (source type `dark_web`)
 
-Every source must separately list `incident_research` in `permitted_purposes_json`,
+The source-assessment console now records `permitted_purposes`; select `incident_research` explicitly alongside `public_breach_reporting` where both uses are permitted. Every source must separately list `incident_research` in `permitted_purposes_json`,
 have current approval evidence, and be enabled. A source approved only for
 `public_breach_reporting` is not automatically approved for incident research.
 
@@ -44,6 +44,7 @@ All endpoints use the separate server-side secret `EI_INCIDENT_RESEARCH_TOKEN`
 (minimum 32 characters). Do not put it in browser code, URLs, task payloads or logs.
 
 - `GET /internal/v1/incident-investigations?status=all`
+- `POST /internal/v1/incident-investigations/{incident_id}/dispatch` to queue/requeue eligible channels after enabling dispatch or approving sources
 - `GET /internal/v1/incident-investigations/tasks?channel=open_web&status=queued`
 - `POST /internal/v1/incident-investigations/tasks/{task_id}/claim`
   with `{"worker_id":"web-worker-01"}`
