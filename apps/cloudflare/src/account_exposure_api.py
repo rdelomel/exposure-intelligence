@@ -99,7 +99,13 @@ def _remediation(categories: list[str]) -> list[dict]:
         "date_of_birth": ("Watch for identity misuse", "Be cautious of callers using personal details to sound legitimate. Contact organisations through independently verified channels."),
         "physical_address": ("Be alert to targeted contact", "Treat unexpected mail, calls or messages using your address as untrusted until independently verified."),
         "government_id": ("Get identity-support advice", "Contact the issuing authority if the organisation confirms identity-document exposure. In Australia, consider IDCARE support."),
-        "financial_information": ("Review financial activity", "Contact your bank using the number on your card or its official website and review recent transactions."),
+        "drivers_licence": ("Get identity-support advice", "Contact the issuing authority if the organisation confirms licence exposure. In Australia, consider IDCARE support."),
+        "passport": ("Get identity-support advice", "Contact the issuing authority if the organisation confirms passport exposure. In Australia, consider IDCARE support."),
+        "medicare_number": ("Get identity-support advice", "Contact Services Australia if Medicare details were involved and seek IDCARE guidance."),
+        "tax_file_number": ("Protect your tax identity", "Contact the ATO through its official channels if TFN exposure is confirmed."),
+        "bank_account": ("Review financial activity", "Contact your bank using the number on your card or its official website and review recent transactions."),
+        "payment_card": ("Review card activity", "Contact your card issuer through its official app or number and ask whether replacement is appropriate."),
+        "health": ("Protect sensitive information", "Be alert to targeted scams using health details and contact the organisation's privacy team for advice."),
         "unknown": ("Check the organisation's notice", "Use the organisation's official website to confirm what information was involved and what protective steps it recommends."),
     }
     result = []
