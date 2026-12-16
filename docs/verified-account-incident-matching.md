@@ -6,11 +6,11 @@
 2. Ownership challenges use the existing one-time verification mechanism. Brevo can deliver email; an optional Twilio SMS adapter is available when configured. Australian mobile numbers are normalised to E.164.
 3. Personal investigations and the Webz exact-email diagnostic require the submitted email/phone to be verified on an identity profile owned by the signed-in account. The only bypass is the fictional .test/synthetic phone fixture in an explicitly declared development environment with ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS=true; this bypass cannot operate in production.
 4. Customers can declare services they use. Reports match exact declared service domains against public exposure claims and return source provenance, distinct-source counts, claimed data categories and a practical remediation checklist.
-5. The HMAC ingestion package is a standalone, no-network, no-filesystem, synthetic-only runner. It emits only HMAC tags, category flags, key versions and a signed dataset digest. Any non-synthetic source is rejected unconditionally. The D1 schema reserves provenance and HMAC-index structures but no real dataset ingestion endpoint is enabled.
+5. The HMAC ingestion package is a standalone, no-network, no-filesystem, synthetic-only runner. It emits only HMAC tags, category flags, key versions and a signed dataset digest. Any non-synthetic source is rejected unconditionally. The D1 schema includes provenance and HMAC-index structures. A signed internal import endpoint accepts synthetic HMAC output only; no real dataset ingestion endpoint is enabled.
 
 ## Honest match semantics
 
-A customer-declared service relationship plus a public claim about that service is an account-to-incident match, not proof that the customer's individual record was included. Repeated reports from one source do not increase the independent source count. The API always returns individual_record_inclusion=not_confirmed for this pathway.
+A customer-declared service relationship plus a public claim about that service is an account-to-incident match, not proof that the customer's individual record was included. Repeated reports from one registered source ID do not increase the distinct-source count. Distinct IDs are not necessarily independent publishers. The API always returns individual_record_inclusion=not_confirmed for this pathway.
 
 The UI and API must not say "probably affected" based solely on a domain match, source count or confidence score. A breached organisation's report and a customer's account relationship are separate facts.
 
@@ -24,7 +24,7 @@ The UI and API must not say "probably affected" based solely on a domain match, 
 
 ## HMAC and key rotation
 
-The current profile matcher preserves the repository's existing IDENTIFIER_HMAC_KEY compatibility and records fingerprint_key_version=legacy-v1. It also supports optional per-channel IDENTIFIER_HMAC_KEY_EMAIL and IDENTIFIER_HMAC_KEY_PHONE secrets, with optional IDENTIFIER_HMAC_KEY_VERSION_EMAIL and IDENTIFIER_HMAC_KEY_VERSION_PHONE labels; version-specific keys may use IDENTIFIER_HMAC_KEY_EMAIL_V2 and IDENTIFIER_HMAC_KEY_PHONE_V2. If no per-channel key is configured, the legacy key remains in use. The isolated ingestion prototype uses separate synthetic email, phone and dataset-signing keys and labels each key version. These are deliberately separate interfaces; do not mix their tags until a reviewed KMS/HSM-backed key service establishes a shared versioned key contract.
+Verified identity profiles are retained for up to 365 days and can be deleted by the account owner. Declared account services remain until the customer removes them or deletes their account. The current profile matcher preserves the repository's existing IDENTIFIER_HMAC_KEY compatibility and records fingerprint_key_version=legacy-v1. It also supports optional per-channel IDENTIFIER_HMAC_KEY_EMAIL and IDENTIFIER_HMAC_KEY_PHONE secrets, with optional IDENTIFIER_HMAC_KEY_VERSION_EMAIL and IDENTIFIER_HMAC_KEY_VERSION_PHONE labels; version-specific keys may use IDENTIFIER_HMAC_KEY_EMAIL_V2 and IDENTIFIER_HMAC_KEY_PHONE_V2. If no per-channel key is configured, the legacy key remains in use. The isolated ingestion prototype uses separate synthetic email, phone and dataset-signing keys and labels each key version. These are deliberately separate interfaces; do not mix their tags until a reviewed KMS/HSM-backed key service establishes a shared versioned key contract.
 
 When a key changes, old HMACs cannot be re-derived from tags. Retain the old version only for a bounded migration window, or re-ingest from an authorised supplier after approval. Never retain raw identifiers solely to simplify key rotation. Production key custody should move to a dedicated KMS/HSM-backed service; this PR does not claim that Worker environment secrets are equivalent to an HSM.
 
@@ -51,7 +51,7 @@ For a synthetic end-to-end import, configure the same temporary EI_DATASET_SIGNI
         -H "Authorization: Bearer $EI_SYNTHETIC_IDENTITY_INGEST_TOKEN" \
         -H "Content-Type: application/json" --data-binary @-
 
-The container itself has no network access; the host shell performs the separate HTTPS submission. The signing key and import token must be generated and stored through your secret-management process, never pasted into chat or committed. This is a synthetic smoke test only.
+The container itself has no network access; the host shell performs the separate HTTPS submission. Synthetic profile identifiers expire from the HMAC index after 30 days, while the account's own verified identifiers follow the 365-day profile retention period. The signing key and import token must be generated and stored through your secret-management process, never pasted into chat or committed. This is a synthetic smoke test only.
 
 ## Real-data gate
 
