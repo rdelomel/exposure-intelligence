@@ -310,6 +310,29 @@ class DevDeliveryProvider:
         }
 
 
+class BrevoDeliveryProvider:
+    """Send one-time authentication codes through Brevo transactional email."""
+    name = "brevo"
+    endpoint = "https://api.brevo.com/v3/smtp/email"
+    def __init__(self):
+        self.api_key = str(getattr(worker_env, "BREVO_API_KEY", "") or "").strip()
+        self.sender_email = str(getattr(worker_env, "BREVO_SENDER_EMAIL", "") or "").strip()
+        self.sender_name = str(getattr(worker_env, "BREVO_SENDER_NAME", "Exposure Intelligence") or "Exposure Intelligence").strip()
+    def can_deliver(self, channel: str, address: str) -> bool:
+        return channel == "email" and bool(self.api_key and self.sender_email) and bool(re.fullmatch("[^\\s@]+@[^\\s@]+\\.[^\\s@]+", address))
+    async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
+        if not self.can_deliver(channel, address):
+            raise HTTPException(status_code=503, detail="Transactional email delivery is not configured")
+        subject = "Your Exposure Intelligence sign-in code" if purpose == "login" else "Your Exposure Intelligence verification code"
+        payload = {"sender": {"name": self.sender_name, "email": self.sender_email}, "to": [{"email": address}], "subject": subject, "textContent": f"Your Exposure Intelligence verification code is {code}. It expires in 10 minutes. If you did not request this code, ignore this email."}
+        try:
+            response = await fetch(self.endpoint, method="POST", headers={"accept": "application/json", "api-key": self.api_key, "content-type": "application/json"}, body=json.dumps(payload))
+        except Exception:
+            raise HTTPException(status_code=503, detail="Verification email could not be delivered") from None
+        if response.status < 200 or response.status >= 300:
+            raise HTTPException(status_code=503, detail="Verification email could not be delivered")
+        return {"provider": self.name, "channel": "email", "expose_code": False}
+
 class NullDeliveryProvider:
     """Fail-closed provider: never delivers. Used when no real provider is configured
     outside development, or when DELIVERY_PROVIDER is unset/unknown in production."""
@@ -337,7 +360,8 @@ def get_delivery_provider() -> DeliveryProvider:
         choice = "dev" if dev_codes_allowed() else "null"
     if choice == "dev":
         return DevDeliveryProvider()
-    # Future: "resend", "postmark", "twilio", etc.
+    if choice == "brevo":
+        return BrevoDeliveryProvider()
     return NullDeliveryProvider()
 
 
