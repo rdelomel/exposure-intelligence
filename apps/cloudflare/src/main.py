@@ -382,6 +382,8 @@ class TwilioDeliveryProvider:
     def can_deliver(self, channel: str, address: str) -> bool:
         return bool(
             channel == "phone" and self.account_sid and self.auth_token and self.from_number
+            and re.fullmatch(r"AC[a-fA-F0-9]{32}", self.account_sid)
+            and re.fullmatch(r"\+[1-9][0-9]{7,14}", self.from_number)
             and re.fullmatch(r"\+[1-9][0-9]{7,14}", address)
         )
 
@@ -1081,7 +1083,13 @@ async def test_webz_connector(
         hmac_secret, "exposure-intelligence:ratelimit-account:webz-test:v1",
         session["account_id"]
     )
+    identifier_bucket = _keyed(
+        hmac_secret, "exposure-intelligence:ratelimit-identifier:webz-test:v1",
+        f"email:{fingerprint('email', value, hmac_secret)}"
+    )
     diagnostic_limit = 3
+    if not await consume_rate_limit(db, identifier_bucket, diagnostic_limit):
+        raise HTTPException(status_code=429, detail="Provider diagnostic limit reached for this verified identifier; try again later")
     if not await consume_rate_limit(db, account_key, diagnostic_limit):
         limit_status = await rate_limit_status(db, account_key, diagnostic_limit)
         raise HTTPException(status_code=429, detail={
