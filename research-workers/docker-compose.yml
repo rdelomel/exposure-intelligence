@@ -28,6 +28,10 @@ services:
       EI_INCIDENT_RESEARCH_TOKEN: ${EI_INCIDENT_RESEARCH_TOKEN:?Set EI_INCIDENT_RESEARCH_TOKEN}
       EI_RESEARCH_CHANNEL: public_telegram
       EI_RESEARCH_WORKER_ID: telegram-worker-01
+      EI_TELEGRAM_BOT_TOKEN: ${EI_TELEGRAM_BOT_TOKEN:?Set EI_TELEGRAM_BOT_TOKEN}
+      EI_TELEGRAM_STATE_PATH: /var/lib/ei/telegram-offset.json
+    volumes:
+      - telegram_state:/var/lib/ei
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -55,3 +59,6 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+volumes:
+  telegram_state:
