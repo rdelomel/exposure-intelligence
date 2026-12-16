@@ -133,7 +133,8 @@ def json_items(payload, registered):
         url = urllib.parse.urljoin(registered,link)
         if same_origin(url,registered):
             published = row.get("published_at") or row.get("published") or row.get("date") or ""
-            items.append({"title":title[:300],"url":url,"published":str(published)[:80],\n                          "incident_date":str(row.get("incident_date") or "")[:10]})
+            items.append({"title":title[:300],"url":url,"published":str(published)[:80],
+                          "incident_date":str(row.get("incident_date") or "")[:10]})
     return items
 
 def terms_for(task):
