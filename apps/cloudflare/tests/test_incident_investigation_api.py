@@ -128,7 +128,7 @@ def test_task_rejects_evidence_from_unapproved_or_unassigned_source(worker):
 
     observation_id = seed_report(worker)
     seed_source(worker, "web-source", "public", "Open Web", "https://publisher.example.com/")
-    seed_source(worker, "other-source", "public", "Open Web", "https://other.example.com/")
+    seed_source(worker, "other-source", "public", "Open Web", "https://other.example.com/", ["public_breach_reporting"])
     worker.env.EI_INCIDENT_RESEARCH_ENABLED = "true"
     result = asyncio.run(incidents.create_from_report(observation_id))
     task_id = worker.db.scalar(
