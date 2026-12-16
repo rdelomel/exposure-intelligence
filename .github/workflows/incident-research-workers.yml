@@ -36,3 +36,11 @@ jobs:
         run: docker compose -f incident-research-workers/docker-compose.yml config --quiet
       - name: Build incident research worker image
         run: docker build -f incident-research-workers/Dockerfile -t exposure-intelligence/incident-worker:test .
+      - name: Validate synthetic identity-ingestion Compose configuration
+        env:
+          EI_HMAC_EMAIL_KEY: synthetic-email-key-material-not-a-secret
+          EI_HMAC_PHONE_KEY: synthetic-phone-key-material-not-a-secret
+          EI_DATASET_SIGNING_KEY: synthetic-dataset-signing-key-not-a-secret
+        run: docker compose -f incident-research-workers/identity-ingestion.compose.yml config --quiet
+      - name: Build synthetic identity-ingestion image
+        run: docker build -f incident-research-workers/Dockerfile.identity-ingestion -t exposure-intelligence/identity-ingestion:test .
