@@ -3,7 +3,7 @@ import importlib.util
 from pathlib import Path
 import sys
 
-WORKER_PATH = Path(__file__).resolve().parents[2] / "research-workers" / "incident_worker.py"
+WORKER_PATH = Path(__file__).resolve().parents[3] / "research-workers" / "incident_worker.py"
 spec = importlib.util.spec_from_file_location("incident_worker", WORKER_PATH)
 worker = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = worker
