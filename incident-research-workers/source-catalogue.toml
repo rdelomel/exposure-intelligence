@@ -147,3 +147,20 @@ data_fields = ["repository", "alert_number", "secret_type", "alert_state", "vali
 excluded_fields = ["secret_values", "credential_material", "locations", "file_paths", "commit_diffs", "source_code", "raw_payloads", "personal_data"]
 permission_basis = "Requires explicit repository-owner authorisation and a GitHub token with read-only security_events access. Review GitHub terms, data minimisation, retention, attribution and commercial reuse before approval."
 terms_url = "https://docs.github.com/en/rest/secret-scanning/secret-scanning"
+
+
+[[sources]]
+source_id = "github-public-gists"
+publisher = "GitHub Public Gists"
+adapter = "github_public_gist_metadata"
+source_url = "https://api.github.com/gists/public"
+source_type = "community"
+source_family = "public_code_exposure_discovery"
+record_type = "unverified_public_gist_signal"
+permission_status = "pending"
+enabled = false
+collection_mode = "public_gist_metadata_only"
+data_fields = ["gist_id", "public_url", "updated_at", "transient_description_and_filename_matching"]
+excluded_fields = ["gist_file_contents", "raw_urls", "credential_values", "secret_snippets", "personal_data", "attachments", "git_history"]
+permission_basis = "GitHub documents anonymous reads of public Gists through the REST API. Review GitHub API terms, acceptable use, attribution, privacy, retention and commercial reuse before approval. This adapter uses metadata only and does not request raw file URLs or gist content endpoints."
+terms_url = "https://docs.github.com/en/rest/gists/gists"
