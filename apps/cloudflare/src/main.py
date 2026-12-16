@@ -197,6 +197,31 @@ def fingerprint(kind: str, value: str, secret: str) -> str:
     return hmac.new(secret.encode(), message, sha256).hexdigest()
 
 
+def identity_key_version(kind: str) -> str:
+    """Choose a per-channel key version; retain legacy-v1 compatibility until migrated."""
+    kind_name = kind.upper()
+    key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}", "") or "")
+    if not key:
+        return "legacy-v1"
+    version = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_VERSION_{kind_name}", "v2") or "v2")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}", version):
+        raise HTTPException(status_code=503, detail="Identifier key version configuration is invalid")
+    return version
+
+
+def identity_fingerprint(kind: str, value: str, key_version: str) -> str:
+    if key_version == "legacy-v1":
+        return fingerprint(kind, value, _secret())
+    kind_name, version_name = kind.upper(), key_version.upper().replace("-", "_")
+    key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}_{version_name}", "") or "")
+    if not key:
+        key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}", "") or "")
+    if len(key) < 32:
+        raise HTTPException(status_code=503, detail="Versioned identifier key is unavailable")
+    message = f"exposure-intelligence:identity-index:{key_version}:{kind}:{value}".encode()
+    return hmac.new(key.encode(), message, sha256).hexdigest()
+
+
 class SyntheticFixtureAdapter:
     source_id = "synthetic-fixtures"
     source_type = "synthetic"
@@ -1038,13 +1063,17 @@ async def test_webz_connector(
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
 
     db = d1()
-    owned = await db.prepare(
-        """SELECT i.id FROM identity_identifiers i
+    owned_rows = await db.prepare(
+        """SELECT i.identifier_fingerprint, i.fingerprint_key_version FROM identity_identifiers i
            JOIN identity_profiles p ON p.id = i.profile_id
            WHERE p.account_id = ? AND p.status = 'active'
-             AND i.identifier_kind = 'email' AND i.identifier_fingerprint = ?
-             AND i.ownership_status = 'verified' LIMIT 1"""
-    ).bind(session["account_id"], fingerprint("email", value, hmac_secret)).first()
+             AND i.identifier_kind = 'email' AND i.ownership_status = 'verified'
+             AND (p.expires_at IS NULL OR p.expires_at > ?)"""
+    ).bind(session["account_id"], now_iso()).all()
+    owned = any(
+        hmac.compare_digest(identity_fingerprint("email", value, row["fingerprint_key_version"]), row["identifier_fingerprint"])
+        for row in owned_rows.results
+    )
     if not owned:
         raise HTTPException(status_code=403, detail="Verify control of this email on your own identity profile before running a provider diagnostic")
 
@@ -1407,13 +1436,17 @@ async def create_investigation(
         for item in normalised:
             if item["kind"] not in {"email", "phone"}:
                 raise HTTPException(status_code=422, detail="Only verified email and phone identifiers can be checked")
-            verified = await db.prepare(
-                """SELECT i.id FROM identity_identifiers i
+            verified_rows = await db.prepare(
+                """SELECT i.identifier_fingerprint, i.fingerprint_key_version FROM identity_identifiers i
                    JOIN identity_profiles p ON p.id = i.profile_id
                    WHERE p.account_id = ? AND p.status = 'active'
-                     AND i.identifier_kind = ? AND i.identifier_fingerprint = ?
-                     AND i.ownership_status = 'verified' LIMIT 1"""
-            ).bind(session["account_id"], item["kind"], fingerprint(item["kind"], item["value"], secret)).first()
+                     AND i.identifier_kind = ? AND i.ownership_status = 'verified'
+                     AND (p.expires_at IS NULL OR p.expires_at > ?)"""
+            ).bind(session["account_id"], item["kind"], now_iso()).all()
+            verified = any(
+                hmac.compare_digest(identity_fingerprint(item["kind"], item["value"], row["fingerprint_key_version"]), row["identifier_fingerprint"])
+                for row in verified_rows.results
+            )
             if not verified:
                 raise HTTPException(status_code=403, detail="Only identifiers verified on your own identity profile can be checked")
             identifier_bucket = _keyed(
@@ -1607,7 +1640,12 @@ async def create_identity_profile(
         if key in seen:
             continue
         seen.add(key)
-        normalised.append({"kind": item.kind, "fingerprint": fingerprint(item.kind, value, secret)})
+        key_version = identity_key_version(item.kind)
+        normalised.append({
+            "kind": item.kind,
+            "fingerprint": identity_fingerprint(item.kind, value, key_version),
+            "key_version": key_version,
+        })
     if not normalised:
         raise HTTPException(status_code=422, detail="At least one unique identifier is required")
     profile_id, created_at = str(uuid4()), now_iso()
@@ -1623,8 +1661,8 @@ async def create_identity_profile(
             """INSERT INTO identity_identifiers
                (id, profile_id, identifier_kind, identifier_fingerprint, fingerprint_key_version,
                 ownership_status, association_basis, created_at)
-               VALUES (?, ?, ?, ?, 'legacy-v1', 'unverified', 'user_asserted_grouping', ?)"""
-        ).bind(identifier_id, profile_id, item["kind"], item["fingerprint"], created_at))
+               VALUES (?, ?, ?, ?, ?, 'unverified', 'user_asserted_grouping', ?)"""
+        ).bind(identifier_id, profile_id, item["kind"], item["fingerprint"], item["key_version"], created_at))
         response_identifiers.append({
             "id": identifier_id, "kind": item["kind"],
             "ownership_status": "unverified",
@@ -1746,7 +1784,7 @@ async def create_verification_challenge(
     if kind not in {"email", "phone"}:
         raise HTTPException(status_code=422, detail="Only email and phone identifiers support ownership challenges")
     value = normalise_identifier(kind, payload.identifier_value)
-    expected = fingerprint(kind, value, secret)
+    expected = identity_fingerprint(kind, value, identifier["fingerprint_key_version"])
     if not hmac.compare_digest(expected, identifier["identifier_fingerprint"]):
         raise HTTPException(status_code=422, detail="Supplied value does not match this profile identifier")
 
