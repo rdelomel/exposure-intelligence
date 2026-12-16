@@ -202,13 +202,13 @@ def fingerprint(kind: str, value: str, secret: str) -> str:
 def identity_key_version(kind: str) -> str:
     """Choose a per-channel key version; retain legacy-v1 compatibility until migrated."""
     kind_name = kind.upper()
-    key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}", "") or "")
-    if not key:
-        return "legacy-v1"
     version = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_VERSION_{kind_name}", "v2") or "v2")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}", version):
         raise HTTPException(status_code=503, detail="Identifier key version configuration is invalid")
-    return version
+    version_name = version.upper().replace("-", "_")
+    versioned_key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}_{version_name}", "") or "")
+    channel_key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}", "") or "")
+    return version if versioned_key or channel_key else "legacy-v1"
 
 
 def identity_fingerprint(kind: str, value: str, key_version: str) -> str:
