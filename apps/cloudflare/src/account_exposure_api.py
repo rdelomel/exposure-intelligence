@@ -243,7 +243,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "last_observed_at": row["last_observed_at"],
                 "data_categories": set(),
                 "sources": [],
-                "independent_source_count": int(row["independent_source_count"] or 0),
+                "distinct_source_count": int(row["independent_source_count"] or 0),
                 "source_confidence": [],
                 "summaries": [],
             })
@@ -279,8 +279,8 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "published_at": item["published_at"],
                 "last_observed_at": item["last_observed_at"],
                 "incident_assessment": "public_incident_claim",
-                "independent_source_count": item["independent_source_count"],
-                "corroborated_by_multiple_sources": item["independent_source_count"] >= 2,
+                "distinct_source_count": item["distinct_source_count"],
+                "multiple_source_ids_observed": item["distinct_source_count"] >= 2,
                 "data_categories": categories,
                 "sources": item["sources"],
                 "source_confidence": item["source_confidence"],
@@ -299,7 +299,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
         "count": min(len(reports), 200),
         "methodology": (
             "Matches are based on customer-declared service domains and public incident claims. "
-            "Independent source count counts distinct source IDs, not repeated posts. "
+            "Distinct source count counts registered source IDs, not repeated posts. Distinct IDs are not necessarily independent publishers. "
             "Neither a domain match nor corroboration proves an individual record was included."
         ),
     }
