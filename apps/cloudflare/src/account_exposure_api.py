@@ -239,11 +239,14 @@ async def list_exposure_reports(session=Depends(_current_session)):
                       c.confidence_band,c.last_observed_at,
                       COALESCE(s.display_name,c.source_id) AS source_name,
                       (SELECT COUNT(DISTINCT c2.source_id) FROM exposure_claims c2
+                       JOIN source_registry s2 ON s2.source_id=c2.source_id
                        WHERE c2.correlation_key=c.correlation_key
-                         AND c2.claim_status IN ('new','updated')) AS independent_source_count
+                         AND c2.claim_status IN ('new','updated')
+                         AND s2.permission_status='approved' AND s2.enabled=1) AS independent_source_count
                FROM exposure_claims c
                JOIN exposure_claim_domains d ON d.claim_id=c.claim_id
-               LEFT JOIN source_registry s ON s.source_id=c.source_id
+               JOIN source_registry s ON s.source_id=c.source_id
+                 AND s.permission_status='approved' AND s.enabled=1
                WHERE d.domain=? AND c.claim_status IN ('new','updated')
                ORDER BY c.last_observed_at DESC LIMIT 100"""
         ).bind(service["service_domain"]).all()).results
