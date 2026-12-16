@@ -83,3 +83,19 @@ data_fields = ["pulse_id", "pulse_name", "publisher_username", "modified_timesta
 excluded_fields = ["pulse_description", "indicators", "malware_samples", "attachments", "raw_payloads"]
 permission_basis = "Requires a free OTX account API key. Review OTX terms, attribution, commercial use and retention before approval; API access is not itself permission for commercial reuse."
 terms_url = "https://otx.alienvault.com/api"
+
+[[sources]]
+source_id = "github-global-security-advisories"
+publisher = "GitHub Advisory Database"
+adapter = "github_global_advisory_metadata"
+source_url = "https://api.github.com/advisories"
+source_type = "official"
+source_family = "vulnerability_disclosure"
+record_type = "public_security_advisory_metadata"
+permission_status = "pending"
+enabled = false
+collection_mode = "reviewed_advisory_metadata_only"
+data_fields = ["ghsa_id", "cve_id", "summary", "severity", "published_at"]
+excluded_fields = ["description", "package_version_ranges", "vulnerable_functions", "references", "exploit_code", "attachments"]
+permission_basis = "GitHub documents public unauthenticated access to public global advisories. Review GitHub API terms, attribution, retention and commercial reuse before approval."
+terms_url = "https://docs.github.com/en/rest/security-advisories/global-advisories"

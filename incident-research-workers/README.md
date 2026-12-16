@@ -149,3 +149,22 @@ kill switch and target checks pass.
 This implementation creates worker services and runbooks. It does not configure Cloudflare
 secrets, enable source approvals, create a Telegram bot, add it to channels, deploy containers
 to your NAS, or start Tor. Those require operator credentials, approvals and deployment access.
+
+## GitHub Security Advisory Database
+
+The open-web worker supports the public GitHub global advisories endpoint:
+`https://api.github.com/advisories`. It requests reviewed advisories only,
+using GitHub's documented public REST API. No GitHub token is required for
+public advisories.
+
+The adapter extracts only GHSA ID, optional CVE ID, short advisory summary,
+severity and publication timestamp. It does not retain the detailed description,
+affected version ranges, vulnerable functions, external references, exploit
+code or attachments. Each record links to the canonical public GitHub advisory
+page and is classified as low-confidence vulnerability-disclosure metadata,
+not evidence of an organisation breach or personal exposure.
+
+This is vulnerability disclosure monitoring, not a feed of private repository
+incidents or unpublished security reports. The source remains pending and
+disabled until API terms, attribution, retention and commercial reuse are
+reviewed and an administrator separately approves and activates it.
