@@ -33,8 +33,7 @@ them in logs. Run `python incident_worker.py --once` from this directory.
 - Evidence remains analyst-reviewable research metadata. This worker never creates exposure claims.
 - A queued task is not proof that a source is authorised; the API revalidates permission at result submission.
 
-The runner is a one-shot process. Schedule it using a supervisor or container scheduler;
-do not assume it runs continuously merely because the API has a scheduled trigger.
+The worker supports one-shot execution for diagnostics and continuous polling for deployment. The Compose services use continuous polling; they remain separate from the Cloudflare scheduled trigger.
 
 ## Container deployment
 
