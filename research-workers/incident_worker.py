@@ -222,12 +222,15 @@ def _save_telegram_offset(offset: int) -> None:
     path = _telegram_state_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     temporary = path + ".tmp"
-    with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump({"next_offset": offset}, handle)
-        handle.write("\\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temporary, path)
+    try:
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump({"next_offset": offset}, handle)
+            handle.write("\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except OSError as exc:
+        raise RuntimeError("telegram_offset_state_write_failed") from exc
 
 
 def _fetch_telegram_updates(offset: int) -> list[dict]:
@@ -369,7 +372,10 @@ def run_once() -> int:
     telegram_offset = 0
     if CHANNEL == "public_telegram" and tasks:
         telegram_offset = _load_telegram_offset()
-        telegram_updates = _fetch_telegram_updates(telegram_offset)
+        try:
+            telegram_updates = _fetch_telegram_updates(telegram_offset)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from None
     all_results_submitted = True
     for task in tasks:
         task_id = task.get("task_id")
