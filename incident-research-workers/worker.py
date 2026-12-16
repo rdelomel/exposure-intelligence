@@ -172,7 +172,7 @@ def collect_feed(task,channel):
     for source in task.get("sources",[]):
         registered = source.get("source_url","")
         safe_registered_url(registered)
-        raw,ctype = request(registered,timeout=20)
+        raw,ctype = request(registered,timeout=10)
         items = json_items(raw,registered) if "json" in ctype.casefold() or raw.lstrip().startswith((b"{",b"[")) else rss_items(raw,registered)
         for item in items:
             if matches(item["title"],terms):
@@ -242,7 +242,7 @@ def process_task(task,updates=None):
     api("POST",f"/internal/v1/incident-investigations/tasks/{task_id}/results",payload)
 
 def run_once():
-    response=api("GET",f"/internal/v1/incident-investigations/tasks?channel={CHANNEL}&status=queued&limit=20")
+    response=api("GET",f"/internal/v1/incident-investigations/tasks?channel={CHANNEL}&status=queued&limit=3")
     tasks=response.get("tasks",[])
     updates=telegram_updates() if CHANNEL=="public_telegram" and tasks else []
     for task in tasks:
@@ -251,8 +251,12 @@ def run_once():
     # Advance the Bot API offset only after task processing has completed. A crash
     # before this point safely replays updates rather than silently dropping them.
     if updates:
+        # Keep the same update batch available to later incident tasks. Only advance
+        # the offset after the channel queue has drained, otherwise a post matching
+        # two concurrent incidents could be consumed by the first task only.
+        remaining = api("GET",f"/internal/v1/incident-investigations/tasks?channel={CHANNEL}&status=queued&limit=1")
         all_updates = [x for x in updates if isinstance(x.get("update_id"),int)]
-        if all_updates:
+        if not remaining.get("tasks") and all_updates:
             save_telegram_offset(max(x["update_id"] for x in all_updates)+1)
     return len(tasks)
 
