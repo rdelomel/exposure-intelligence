@@ -238,6 +238,7 @@ def misp_manifest_items(payload, registered):
             "incident_date": None,
             "reference": "misp-event:" + event_uuid.casefold(),
             "reported_status": "unverified_claim",
+            "evidence_type": "other",
             "confidence": 30,
         })
     return items
@@ -271,7 +272,7 @@ def observation(source,item,channel):
     return {"source_id":source["source_id"],
             "source_reference":item.get("reference") or "url:"+hashlib.sha256(url.encode()).hexdigest(),
             "source_url":url,"title":" ".join(item["title"].split())[:300],
-            "evidence_type":"media_report" if channel=="open_web" else "other",
+            "evidence_type":item.get("evidence_type") or ("media_report" if channel=="open_web" else "other"),
             "reported_status":"unverified_claim" if is_ransomware_claim else "reported",
             "incident_date":None if is_ransomware_claim else date_only(item.get("incident_date","")),
             "data_categories":["unknown"],"confidence":item.get("confidence",20 if is_ransomware_claim else 40),"observed_at":now_iso()}
