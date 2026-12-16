@@ -234,6 +234,7 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertIn("CVE-2026-12345", records[0]["title"])
         self.assertIn("Example Vendor Example Product", records[0]["title"])
+        self.assertIn("Synthetic authentication bypass", records[0]["title"])
         self.assertIn("ransomware use: known", records[0]["title"])
         self.assertEqual(records[0]["reference"], "cisa-kev:CVE-2026-12345")
         self.assertEqual(records[0]["reported_status"], "unverified_claim")
