@@ -251,7 +251,6 @@ async def list_exposure_reports(session=Depends(_current_session)):
         for row in rows:
             key = row["correlation_key"]
             item = grouped.setdefault(key, {
-                "correlation_key": key,
                 "organisation": row["organisation"],
                 "claimed_incident_date": row["claimed_incident_date"],
                 "published_at": row["published_at"],
@@ -260,7 +259,6 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "sources": [],
                 "distinct_source_count": int(row["independent_source_count"] or 0),
                 "source_confidence": [],
-                "summaries": [],
             })
             try:
                 item["data_categories"].update(normalise_data_classes(json.loads(row["data_categories_json"] or "[]")))
@@ -277,8 +275,6 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "score": int(row["confidence_score"]),
                 "band": row["confidence_band"],
             })
-            if row["summary"] and row["summary"] not in item["summaries"]:
-                item["summaries"].append(row["summary"])
         for item in grouped.values():
             categories = sorted(item["data_categories"] or {"unknown"})
             incident_date = item["claimed_incident_date"]
@@ -299,7 +295,6 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "data_categories": categories,
                 "sources": item["sources"],
                 "source_confidence": item["source_confidence"],
-                "summaries": item["summaries"][:5],
                 "individual_record_inclusion": "not_confirmed",
                 "customer_message": (
                     "You declared an account with this service. Public sources report an incident "
