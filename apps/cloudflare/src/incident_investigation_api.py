@@ -29,7 +29,7 @@ CHANNEL_TYPES = {
     "dark_web": {"dark_web"},
 }
 BREACH_TERMS = re.compile(
-    r"\\b(data breach|data breach|cyber.?attack|ransomware|data leak|"
+    r"\b(data breach|data breach|cyber.?attack|ransomware|data leak|"
     r"personal information exposed|customer data exposed|records stolen|"
     r"unauthori[sz]ed access|security incident|data exfiltrat|hacked|"
     r"breach notice|breach disclosure)\\b", re.I,
