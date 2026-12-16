@@ -93,3 +93,10 @@ def test_telegram_matches_only_approved_public_channel_and_emits_permalink_metad
     assert found[0]["source_reference"] == "examplechannel/42"
     assert found[0]["title"] == "Public Telegram channel post matched incident terms"
     assert "Example Retailer confirms a data breach" not in str(found[0])
+
+
+def test_telegram_offset_state_is_persisted_atomically_as_json(monkeypatch, tmp_path):
+    state_path = tmp_path / "telegram" / "offset.json"
+    monkeypatch.setenv("EI_TELEGRAM_STATE_PATH", str(state_path))
+    worker._save_telegram_offset(1234)
+    assert worker._load_telegram_offset() == 1234
