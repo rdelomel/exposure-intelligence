@@ -325,8 +325,6 @@
               <select class="kind" id="kind-1">
                 <option value="email">Email</option>
                 <option value="phone">Phone</option>
-                <option value="username">Username</option>
-                <option value="name">Name</option>
               </select>
             </div>
             <div>
@@ -400,8 +398,6 @@ const MAX_IDENTIFIERS = 10;
 const KIND_HELP = {
   email: {placeholder: "Try alice@example.test", help: "An email address you use. In this development build, fictional .test addresses match the test fixtures."},
   phone: {placeholder: "e.g. 04xx xxx xxx", help: "A mobile number. Phone exposure matters for spam, scams and SIM-swap risk."},
-  username: {placeholder: "e.g. remi_aus", help: "A handle you reuse online. Reused usernames can link your accounts together."},
-  name: {placeholder: "e.g. Alice Example", help: "Your full name as it appears on accounts. Names match many people, so treat name-only matches cautiously."}
 };
 let rowCounter = 1;
 
@@ -447,7 +443,7 @@ addButton.addEventListener("click", () => {
   const kind = document.createElement("select");
   kind.className = "kind";
   kind.id = "kind-" + rowCounter;
-  kind.innerHTML = '<option value="email">Email</option><option value="phone">Phone</option><option value="username">Username</option><option value="name">Name</option>';
+  kind.innerHTML = '<option value="email">Email</option><option value="phone">Phone</option>';
   kindWrap.append(kindLabel, kind);
   const valueWrap = document.createElement("div");
   const valueLabel = document.createElement("label");
