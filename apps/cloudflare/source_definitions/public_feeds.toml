@@ -26,3 +26,72 @@ permission_status = "pending"
 enabled = false
 permission_basis = "Synthetic contract-test fixture only."
 terms_url = ""
+
+# Australian breach-news discovery pack.
+# These are candidate feed definitions only: terms/licence and privacy reviews are
+# outstanding. They remain pending and disabled until separately approved and activated.
+
+[[sources]]
+source_id = "abc-news-just-in"
+publisher = "ABC News Australia"
+adapter = "rss_atom"
+feed_url = "https://www.abc.net.au/news/feed/51120/rss.xml"
+source_type = "public"
+source_family = "public_disclosure"
+record_type = "public_breach_report"
+permission_status = "pending"
+enabled = false
+permission_basis = "Pending publisher terms, metadata collection, attribution and retention review."
+terms_url = ""
+
+[[sources]]
+source_id = "itnews-australia"
+publisher = "iTnews"
+adapter = "rss_atom"
+feed_url = "https://www.itnews.com.au/RSS/rss.ashx"
+source_type = "public"
+source_family = "public_disclosure"
+record_type = "public_breach_report"
+permission_status = "pending"
+enabled = false
+permission_basis = "Pending publisher terms, metadata collection, attribution and retention review."
+terms_url = ""
+
+[[sources]]
+source_id = "guardian-australia"
+publisher = "The Guardian Australia"
+adapter = "rss_atom"
+feed_url = "https://www.theguardian.com/au/rss"
+source_type = "public"
+source_family = "public_disclosure"
+record_type = "public_breach_report"
+permission_status = "pending"
+enabled = false
+permission_basis = "Pending publisher terms, metadata collection, attribution and retention review."
+terms_url = ""
+
+[[sources]]
+source_id = "cybersecurity-hunter-incidents"
+publisher = "CyberSecurity Hunter"
+adapter = "rss_atom"
+feed_url = "https://cybersecurityhunter.com/category/data-breaches/feed/"
+source_type = "public"
+source_family = "public_disclosure"
+record_type = "public_breach_report"
+permission_status = "pending"
+enabled = false
+permission_basis = "Pending aggregator terms, attribution, reuse, retention and redistribution review."
+terms_url = ""
+
+[[sources]]
+source_id = "cybersecurity-hunter-updates"
+publisher = "CyberSecurity Hunter"
+adapter = "rss_atom"
+feed_url = "https://cybersecurityhunter.com/category/incident-updates/feed/"
+source_type = "public"
+source_family = "public_disclosure"
+record_type = "public_breach_report"
+permission_status = "pending"
+enabled = false
+permission_basis = "Pending aggregator terms, attribution, reuse, retention and redistribution review."
+terms_url = ""
