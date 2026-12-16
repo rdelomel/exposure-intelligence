@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-<title>Exposure Intelligence · Source Administration</title>
+<title>Aussie Data Watch · Source Administration</title>
 <style>
 :root{color-scheme:dark;font:14px/1.5 Inter,system-ui,sans-serif;background:#08111f;color:#e8eef7;--panel:#101d2d;--raised:#142338;--line:#293d53;--muted:#91a4ba;--accent:#55d7c5;--warn:#f2c56f;--bad:#ff827d}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 10% 0%,#17334a 0,transparent 38rem),#08111f}
 header{padding:18px max(22px,calc((100vw - 1440px)/2));border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:16px}
-.brand{font-weight:800;letter-spacing:.02em}.brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.16em;text-transform:uppercase}
+.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.02em}.brand img{width:44px;height:44px;object-fit:cover;object-position:50% 22%;border-radius:12px;background:#fff}.brand small{display:block;color:var(--muted);font-size:10px;letter-spacing:.16em;text-transform:uppercase}
 main{max-width:1440px;margin:auto;padding:30px 22px 70px}.eyebrow{color:var(--accent);font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}
 h1{font-size:34px;letter-spacing:-.04em;margin:5px 0}h2{font-size:18px;margin:0 0 14px}h3{font-size:15px;margin:0 0 7px}
 .muted{color:var(--muted)}.banner,.panel,.card{border:1px solid var(--line);background:linear-gradient(145deg,#142338,#0e1b2b);border-radius:14px}
@@ -26,7 +26,7 @@ a{color:var(--accent)}.empty{padding:26px;text-align:center;color:var(--muted)}.
 @media(max-width:760px){.stats{grid-template-columns:repeat(2,1fr)}.grid,.form-grid{grid-template-columns:1fr}header{padding:15px 18px}main{padding:22px 14px 50px}h1{font-size:28px}table{font-size:12px}th,td{padding:8px}}
 </style></head>
 <body>
-<header><div class="brand">EXPOSURE INTELLIGENCE<small>Source intelligence · private administration</small></div><div class="row"><span id="account" class="meta"></span><button id="logout">Log out</button></div></header>
+<header><div class="brand"><img src="/assets/aussie-data-watch-logo.svg" alt=""><span>AUSSIE DATA WATCH<small>Know where your data surfaced · source administration</small></span></div><div class="row"><span id="account" class="meta"></span><button id="logout">Log out</button></div></header>
 <main>
 <div class="eyebrow">Governance workspace</div><h1>Source intelligence</h1>
 <p class="muted">Discover potential sources, assess evidence and permissions, approve individual collection channels, then activate collection separately.</p>
@@ -95,7 +95,7 @@ async function api(path,options={}){const r=await fetch(path,{credentials:"same-
 function notice(message,kind=""){const n=$("#notice");n.className="banner "+kind;n.textContent=message}
 async function boot(){
  try{const s=await api("/v1/auth/session");accountId=s.account_id;$("#account").textContent="Account "+accountId;
- }catch{notice("Sign in to the main Exposure Intelligence workspace first, then reopen /admin.");return}
+ }catch{notice("Sign in to the main Aussie Data Watch workspace first, then reopen /admin.");return}
  try{data=await api("/v1/admin/source-intelligence");$("#workspace").classList.remove("hidden");notice("Administrator access verified. All approval and activation actions are separately audited.","ok");render()}
  catch(e){if(e.message.includes("Administrator")){notice("This account is not on the administrator allowlist. Copy the account ID shown above, then run: uv run pywrangler secret put EI_ADMIN_ACCOUNT_IDS. Enter the account ID as the secret value and reload /admin. The page itself exposes no source data until server-side authorisation succeeds.");}
  else notice("Admin API unavailable: "+e.message,"error")}
