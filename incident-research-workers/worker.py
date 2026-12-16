@@ -400,6 +400,70 @@ def cisa_kev_items(payload, registered):
         })
     return items
 
+def osv_vulnerability_items(payload, registered, requested_id):
+    """Extract identifier and lifecycle metadata only from a single OSV record."""
+    parsed = safe_registered_url(registered)
+    if parsed.hostname.casefold() != "api.osv.dev" or parsed.path.rstrip("/") != "/v1/vulns":
+        raise WorkerError("osv_endpoint_not_allowed")
+    if not isinstance(requested_id, str) or not re.fullmatch(r"(?:CVE-\d{4}-\d{4,}|GHSA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})", requested_id):
+        raise WorkerError("osv_identifier_not_allowed")
+    try:
+        data = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("osv_json_invalid") from exc
+    if not isinstance(data, dict):
+        raise WorkerError("osv_response_shape_invalid")
+    record_id = data.get("id")
+    if not isinstance(record_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}", record_id):
+        raise WorkerError("osv_record_id_invalid")
+    aliases = data.get("aliases", [])
+    if not isinstance(aliases, list):
+        aliases = []
+    aliases = [value for value in aliases[:50] if isinstance(value, str) and re.fullmatch(r"(?:CVE-\d{4}-\d{4,}|GHSA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})", value)]
+    if record_id != requested_id and requested_id not in aliases:
+        return []
+    published = data.get("published")
+    modified = data.get("modified")
+    withdrawn = data.get("withdrawn")
+    for name, value in (("published", published), ("modified", modified), ("withdrawn", withdrawn)):
+        if not isinstance(value, str) or len(value) > 40:
+            if name == "published": published = ""
+            elif name == "modified": modified = ""
+            else: withdrawn = ""
+    label = f"OSV vulnerability record: {requested_id} (record {record_id})"
+    if withdrawn:
+        label += " [withdrawn]"
+    elif modified:
+        label += f" [modified: {modified[:10]}]"
+    elif published:
+        label += f" [published: {published[:10]}]"
+    return [{
+        "title": label[:300],
+        "url": "https://osv.dev/vulnerability/" + urllib.parse.quote(record_id, safe=""),
+        "published": published,
+        "incident_date": None,
+        "reference": "osv:" + record_id,
+        "reported_status": "unverified_claim",
+        "evidence_type": "other",
+        "confidence": 25,
+    }]
+
+def osv_identifiers_for(task):
+    bundle = task.get("query_bundle") or {}
+    values = [bundle.get("incident_title", ""), bundle.get("organisation", "")]
+    values.extend(bundle.get("search_terms") or [])
+    found = []
+    pattern = re.compile(r"(?i)\b(?:CVE-\d{4}-\d{4,}|GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})\b")
+    for value in values:
+        if isinstance(value, str):
+            for match in pattern.findall(value):
+                identifier = match.upper()
+                if identifier not in found:
+                    found.append(identifier)
+                if len(found) >= 5:
+                    return found
+    return found
+
 def terms_for(task):
     bundle = task.get("query_bundle") or {}
     values = [bundle.get("incident_title",""),bundle.get("organisation","")]
@@ -461,6 +525,21 @@ def collect_feed(task,channel):
                 raise WorkerError("cisa_kev_endpoint_not_allowed")
             raw,ctype = request(registered,timeout=10)
             items = cisa_kev_items(raw,registered)
+        elif parsed.hostname and parsed.hostname.casefold() == "api.osv.dev":
+            if parsed.path.rstrip("/") != "/v1/vulns":
+                raise WorkerError("osv_endpoint_not_allowed")
+            items = []
+            for identifier in osv_identifiers_for(task):
+                lookup_url = registered.rstrip("/") + "/" + urllib.parse.quote(identifier, safe="")
+                try:
+                    raw,ctype = request(lookup_url,timeout=10)
+                except WorkerError as exc:
+                    if str(exc) == "http_status_404":
+                        continue
+                    raise
+                items.extend(osv_vulnerability_items(raw,registered,identifier))
+                if len(items) >= 20:
+                    break
         else:
             raw,ctype = request(registered,timeout=10)
             if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
