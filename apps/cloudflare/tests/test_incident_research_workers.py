@@ -43,6 +43,43 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(records[0]["url"], "https://portal.example/notices/1")
         self.assertNotIn("body", records[0])
 
+
+    def test_ransomware_live_adapter_emits_minimised_unverified_claim_metadata(self):
+        payload = b"""[
+          {"victim":"Example Australian Group","group":"test-actor","country":"AU",
+           "discovered":"2026-12-15T10:00:00Z","website":"victim.example",
+           "description":"DO NOT RETAIN","press":["https://press.example/story"],
+           "infostealer":{"users":99}}
+        ]"""
+        endpoint = "https://api.ransomware.live/v2/recentvictims"
+        records = worker.ransomware_live_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertIn("Example Australian Group", records[0]["title"])
+        self.assertIn("test-actor", records[0]["title"])
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("description", str(records))
+        self.assertNotIn("victim.example", str(records))
+        self.assertNotIn("infostealer", str(records))
+        self.assertTrue(records[0]["reference"].startswith("ransomware-live:"))
+
+    def test_ransomware_live_adapter_rejects_unapproved_endpoint(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.ransomware_live_items(
+                b'[]', "https://attacker.example/v2/recentvictims"
+            )
+
+    def test_ransomware_live_observation_remains_unverified_and_not_media_report(self):
+        item = {"title":"Ransomware victim claim: Example (claimed group: actor)",
+                "url":"https://api.ransomware.live/v2/recentvictims",
+                "reference":"ransomware-live:abc123","reported_status":"unverified_claim",
+                "incident_date":"2026-12-15"}
+        result = worker.observation({"source_id":"ransomware-live"},item,"deep_web")
+        self.assertEqual(result["reported_status"],"unverified_claim")
+        self.assertEqual(result["evidence_type"],"other")
+        self.assertIsNone(result["incident_date"])
+        self.assertEqual(result["source_reference"],"ransomware-live:abc123")
+
     def test_incident_matching_requires_distinctive_overlap(self):
         terms = {"example", "organisation", "security", "incident"}
         self.assertTrue(worker.matches("Example Organisation security incident notice", terms))
