@@ -107,6 +107,8 @@ def test_poller_collects_only_metadata_from_approved_enabled_source(worker, monk
     assert row["organisation_label"] is None
     assert row["incident_date"] is None
     assert worker.db.scalar("SELECT COUNT(*) FROM exposure_claims") == 0
+    assert worker.db.scalar("SELECT COUNT(*) FROM incident_investigations") == 1
+    assert worker.db.scalar("SELECT status FROM incident_investigations") == "candidate"
     assert worker.db.scalar(
         "SELECT status FROM source_ingestion_runs WHERE source_id='pollable-report-source'"
     ) == "succeeded"
