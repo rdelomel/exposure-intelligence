@@ -197,6 +197,15 @@ async def add_account_service(
     return {"service_id": service_id, "created": created, "relationship_type": "customer_declared"}
 
 
+@router.delete("/v1/account-services")
+async def delete_all_account_services(request: Request, session=Depends(_current_session)):
+    _same_origin(request)
+    await worker_env.DB.prepare(
+        "DELETE FROM account_services WHERE account_id=?"
+    ).bind(session["account_id"]).run()
+    return {"status": "deleted", "scope": "all_account_services"}
+
+
 @router.delete("/v1/account-services/{service_id}")
 async def delete_account_service(
     service_id: str, request: Request, session=Depends(_current_session)
