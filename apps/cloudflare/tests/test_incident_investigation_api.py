@@ -98,6 +98,7 @@ def test_task_claim_and_metadata_result_submission(worker):
     assert claim.status_code == 200, claim.text
 
     payload = {
+        "worker_id": "web-crawler-01",
         "status": "completed",
         "observations": [{
             "source_id": "web-source",
@@ -140,7 +141,7 @@ def test_task_rejects_evidence_from_unapproved_or_unassigned_source(worker):
         f"/internal/v1/incident-investigations/tasks/{task_id}/claim",
         json={"worker_id": "web-crawler-01"}, headers=headers,
     )
-    payload = {"status": "completed", "observations": [{
+    payload = {"worker_id": "web-crawler-01", "status": "completed", "observations": [{
         "source_id": "other-source", "source_reference": "not-assigned",
         "source_url": "https://other.example.com/story/1", "title": "Unapproved source result",
         "evidence_type": "media_report", "reported_status": "reported",
