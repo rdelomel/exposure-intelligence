@@ -97,7 +97,7 @@ def extract_collector_json(stdout: str) -> dict:
     raise RuntimeError("Collector did not return its expected JSON result")
 
 
-def run_collector(target: dict) -> tuple[dict, int]:
+def run_collector(target: dict, *, include_source_url: bool = False) -> tuple[dict, int]:
     started_at = now_iso()
     command = shlex.split(os.getenv("EI_DOCKER_COMPOSE", "docker compose"))
     if not command:
@@ -173,12 +173,15 @@ def run_collector(target: dict) -> tuple[dict, int]:
 
     observations = []
     for item in result.get("observations", []):
-        observations.append({
+        observation = {
             "source_reference": item["source_reference"],
             "document_fingerprint": item["document_fingerprint"],
             "incident_type": item["incident_type"],
             "incident_date": item.get("incident_date"),
-        })
+        }
+        if include_source_url:
+            observation["source_url"] = item["source_url"]
+        observations.append(observation)
 
     report = {
         "run_id": str(uuid4()),
@@ -219,6 +222,129 @@ def fixture_main() -> int:
         f"already_recorded={receipt.get('already_recorded', False)}"
     )
     return 1 if collector_exit != 0 or report["status"] not in {"succeeded", "skipped"} else 0
+
+def incident_api_request(method: str, path: str, payload: dict | None = None):
+    """Call the incident queue using its separate service credential."""
+    base = control_plane_base()
+    token = required_env("EI_INCIDENT_RESEARCH_TOKEN")
+    if len(token) < 32:
+        raise RuntimeError("EI_INCIDENT_RESEARCH_TOKEN must contain at least 32 characters")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": "ExposureIntelligence-TorIncidentWorker/1.0",
+    }
+    access_id = os.getenv("CF_ACCESS_CLIENT_ID", "").strip()
+    access_secret = os.getenv("CF_ACCESS_CLIENT_SECRET", "").strip()
+    if bool(access_id) != bool(access_secret):
+        raise RuntimeError("Both Cloudflare Access service-token values must be supplied")
+    if access_id:
+        headers["CF-Access-Client-Id"] = access_id
+        headers["CF-Access-Client-Secret"] = access_secret
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request(base + path, data=body, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=25) as response:
+            raw = response.read(MAX_API_RESPONSE + 1)
+            if len(raw) > MAX_API_RESPONSE:
+                raise RuntimeError("Incident API response exceeded the size limit")
+            return json.loads(raw.decode("utf-8"))
+    except HTTPError as exc:
+        raise RuntimeError(f"Incident API returned HTTP {exc.code}") from None
+    except (URLError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Incident API request failed: {type(exc).__name__}") from None
+
+
+def incident_queue_main() -> int:
+    """Consume dark-web incident tasks using the independently approved Tor targets."""
+    targets_response = api_request("GET", "/internal/v1/research/targets")
+    if targets_response.get("disabled"):
+        print("Tor research collection is disabled. Dark-web incident tasks were not claimed.")
+        return 0
+    targets = targets_response.get("targets")
+    if not isinstance(targets, list):
+        raise RuntimeError("Cloudflare returned an invalid Tor target list")
+    tasks_response = incident_api_request(
+        "GET", "/internal/v1/incident-investigations/tasks?channel=dark_web&status=queued&limit=20"
+    )
+    tasks = tasks_response.get("tasks")
+    if not isinstance(tasks, list):
+        raise RuntimeError("Cloudflare returned an invalid dark-web task list")
+    failures = 0
+    for task in tasks:
+        task_id = task.get("task_id")
+        if not isinstance(task_id, str):
+            failures += 1
+            continue
+        try:
+            incident_api_request(
+                "POST", f"/internal/v1/incident-investigations/tasks/{task_id}/claim",
+                {"worker_id": os.getenv("EI_DARK_WEB_WORKER_ID", "nas-tor-worker-01")},
+            )
+        except RuntimeError:
+            continue
+        # Re-fetch the Tor target catalogue after claiming. This re-applies the Tor
+        # global kill switch, source approval, target approval and review-expiry gates.
+        current = api_request("GET", "/internal/v1/research/targets")
+        if current.get("disabled"):
+            failures += 1
+            target_rows = []
+        else:
+            target_rows = current.get("targets", [])
+        approved_by_source = {
+            item.get("source_id"): item for item in target_rows
+            if isinstance(item, dict) and item.get("source_id")
+        }
+        observations = []
+        errors = []
+        for source_id in task.get("source_ids", []):
+            target = approved_by_source.get(source_id)
+            if not target:
+                errors.append("target_not_current")
+                continue
+            report, collector_exit = run_collector(target, include_source_url=True)
+            if report["status"] != "succeeded" or collector_exit != 0:
+                errors.append(report.get("error_code") or "collector_failed")
+            for item in report.get("observations", []):
+                incident_type = item.get("incident_type", "other")
+                threat_claim = incident_type in {"ransomware_claim", "dataset_advertisement"}
+                observations.append({
+                    "source_id": source_id,
+                    "source_reference": item["source_reference"],
+                    "source_url": item["source_url"],
+                    "title": f"Approved onion source metadata: {incident_type}",
+                    "evidence_type": "threat_actor_claim" if threat_claim else "other",
+                    "reported_status": "unverified_claim" if threat_claim else "unknown",
+                    "incident_date": item.get("incident_date"),
+                    "data_categories": ["unknown"],
+                    "confidence": 15,
+                    "observed_at": now_iso(),
+                })
+        status = "completed" if not errors else ("partial" if observations else "failed")
+        error_code = None if status == "completed" else re.sub(
+            r"[^a-z0-9_]", "_", errors[0].lower()
+        )[:80]
+        try:
+            receipt = incident_api_request(
+                "POST", f"/internal/v1/incident-investigations/tasks/{task_id}/results",
+                {
+                    "worker_id": os.getenv("EI_DARK_WEB_WORKER_ID", "nas-tor-worker-01"),
+                    "status": status,
+                    "error_code": error_code,
+                    "observations": observations[:20],
+                },
+            )
+            print(
+                f"Dark-web task {task_id}: {status}; observations="
+                f"{receipt.get('observations_inserted', 0)}; targets={len(task.get('source_ids', []))}"
+            )
+        except RuntimeError as exc:
+            print(f"Dark-web task {task_id}: result submission failed ({exc})", file=sys.stderr)
+            failures += 1
+    return 1 if failures else 0
+
 
 def main() -> int:
     targets_response = api_request("GET", "/internal/v1/research/targets")
@@ -275,8 +401,10 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--fixture-once"]:
             raise SystemExit(fixture_main())
+        if sys.argv[1:] == ["--incident-queue"]:
+            raise SystemExit(incident_queue_main())
         if sys.argv[1:]:
-            raise RuntimeError("Supported argument: --fixture-once")
+            raise RuntimeError("Supported arguments: --fixture-once, --incident-queue")
         raise SystemExit(main())
     except KeyboardInterrupt:
         raise SystemExit(130)
