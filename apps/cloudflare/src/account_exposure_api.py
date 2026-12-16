@@ -242,7 +242,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
                        JOIN source_registry s2 ON s2.source_id=c2.source_id
                        WHERE c2.correlation_key=c.correlation_key
                          AND c2.claim_status IN ('new','updated')
-                         AND s2.permission_status='approved' AND s2.enabled=1) AS independent_source_count
+                         AND s2.permission_status='approved' AND s2.enabled=1) AS distinct_source_count
                FROM exposure_claims c
                JOIN exposure_claim_domains d ON d.claim_id=c.claim_id
                JOIN source_registry s ON s.source_id=c.source_id
@@ -260,7 +260,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "last_observed_at": row["last_observed_at"],
                 "data_categories": set(),
                 "sources": [],
-                "distinct_source_count": int(row["independent_source_count"] or 0),
+                "distinct_source_count": int(row["distinct_source_count"] or 0),
                 "source_confidence": [],
             })
             try:
