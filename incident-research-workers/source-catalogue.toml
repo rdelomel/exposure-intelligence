@@ -115,3 +115,19 @@ data_fields = ["cve_id", "vendor_project", "product", "vulnerability_name", "dat
 excluded_fields = ["short_description", "required_action", "notes", "exploit_code", "indicators", "attachments", "personal_data"]
 permission_basis = "Public CISA catalogue feed identified. Review CISA terms, attribution, retention and commercial reuse before approval; public availability is not treated as blanket permission."
 terms_url = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
+
+[[sources]]
+source_id = "osv-vulnerability-records"
+publisher = "Open Source Vulnerabilities (OSV.dev)"
+adapter = "osv_identifier_metadata"
+source_url = "https://api.osv.dev/v1/vulns"
+source_type = "community"
+source_family = "vulnerability_disclosure"
+record_type = "osv_vulnerability_metadata"
+permission_status = "pending"
+enabled = false
+collection_mode = "explicit_cve_ghsa_identifier_lookup_only"
+data_fields = ["osv_id", "matched_cve_or_ghsa_id", "published", "modified", "withdrawn_status"]
+excluded_fields = ["summary", "details", "affected_packages", "version_ranges", "commit_ranges", "references", "severity_vectors", "credits", "exploit_code", "attachments"]
+permission_basis = "Public unauthenticated identifier lookup documented by OSV.dev. OSV aggregates upstream databases with varying licences; review record provenance, upstream licence, attribution, retention and commercial reuse before approval."
+terms_url = "https://google.github.io/osv.dev/faq/"
