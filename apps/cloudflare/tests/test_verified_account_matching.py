@@ -30,6 +30,7 @@ def test_profile_rejects_name_and_username_as_identity_match_keys(worker):
     assert response.status_code == 422
 
 def test_customer_investigation_requires_own_verified_email_or_phone(worker):
+    worker.env.ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS = False
     profile = _profile(worker, phone=None)
     _verify(worker, profile, profile["identifiers"][0], EMAIL)
     own = worker.client.post("/v1/investigations",
@@ -40,9 +41,9 @@ def test_customer_investigation_requires_own_verified_email_or_phone(worker):
     assert other.status_code == 403
 
 def test_production_never_allows_unverified_synthetic_lookup(worker):
+    login(worker)
     worker.env.ENVIRONMENT = "production"
     worker.env.ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS = "true"
-    login(worker)
     response = worker.client.post("/v1/investigations",
         json={"identifiers": [{"kind": "email", "value": EMAIL}]})
     assert response.status_code == 403
@@ -60,6 +61,7 @@ def test_phone_normalisation_converts_australian_mobile_to_e164(worker):
     assert worker.main.normalise_identifier("phone", "+61 412 345 678") == "+61412345678"
 
 def test_verified_identifier_is_scoped_to_its_account(worker):
+    worker.env.ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS = False
     profile = _profile(worker, phone=None)
     _verify(worker, profile, profile["identifiers"][0], EMAIL)
     worker.client.cookies.clear()
