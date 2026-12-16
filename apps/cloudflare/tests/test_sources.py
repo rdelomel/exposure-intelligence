@@ -6,6 +6,27 @@ def ensure_login(worker):
         login(worker)
 
 
+def ensure_verified_email(worker, email="alice@example.test"):
+    ensure_login(worker)
+    profile_response = worker.client.post("/v1/identity-profiles", json={
+        "identifiers": [{"kind": "email", "value": email}]
+    })
+    assert profile_response.status_code == 200, profile_response.text
+    profile = profile_response.json()
+    identifier = profile["identifiers"][0]
+    challenge = worker.client.post(
+        f"/v1/identity-profiles/{profile['id']}/identifiers/{identifier['id']}/verification-challenges",
+        json={"identifier_value": email},
+    )
+    assert challenge.status_code == 200, challenge.text
+    code = challenge.json()["development_code"]
+    verified = worker.client.post(
+        f"/v1/identity-verification/{challenge.json()['challenge_id']}/verify",
+        json={"code": code},
+    )
+    assert verified.status_code == 200, verified.text
+
+
 def test_source_catalogue_requires_authenticated_account(worker):
     response = worker.client.get("/v1/sources")
     assert response.status_code == 401
@@ -108,7 +129,7 @@ def test_webz_test_reports_missing_secret_without_calling_provider(worker, monke
 
 
 def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker, monkeypatch):
-    ensure_login(worker)
+    ensure_verified_email(worker)
     class FakeResponse:
         status = 200
         async def json(self):
@@ -176,7 +197,7 @@ def test_webz_test_returns_minimal_preview_and_never_persists_credentials(worker
 
 
 def test_webz_local_transport_failure_does_not_consume_diagnostic_slot(worker, monkeypatch):
-    ensure_login(worker)
+    ensure_verified_email(worker)
     monkeypatch.setattr(worker.main.worker_env, "WEBZ_API_KEY", "test-secret", raising=False)
 
     async def failed_fetch(url, **options):
