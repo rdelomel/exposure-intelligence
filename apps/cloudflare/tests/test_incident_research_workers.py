@@ -121,6 +121,51 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(result["confidence"],30)
         self.assertIsNone(result["incident_date"])
 
+
+    def test_otx_adapter_extracts_only_pulse_metadata(self):
+        payload = json.dumps({
+            "results": [{
+                "id": "0123456789abcdef01234567",
+                "name": "Synthetic Australian ransomware campaign",
+                "author": {"username": "example-researcher"},
+                "modified": "2026-12-16T10:00:00Z",
+                "description": "DO NOT RETAIN",
+                "indicators": [{"type": "email", "indicator": "person@example.com"}],
+                "malware_samples": ["DO NOT FETCH"],
+            }]
+        }).encode()
+        endpoint = "https://otx.alienvault.com/api/v1/pulses/subscribed"
+        records = worker.otx_pulse_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertIn("Synthetic Australian ransomware campaign", records[0]["title"])
+        self.assertIn("example-researcher", records[0]["title"])
+        self.assertEqual(records[0]["reference"], "otx-pulse:0123456789abcdef01234567")
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertEqual(records[0]["evidence_type"], "other")
+        self.assertEqual(records[0]["confidence"], 25)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("description", str(records))
+        self.assertNotIn("person@example.com", str(records))
+        self.assertNotIn("malware_samples", str(records))
+
+    def test_otx_adapter_rejects_unapproved_host_and_path(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.otx_pulse_items(b'{"results":[]}', "https://attacker.example/api/v1/pulses/subscribed")
+        with self.assertRaises(worker.WorkerError):
+            worker.otx_pulse_items(b'{"results":[]}', "https://otx.alienvault.com/api/v1/pulses/my")
+
+    def test_otx_observation_is_low_confidence_unverified_metadata(self):
+        item = {"title":"OTX threat-intelligence pulse: Synthetic campaign",
+                "url":"https://otx.alienvault.com/api/v1/pulses/subscribed",
+                "reference":"otx-pulse:0123456789abcdef01234567",
+                "reported_status":"unverified_claim","evidence_type":"other",
+                "confidence":25,"incident_date":"2026-12-16"}
+        result = worker.observation({"source_id":"alienvault-otx-subscribed-pulses"},item,"open_web")
+        self.assertEqual(result["reported_status"],"unverified_claim")
+        self.assertEqual(result["evidence_type"],"other")
+        self.assertEqual(result["confidence"],25)
+        self.assertIsNone(result["incident_date"])
+
     def test_incident_matching_requires_distinctive_overlap(self):
         terms = {"example", "organisation", "security", "incident"}
         self.assertTrue(worker.matches("Example Organisation security incident notice", terms))
