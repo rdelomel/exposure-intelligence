@@ -164,7 +164,12 @@ async def create_from_report(observation_id: str) -> dict | None:
                (task_id,incident_id,channel,source_ids_json,query_bundle_json,status,
                 error_code,created_at)
                VALUES (?,?,?,?,?,?,?,?)
-               ON CONFLICT(incident_id,channel) DO NOTHING"""
+               ON CONFLICT(incident_id,channel) DO UPDATE SET
+                 source_ids_json=excluded.source_ids_json,
+                 query_bundle_json=excluded.query_bundle_json,
+                 status=excluded.status,error_code=excluded.error_code,
+                 created_at=excluded.created_at
+               WHERE incident_research_tasks.status='skipped' AND excluded.status='queued'"""
         ).bind(task_id, incident_id, channel, json.dumps(source_ids),
                json.dumps(bundle, sort_keys=True), task_status, error_code, now).run()
         changes = await _changes(db, result)
@@ -265,6 +270,17 @@ async def list_tasks(
     authorization: str | None = Header(default=None),
 ):
     _auth(authorization)
+    now = _iso()
+    await worker_env.DB.prepare(
+        """UPDATE incident_research_tasks
+           SET status='queued',worker_id=NULL,lease_expires_at=NULL,started_at=NULL
+           WHERE channel=? AND status='claimed' AND lease_expires_at<=? AND attempts<20"""
+    ).bind(channel, now).run()
+    await worker_env.DB.prepare(
+        """UPDATE incident_research_tasks SET status='failed',error_code='lease_attempts_exhausted',
+                  completed_at=?,lease_expires_at=NULL
+           WHERE channel=? AND status='claimed' AND lease_expires_at<=? AND attempts>=20"""
+    ).bind(now, channel, now).run()
     where = "WHERE t.channel=?" + ("" if status == "all" else " AND t.status=?")
     binds = [channel, limit] if status == "all" else [channel, status, limit]
     rows = (await worker_env.DB.prepare(
@@ -325,6 +341,8 @@ async def submit_task_results(task_id: str, payload: ResultRequest,
         raise HTTPException(status_code=409, detail="Research task must be claimed before results are submitted")
     if task["worker_id"] != payload.worker_id:
         raise HTTPException(status_code=403, detail="Research task is claimed by a different worker")
+    if task["lease_expires_at"] and task["lease_expires_at"] <= _iso():
+        raise HTTPException(status_code=409, detail="Research task lease has expired")
     source_ids = set(json.loads(task["source_ids_json"]))
     if payload.status == "completed" and payload.error_code:
         raise HTTPException(status_code=422, detail="Completed task cannot include an error code")
