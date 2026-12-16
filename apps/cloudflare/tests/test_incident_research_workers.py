@@ -398,5 +398,53 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(records[0]["reported_status"], "unverified_claim")
 
 
+
+    def test_github_secret_scanning_adapter_extracts_alert_metadata_only(self):
+        payload = json.dumps([{
+            "number": 17,
+            "secret_type": "github_personal_access_token",
+            "secret_type_display_name": "GitHub Personal Access Token",
+            "state": "open",
+            "validity": "active",
+            "created_at": "2026-12-17T01:00:00Z",
+            "updated_at": "2026-12-17T01:05:00Z",
+            "secret": "NEVER RETAIN THIS SECRET",
+            "locations": [{"details": {"path": "private/config.env", "start_line": 4}}],
+            "resolution_comment": "DO NOT RETAIN"
+        }]).encode()
+        endpoint = "https://api.github.com/repos/example-org/example-repo/secret-scanning/alerts"
+        records = worker.github_secret_scanning_alert_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertIn("example-org/example-repo", records[0]["title"])
+        self.assertIn("GitHub Personal Access Token", records[0]["title"])
+        self.assertIn("alert #17", records[0]["title"])
+        self.assertEqual(records[0]["url"], "https://github.com/example-org/example-repo/security/secret-scanning/17")
+        self.assertEqual(records[0]["reference"], "github-secret-alert:example-org/example-repo:17")
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertEqual(records[0]["confidence"], 45)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("NEVER RETAIN", str(records))
+        self.assertNotIn("private/config.env", str(records))
+        self.assertNotIn("resolution_comment", str(records))
+
+    def test_github_secret_scanning_adapter_rejects_wrong_scope_and_invalid_rows(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.github_secret_scanning_alert_items(b'[]', "https://attacker.example/repos/org/repo/secret-scanning/alerts")
+        with self.assertRaises(worker.WorkerError):
+            worker.github_secret_scanning_alert_items(b'[]', "https://api.github.com/repos/org/repo/contents/secret-scanning/alerts")
+        payload = json.dumps([{"number": 0, "secret_type": "token"}, {"number": 2, "secret_type": "../../token"}]).encode()
+        self.assertEqual(worker.github_secret_scanning_alert_items(payload, "https://api.github.com/repos/org/repo/secret-scanning/alerts"), [])
+
+    def test_github_secret_alert_observation_is_unverified_and_not_an_incident_date(self):
+        item = {"title":"GitHub secret-scanning alert in example-org/example-repo: token (alert #17)",
+                "url":"https://github.com/example-org/example-repo/security/secret-scanning/17",
+                "reference":"github-secret-alert:example-org/example-repo:17",
+                "reported_status":"unverified_claim","evidence_type":"other","confidence":45,"incident_date":"2026-12-17"}
+        result = worker.observation({"source_id":"github-secret-scanning-alerts"},item,"open_web")
+        self.assertEqual(result["reported_status"],"unverified_claim")
+        self.assertEqual(result["evidence_type"],"other")
+        self.assertEqual(result["confidence"],45)
+        self.assertIsNone(result["incident_date"])
+
 if __name__ == "__main__":
     unittest.main()
