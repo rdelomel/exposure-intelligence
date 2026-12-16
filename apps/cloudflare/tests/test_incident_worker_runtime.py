@@ -64,3 +64,32 @@ def test_telegram_adapter_fails_closed_without_post_metadata_provider(monkeypatc
         assert str(exc) == "telegram_post_metadata_provider_not_configured"
     else:
         raise AssertionError("Telegram must not be marked complete without post-level metadata")
+
+
+def test_telegram_matches_only_approved_public_channel_and_emits_permalink_metadata():
+    source = {"source_id": "telegram-source", "source_url": "https://t.me/examplechannel"}
+    updates = [
+        {"update_id": 10, "channel_post": {
+            "chat": {"type": "channel", "username": "examplechannel"},
+            "message_id": 42,
+            "text": "Example Retailer confirms a data breach",
+        }},
+        {"update_id": 11, "channel_post": {
+            "chat": {"type": "channel", "username": "unapprovedchannel"},
+            "message_id": 43,
+            "text": "Example Retailer confirms a data breach",
+        }},
+        {"update_id": 12, "message": {
+            "chat": {"type": "private", "username": "examplechannel"},
+            "message_id": 44,
+            "text": "Example Retailer confirms a data breach",
+        }},
+    ]
+    found = worker._telegram_observations(
+        [source], {"search_terms": ["Example Retailer"]}, updates
+    )
+    assert len(found) == 1
+    assert found[0]["source_url"] == "https://t.me/examplechannel/42"
+    assert found[0]["source_reference"] == "examplechannel/42"
+    assert found[0]["title"] == "Public Telegram channel post matched incident terms"
+    assert "Example Retailer confirms a data breach" not in str(found[0])
