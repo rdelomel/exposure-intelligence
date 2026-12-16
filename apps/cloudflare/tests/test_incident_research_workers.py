@@ -213,6 +213,63 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         with self.assertRaises(worker.WorkerError):
             worker.github_advisory_items(b'{"results":[]}', "https://api.github.com/advisories")
 
+    def test_cisa_kev_adapter_extracts_only_catalogue_metadata(self):
+        payload = json.dumps({
+            "title": "Known Exploited Vulnerabilities Catalog",
+            "vulnerabilities": [{
+                "cveID": "CVE-2026-12345",
+                "vendorProject": "Example Vendor",
+                "product": "Example Product",
+                "vulnerabilityName": "Synthetic authentication bypass",
+                "dateAdded": "2026-12-16",
+                "dueDate": "2026-12-30",
+                "knownRansomwareCampaignUse": "Known",
+                "shortDescription": "DO NOT RETAIN",
+                "requiredAction": "DO NOT RETAIN",
+                "notes": "https://attacker.example/payload"
+            }]
+        }).encode()
+        endpoint = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+        records = worker.cisa_kev_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertIn("CVE-2026-12345", records[0]["title"])
+        self.assertIn("Example Vendor Example Product", records[0]["title"])
+        self.assertIn("ransomware use: known", records[0]["title"])
+        self.assertEqual(records[0]["reference"], "cisa-kev:CVE-2026-12345")
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertEqual(records[0]["evidence_type"], "other")
+        self.assertEqual(records[0]["confidence"], 35)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("DO NOT RETAIN", str(records))
+        self.assertNotIn("attacker.example", str(records))
+        self.assertNotIn("requiredAction", str(records))
+
+    def test_cisa_kev_adapter_rejects_unapproved_host_and_path(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.cisa_kev_items(b'{"vulnerabilities":[]}', "https://attacker.example/known_exploited_vulnerabilities.json")
+        with self.assertRaises(worker.WorkerError):
+            worker.cisa_kev_items(b'{"vulnerabilities":[]}', "https://www.cisa.gov/other.json")
+
+    def test_cisa_kev_adapter_rejects_malformed_cve_and_response_shape(self):
+        payload = json.dumps({"vulnerabilities": [
+            {"cveID": "not-a-cve", "vendorProject": "Example"},
+            {"cveID": "CVE-2026-12345", "vendorProject": "Example"}
+        ]}).encode()
+        endpoint = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+        self.assertEqual(len(worker.cisa_kev_items(payload, endpoint)), 1)
+        with self.assertRaises(worker.WorkerError):
+            worker.cisa_kev_items(b'[]', endpoint)
+
+    def test_cisa_kev_observation_is_unverified_vulnerability_context(self):
+        item = {"title":"CISA KEV CVE-2026-12345: Example Vendor Example Product",
+                "url":"https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+                "reference":"cisa-kev:CVE-2026-12345","reported_status":"unverified_claim",
+                "evidence_type":"other","confidence":35,"incident_date":"2026-12-16"}
+        result = worker.observation({"source_id":"cisa-known-exploited-vulnerabilities"},item,"open_web")
+        self.assertEqual(result["reported_status"], "unverified_claim")
+        self.assertEqual(result["evidence_type"], "other")
+        self.assertEqual(result["confidence"], 35)
+        self.assertIsNone(result["incident_date"])
     def test_incident_matching_requires_distinctive_overlap(self):
         terms = {"example", "organisation", "security", "incident"}
         self.assertTrue(worker.matches("Example Organisation security incident notice", terms))
