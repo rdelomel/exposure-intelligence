@@ -263,3 +263,32 @@ Configure the token on the trusted worker host (never in chat or a tracked
     echo
     export GITHUB_SECURITY_TOKEN
 
+
+
+## Public GitHub Gist discovery (metadata-only)
+
+The open-web worker supports the documented public Gist listing endpoint:
+`https://api.github.com/gists/public`. It requests at most 100 public Gist
+metadata records per incident task. The adapter uses the Gist identifier,
+public Gist URL and update timestamp to create a low-confidence discovery
+signal. Description and file-name metadata may be compared transiently with
+the incident search terms, but neither is included in the submitted observation,
+logs or persistent state.
+
+The adapter does not request individual Gist endpoints, raw file URLs, clone
+URLs or file contents. It does not download, archive, parse or scan credential
+material. It does not search private Gists or bypass access controls. Gist
+metadata matching is only a lead: it is not proof that a secret exists, that a
+credential is valid, or that any individual is exposed.
+
+The source candidate `github-public-gists` is pending and disabled in
+`source-catalogue.toml`. Before use, an administrator must review GitHub's
+API terms, acceptable use, attribution, privacy, retention and commercial
+reuse, then separately register, approve and activate the source for
+`incident_research`. Public API availability is not itself commercial-use
+permission.
+
+A later secret-detection stage would be a separate design requiring explicit
+source/purpose approval, transient scanning in a trusted worker, immediate
+redaction and strict tests proving that no secret value or snippet reaches
+logs, the control plane, D1 or user-facing reports.

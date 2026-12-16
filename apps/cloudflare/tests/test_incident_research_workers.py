@@ -446,5 +446,76 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(result["confidence"],45)
         self.assertIsNone(result["incident_date"])
 
+
+    def test_public_gist_adapter_emits_only_neutral_metadata_signal(self):
+        payload = json.dumps([{
+            "id": "abcdef0123456789abcdef01",
+            "public": True,
+            "description": "Example organisation incident report",
+            "updated_at": "2026-12-17T08:00:00Z",
+            "html_url": "https://gist.github.com/abcdef0123456789abcdef01",
+            "files": {
+                "config.env": {
+                    "filename": "config.env",
+                    "content": "NEVER RETAIN THIS SECRET",
+                    "raw_url": "https://gist.githubusercontent.com/raw-secret"
+                }
+            },
+            "owner": {"login": "example-user"}
+        }]).encode()
+        endpoint = "https://api.github.com/gists/public"
+        records = worker.public_gist_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["title"], "Public GitHub Gist metadata matched incident search terms")
+        self.assertEqual(records[0]["url"], "https://gist.github.com/abcdef0123456789abcdef01")
+        self.assertEqual(records[0]["reference"], "github-gist:abcdef0123456789abcdef01")
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertEqual(records[0]["evidence_type"], "other")
+        self.assertEqual(records[0]["confidence"], 15)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("NEVER RETAIN", str(records))
+        self.assertNotIn("gist.githubusercontent.com", str(records))
+        self.assertNotIn("example-user", str(records))
+        self.assertIn("Example organisation incident report", records[0]["match_text"])
+        self.assertIn("config.env", records[0]["match_text"])
+        self.assertNotIn("Example organisation", records[0]["title"])
+
+    def test_public_gist_adapter_skips_private_and_malformed_records(self):
+        payload = json.dumps([
+            {"id": "private1", "public": False, "description": "incident"},
+            {"id": "../bad", "public": True, "description": "incident"},
+            {"id": "valid123", "public": True, "description": "incident"}
+        ]).encode()
+        records = worker.public_gist_items(payload, "https://api.github.com/gists/public")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["reference"], "github-gist:valid123")
+
+    def test_public_gist_adapter_rejects_wrong_endpoint_and_shape(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.public_gist_items(b'[]', "https://attacker.example/gists/public")
+        with self.assertRaises(worker.WorkerError):
+            worker.public_gist_items(b'[]', "https://api.github.com/gists/123")
+        with self.assertRaises(worker.WorkerError):
+            worker.public_gist_items(b'{"items":[]}', "https://api.github.com/gists/public")
+
+    def test_public_gist_observation_contains_no_match_metadata_or_incident_date(self):
+        item = {
+            "title": "Public GitHub Gist metadata matched incident search terms",
+            "url": "https://gist.github.com/abcdef0123456789abcdef01",
+            "reference": "github-gist:abcdef0123456789abcdef01",
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 15,
+            "incident_date": "2026-12-17",
+            "match_text": "private transient description"
+        }
+        result = worker.observation({"source_id": "github-public-gists"}, item, "open_web")
+        self.assertEqual(result["reported_status"], "unverified_claim")
+        self.assertEqual(result["evidence_type"], "other")
+        self.assertEqual(result["confidence"], 15)
+        self.assertIsNone(result["incident_date"])
+        self.assertNotIn("match_text", result)
+        self.assertNotIn("private transient description", str(result))
+
 if __name__ == "__main__":
     unittest.main()
