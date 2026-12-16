@@ -112,7 +112,7 @@ def rss_items(payload, registered):
         if title and link:
             url = urllib.parse.urljoin(registered, link.strip())
             if same_origin(url, registered):
-                items.append({"title":title[:300],"url":url,"published":(published or "")[:80]})
+                items.append({"title":title[:300],"url":url,"published":(published or "")[:80],"incident_date":None})
         if len(items) >= 100: break
     return items
 
@@ -129,7 +129,7 @@ def json_items(payload, registered):
         url = urllib.parse.urljoin(registered,link)
         if same_origin(url,registered):
             published = row.get("published_at") or row.get("published") or row.get("date") or ""
-            items.append({"title":title[:300],"url":url,"published":str(published)[:80]})
+            items.append({"title":title[:300],"url":url,"published":str(published)[:80],\n                          "incident_date":str(row.get("incident_date") or "")[:10]})
     return items
 
 def terms_for(task):
@@ -160,7 +160,7 @@ def observation(source,item,channel):
             "source_reference":"url:"+hashlib.sha256(url.encode()).hexdigest(),
             "source_url":url,"title":" ".join(item["title"].split())[:300],
             "evidence_type":"media_report" if channel=="open_web" else "other",
-            "reported_status":"reported","incident_date":date_only(item.get("published","")),
+            "reported_status":"reported","incident_date":date_only(item.get("incident_date","")),
             "data_categories":["unknown"],"confidence":40,"observed_at":now_iso()}
 
 def collect_feed(task,channel):
