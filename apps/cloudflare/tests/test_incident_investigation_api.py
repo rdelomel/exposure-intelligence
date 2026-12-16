@@ -158,3 +158,27 @@ def test_task_rejects_evidence_from_unapproved_or_unassigned_source(worker):
 
 def test_incident_api_requires_its_own_service_token(worker):
     assert worker.client.get("/internal/v1/incident-investigations").status_code == 503
+
+
+def test_task_listing_includes_only_currently_approved_minimal_source_descriptors(worker):
+    import incident_investigation_api as incidents
+
+    observation_id = seed_report(worker)
+    seed_source(worker, "web-source", "public", "Open Web", "https://publisher.example.com/")
+    worker.env.EI_INCIDENT_RESEARCH_ENABLED = "true"
+    result = asyncio.run(incidents.create_from_report(observation_id))
+    worker.env.EI_INCIDENT_RESEARCH_TOKEN = TOKEN
+    response = worker.client.get(
+        "/internal/v1/incident-investigations/tasks?channel=open_web&status=queued",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200, response.text
+    task = response.json()["tasks"][0]
+    assert task["sources"] == [{
+        "source_id": "web-source",
+        "source_url": "https://publisher.example.com/",
+        "channel_name": "Open Web",
+        "source_type": "public",
+    }]
+    assert "permission_basis" not in task["sources"][0]
+    assert "terms_url" not in task["sources"][0]
