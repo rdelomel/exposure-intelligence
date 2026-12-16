@@ -159,7 +159,7 @@ def observation(source,item,channel):
     return {"source_id":source["source_id"],
             "source_reference":"url:"+hashlib.sha256(url.encode()).hexdigest(),
             "source_url":url,"title":" ".join(item["title"].split())[:300],
-            "evidence_type":"media_report" if channel=="open_web" else "technical_indicator",
+            "evidence_type":"media_report" if channel=="open_web" else "other",
             "reported_status":"reported","incident_date":date_only(item.get("published","")),
             "data_categories":["unknown"],"confidence":40,"observed_at":now_iso()}
 
