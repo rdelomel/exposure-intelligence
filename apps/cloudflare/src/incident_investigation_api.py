@@ -32,10 +32,10 @@ BREACH_TERMS = re.compile(
     r"\b(data breach|data breach|cyber.?attack|ransomware|data leak|"
     r"personal information exposed|customer data exposed|records stolen|"
     r"unauthori[sz]ed access|security incident|data exfiltrat|hacked|"
-    r"breach notice|breach disclosure)\\b", re.I,
+    r"breach notice|breach disclosure)\b", re.I,
 )
 SAFE_REFERENCE = re.compile(r"^[A-Za-z0-9._:/-]{1,180}$")
-SAFE_DATE = re.compile(r"^\\d{4}-\\d{2}-\\d{2}$")
+SAFE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _now() -> datetime:
