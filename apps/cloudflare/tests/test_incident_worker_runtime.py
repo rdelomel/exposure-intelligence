@@ -12,7 +12,7 @@ spec.loader.exec_module(worker)
 
 def test_feed_parser_keeps_only_same_origin_title_and_link():
     payload = b"""<?xml version='1.0'?><rss><channel>
-      <item><title>Example confirms data breach</title><link>https://news.example.com/story/1?utm=x</link></item>
+      <item><title>Example confirms data breach</title><link>https://news.example.com/story/1</link></item>
       <item><title>Offsite link</title><link>https://other.example.net/story/2</link></item>
     </channel></rss>"""
     records = worker._feed_records(payload, "https://news.example.com")
