@@ -753,6 +753,13 @@ async def admin_source_intelligence(session=Depends(require_admin)):
            FROM source_registry WHERE source_type='public'
            ORDER BY enabled DESC,display_name LIMIT 100"""
     ).all()).results
+    research_sources = (await db.prepare(
+        """SELECT source_id,display_name,channel_name,operator_name,source_type,source_url,
+                  permission_status,enabled,permitted_purposes_json,permission_basis,terms_url,
+                  retention_policy,last_reviewed_at,review_due_at,created_at
+           FROM source_registry WHERE channel_name LIKE '%Telegram%' OR source_url LIKE 'https://t.me/%'
+           ORDER BY enabled DESC,display_name LIMIT 100"""
+    ).all()).results
     reports = (await db.prepare(
         """SELECT observation_id,source_id,source_reference,feed_url,report_url,publisher,title,
                   report_type,organisation_label,incident_date,published_at,review_status,
@@ -775,6 +782,7 @@ async def admin_source_intelligence(session=Depends(require_admin)):
         },
         "candidates": [dict(row) for row in candidates],
         "sources": [dict(row) for row in sources],
+        "research_sources": [dict(row) for row in research_sources],
         "pending_reports": [dict(row) for row in reports],
         "discovery_runs": [dict(row) for row in runs],
     }
@@ -823,6 +831,34 @@ async def admin_activate_source(source_id: str, payload: dict, request: Request,
                "reviewer_note": payload.get("reviewer_note", "")}
     token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
     return await source_governance_module.activate_source(
+        source_id, payload, authorization="Bearer " + token
+    )
+
+
+
+
+@app.post("/v1/admin/incident-research-sources")
+async def admin_register_incident_research_source(
+        payload: source_governance_module.IncidentResearchSourceRegistration,
+        request: Request, session=Depends(require_admin)):
+    require_same_origin(request)
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_governance_module.register_incident_research_source(
+        payload, authorization="Bearer " + token,
+        reviewer_id="account:" + session["account_id"]
+    )
+
+
+@app.post("/v1/admin/incident-research-sources/{source_id}/activate")
+async def admin_activate_incident_research_source(source_id: str, payload: dict,
+        request: Request, session=Depends(require_admin)):
+    require_same_origin(request)
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Activation rationale is required")
+    payload = {"reviewer_id": "account:" + session["account_id"],
+               "reviewer_note": payload.get("reviewer_note", "")}
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_governance_module.activate_incident_research_source(
         source_id, payload, authorization="Bearer " + token
     )
 

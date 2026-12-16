@@ -215,3 +215,92 @@ def test_incident_research_purpose_is_explicitly_recorded(worker):
         "SELECT proposed_purposes_json FROM source_candidates WHERE candidate_id=?",
         response.json()["source_candidate_id"],
     ) == purposes
+
+
+def telegram_registration(**overrides):
+    due = (datetime.now(timezone.utc) + timedelta(days=90)).isoformat()
+    data = {
+        "display_name": "Aussie Breach Watch",
+        "channel_name": "Telegram · Aussie Breach Watch",
+        "source_url": "https://t.me/AussieBreachWatch",
+        "terms_url": "https://telegram.org/tos",
+        "permission_basis": "Channel administrator explicitly authorised the bot to read new public posts and process metadata for incident research.",
+        "retention_policy": "Metadata only; no message bodies, attachments, credentials or personal data retained.",
+        "attribution_template": "{publisher} · {title} · {source_reference}",
+        "reviewer_note": "Verified channel ownership, bot access and the permitted metadata-only scope.",
+        "review_due_at": due,
+        "permission_access": True,
+        "permission_collection": True,
+        "permission_processing": True,
+        "permission_retention": True,
+        "terms_reviewed": True,
+        "privacy_reviewed": True,
+        "provenance_reviewed": True,
+        "retention_reviewed": True,
+        "security_reviewed": True,
+        "jurisdiction_reviewed": True,
+    }
+    data.update(overrides)
+    return data
+
+
+def test_telegram_incident_research_source_is_registered_approved_but_disabled(worker):
+    auth = headers(worker)
+    response = worker.client.post(
+        "/internal/v1/source-governance/incident-research-sources",
+        json=telegram_registration(), headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["source_id"] == "telegram-aussiebreachwatch"
+    assert result["channel"] == "public_telegram"
+    assert result["enabled"] is False
+    source = worker.db.conn.execute(
+        "SELECT * FROM source_registry WHERE source_id=?", (result["source_id"],)
+    ).fetchone()
+    assert source["source_type"] == "community"
+    assert source["permission_status"] == "approved"
+    assert source["enabled"] == 0
+    assert source["permitted_purposes_json"] == '["incident_research"]'
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_assessments") == 1
+
+
+def test_telegram_source_activation_is_separate_and_audited(worker):
+    auth = headers(worker)
+    response = worker.client.post(
+        "/internal/v1/source-governance/incident-research-sources",
+        json=telegram_registration(), headers=auth,
+    )
+    source_id = response.json()["source_id"]
+    activated = worker.client.post(
+        f"/internal/v1/source-governance/incident-research-sources/{source_id}/activate",
+        json={"reviewer_id": "operator-1", "reviewer_note": "Bot admin and channel scope confirmed; begin new-post metadata monitoring."},
+        headers=auth,
+    )
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["enabled"] is True
+    assert worker.db.scalar("SELECT enabled FROM source_registry WHERE source_id=?", source_id) == 1
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM source_review_events WHERE source_id=? AND decision='metadata_updated'",
+        source_id,
+    ) == 1
+
+
+def test_telegram_source_rejects_missing_permission_review(worker):
+    auth = headers(worker)
+    response = worker.client.post(
+        "/internal/v1/source-governance/incident-research-sources",
+        json=telegram_registration(permission_collection=False), headers=auth,
+    )
+    assert response.status_code == 422
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
+
+
+def test_telegram_source_rejects_non_channel_or_non_telegram_urls(worker):
+    auth = headers(worker)
+    response = worker.client.post(
+        "/internal/v1/source-governance/incident-research-sources",
+        json=telegram_registration(source_url="https://example.com/channel"), headers=auth,
+    )
+    assert response.status_code == 422
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
