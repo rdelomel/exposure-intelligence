@@ -131,3 +131,19 @@ data_fields = ["osv_id", "matched_cve_or_ghsa_id", "published", "modified", "wit
 excluded_fields = ["summary", "details", "affected_packages", "version_ranges", "commit_ranges", "references", "severity_vectors", "credits", "exploit_code", "attachments"]
 permission_basis = "Public unauthenticated identifier lookup documented by OSV.dev. OSV aggregates upstream databases with varying licences; review record provenance, upstream licence, attribution, retention and commercial reuse before approval."
 terms_url = "https://google.github.io/osv.dev/faq/"
+
+[[sources]]
+source_id = "github-secret-scanning-alerts"
+publisher = "GitHub Secret Scanning"
+adapter = "github_secret_scanning_alert_metadata"
+source_url = "https://api.github.com/repos/OWNER/REPOSITORY/secret-scanning/alerts"
+source_type = "official"
+source_family = "credential_exposure_signal"
+record_type = "unverified_secret_scanning_alert"
+permission_status = "pending"
+enabled = false
+collection_mode = "owner_authorised_alert_metadata_only"
+data_fields = ["repository", "alert_number", "secret_type", "alert_state", "validity", "created_at", "updated_at"]
+excluded_fields = ["secret_values", "credential_material", "locations", "file_paths", "commit_diffs", "source_code", "raw_payloads", "personal_data"]
+permission_basis = "Requires explicit repository-owner authorisation and a GitHub token with read-only security_events access. Review GitHub terms, data minimisation, retention, attribution and commercial reuse before approval."
+terms_url = "https://docs.github.com/en/rest/secret-scanning/secret-scanning"
