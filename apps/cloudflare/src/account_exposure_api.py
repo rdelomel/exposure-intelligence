@@ -233,10 +233,10 @@ async def list_exposure_reports(session=Depends(_current_session)):
     reports = []
     for service in services:
         rows = (await db.prepare(
-            """SELECT c.claim_id,c.correlation_key,c.source_id,c.source_reference,
+            """SELECT c.correlation_key,c.source_id,c.source_reference,
                       c.published_at,c.claimed_incident_date,c.organisation,
-                      c.data_categories_json,c.claim_status,c.confidence_score,
-                      c.confidence_band,c.summary,c.last_observed_at,
+                      c.data_categories_json,c.confidence_score,
+                      c.confidence_band,c.last_observed_at,
                       COALESCE(s.display_name,c.source_id) AS source_name,
                       (SELECT COUNT(DISTINCT c2.source_id) FROM exposure_claims c2
                        WHERE c2.correlation_key=c.correlation_key
