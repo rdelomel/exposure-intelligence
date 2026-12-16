@@ -21,6 +21,31 @@ A task is not proof of exposure. Results remain incident research observations a
 create exposure claims. Sources are revalidated by the Cloudflare API when tasks are listed
 and again when evidence is submitted.
 
+## Ransomware aggregator adapter
+
+The open-web worker includes a narrowly scoped Ransomware.live v2 recent-victims
+adapter for `https://api.ransomware.live/v2/recentvictims`. It reads only the
+victim label, claimed group, country and discovery timestamp. It does not follow
+victim websites or consume descriptions, screenshots, press links, infostealer
+counts, ransom notes, IOCs, files or leak-site pages.
+
+Each returned record is represented as an **unverified ransomware claim** with
+low initial confidence, a stable metadata-derived reference and the aggregator
+API as provenance. The API's discovery timestamp is not treated as the incident
+date. Matching an incident task is not proof of compromise and cannot create a
+personal exposure claim.
+
+The candidate source definition is in `source-catalogue.toml`. It is pending
+and disabled: public unauthenticated access does not establish commercial reuse
+permission. An administrator must assess terms, attribution, retention and
+jurisdiction, register the source, and separately activate it before tasks can
+collect it.
+
+Ransomwatch's original `joshhighet/ransomwatch` project is archived and its
+published posts dataset is historical (last known collection date 2025-06-17).
+It is listed as a historical reference only, not a live alert feed. Do not use
+its old dataset as evidence of current ransomware activity.
+
 ## Prerequisites
 
 1. Deploy the merged Cloudflare application and apply migrations 0034 and 0035.
