@@ -184,3 +184,22 @@ mean that a specific organisation is vulnerable or compromised, and it is not
 evidence of personal exposure. The source remains pending and disabled until
 terms, attribution, retention and commercial reuse are reviewed and an
 administrator separately approves and activates it.
+
+## OSV.dev vulnerability identifier correlation
+
+The open-web worker supports OSV.dev's public `GET /v1/vulns/{id}` endpoint.
+It performs lookups only when the incident task already contains an explicit
+CVE or GHSA identifier, with a maximum of five unique identifiers per task.
+It does not infer package names, scan repositories, query package versions,
+or download source code.
+
+The adapter retains only the OSV record ID, the explicitly matched identifier,
+publication/modification dates and withdrawn status. It excludes summaries,
+details, package names, affected versions, commit ranges, references, severity
+vectors, credits and attachments. Records are unverified vulnerability context,
+not proof that a target uses an affected dependency or has been compromised.
+
+OSV aggregates upstream vulnerability databases whose licences can vary by
+source. The catalogue entry remains pending and disabled until the record's
+upstream provenance/licence, attribution, retention and commercial reuse are
+reviewed and an administrator separately approves and activates it.

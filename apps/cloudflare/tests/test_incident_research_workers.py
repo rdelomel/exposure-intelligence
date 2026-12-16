@@ -271,6 +271,58 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(result["evidence_type"], "other")
         self.assertEqual(result["confidence"], 35)
         self.assertIsNone(result["incident_date"])
+    def test_osv_adapter_extracts_only_identifier_and_lifecycle_metadata(self):
+        payload = json.dumps({
+            "id": "GHSA-abcd-1234-efgh",
+            "aliases": ["CVE-2026-12345"],
+            "published": "2026-12-01T00:00:00Z",
+            "modified": "2026-12-16T10:00:00Z",
+            "summary": "DO NOT RETAIN summary",
+            "details": "DO NOT RETAIN detailed vulnerability text",
+            "affected": [{"package": {"name": "secret-package", "ecosystem": "npm"}, "versions": ["1.2.3"]}],
+            "references": [{"url": "https://attacker.example/exploit"}],
+            "severity": [{"score": "9.8"}]
+        }).encode()
+        endpoint = "https://api.osv.dev/v1/vulns"
+        records = worker.osv_vulnerability_items(payload, endpoint, "CVE-2026-12345")
+        self.assertEqual(len(records), 1)
+        self.assertIn("CVE-2026-12345", records[0]["title"])
+        self.assertIn("GHSA-abcd-1234-efgh", records[0]["title"])
+        self.assertEqual(records[0]["url"], "https://osv.dev/vulnerability/GHSA-abcd-1234-efgh")
+        self.assertEqual(records[0]["reference"], "osv:GHSA-abcd-1234-efgh")
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertEqual(records[0]["evidence_type"], "other")
+        self.assertEqual(records[0]["confidence"], 25)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("DO NOT RETAIN", str(records))
+        self.assertNotIn("secret-package", str(records))
+        self.assertNotIn("attacker.example", str(records))
+
+    def test_osv_adapter_requires_requested_identifier_alias_match(self):
+        payload = json.dumps({"id": "GHSA-abcd-1234-efgh", "aliases": ["CVE-2026-11111"]}).encode()
+        self.assertEqual(worker.osv_vulnerability_items(payload, "https://api.osv.dev/v1/vulns", "CVE-2026-22222"), [])
+
+    def test_osv_adapter_rejects_wrong_endpoint_and_invalid_identifier(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.osv_vulnerability_items(b'{}', "https://attacker.example/v1/vulns", "CVE-2026-12345")
+        with self.assertRaises(worker.WorkerError):
+            worker.osv_vulnerability_items(b'{}', "https://api.osv.dev/v1/vulns", "../../etc/passwd")
+
+    def test_osv_identifier_extraction_is_bounded_and_deduplicated(self):
+        task = {"query_bundle": {"incident_title": "CVE-2026-12345 incident",
+                                 "search_terms": ["CVE-2026-12345", "GHSA-abcd-1234-efgh"]}}
+        self.assertEqual(worker.osv_identifiers_for(task), ["CVE-2026-12345", "GHSA-ABCD-1234-EFGH"])
+
+    def test_osv_observation_is_unverified_and_not_an_incident_date(self):
+        item = {"title":"OSV vulnerability record: CVE-2026-12345 (record GHSA-abcd-1234-efgh)",
+                "url":"https://osv.dev/vulnerability/GHSA-abcd-1234-efgh",
+                "reference":"osv:GHSA-abcd-1234-efgh","reported_status":"unverified_claim",
+                "evidence_type":"other","confidence":25,"incident_date":"2026-12-16"}
+        result = worker.observation({"source_id":"osv-vulnerability-records"},item,"open_web")
+        self.assertEqual(result["reported_status"], "unverified_claim")
+        self.assertEqual(result["evidence_type"], "other")
+        self.assertEqual(result["confidence"], 25)
+        self.assertIsNone(result["incident_date"])
     def test_incident_matching_requires_distinctive_overlap(self):
         terms = {"example", "organisation", "security", "incident"}
         self.assertTrue(worker.matches("Example Organisation security incident notice", terms))
