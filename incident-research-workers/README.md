@@ -168,3 +168,19 @@ This is vulnerability disclosure monitoring, not a feed of private repository
 incidents or unpublished security reports. The source remains pending and
 disabled until API terms, attribution, retention and commercial reuse are
 reviewed and an administrator separately approves and activates it.
+
+## CISA Known Exploited Vulnerabilities (KEV) catalogue
+
+The open-web worker supports the official CISA KEV JSON catalogue at:
+`https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json`.
+No API key is required. The adapter reads only the CVE identifier, vendor/project,
+product, vulnerability name, date added, due date and the catalogue's
+known-ransomware-campaign-use flag.
+
+It does not retain the catalogue's short descriptions, required actions, notes,
+exploit code, indicators or attachments. Records are low-confidence,
+unverified vulnerability-context observations; catalogue inclusion does not
+mean that a specific organisation is vulnerable or compromised, and it is not
+evidence of personal exposure. The source remains pending and disabled until
+terms, attribution, retention and commercial reuse are reviewed and an
+administrator separately approves and activates it.
