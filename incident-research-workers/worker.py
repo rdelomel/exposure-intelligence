@@ -297,6 +297,57 @@ def misp_manifest_items(payload, registered):
     return items
 
 
+
+def github_advisory_items(payload, registered):
+    """Extract public GitHub Advisory Database metadata; never retain descriptions or package ranges."""
+    parsed = safe_registered_url(registered)
+    if parsed.hostname.casefold() != "api.github.com" or parsed.path.rstrip("/") != "/advisories":
+        raise WorkerError("github_advisory_endpoint_not_allowed")
+    try:
+        rows = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("github_advisory_json_invalid") from exc
+    if not isinstance(rows, list):
+        raise WorkerError("github_advisory_response_shape_invalid")
+    items = []
+    for row in rows[:100]:
+        if not isinstance(row, dict):
+            continue
+        ghsa = row.get("ghsa_id")
+        if not isinstance(ghsa, str) or not re.fullmatch(r"GHSA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}", ghsa):
+            continue
+        summary = row.get("summary")
+        if not isinstance(summary, str):
+            continue
+        summary = " ".join(summary.split()).strip()
+        if not summary or len(summary) > 220:
+            continue
+        cve = row.get("cve_id")
+        if not isinstance(cve, str) or not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve):
+            cve = ""
+        severity = row.get("severity")
+        if not isinstance(severity, str) or severity.casefold() not in {"unknown", "low", "medium", "high", "critical"}:
+            severity = "unknown"
+        published = row.get("published_at")
+        if not isinstance(published, str):
+            published = ""
+        published = published[:40]
+        title = f"GitHub security advisory {ghsa}"
+        if cve:
+            title += f" ({cve})"
+        title += f": {summary} [severity: {severity.casefold()}]"
+        items.append({
+            "title": title[:300],
+            "url": "https://github.com/advisories/" + ghsa,
+            "published": published,
+            "incident_date": None,
+            "reference": "github-ghsa:" + ghsa,
+            "evidence_type": "other",
+            "confidence": 30,
+        })
+    return items
+
+
 def terms_for(task):
     bundle = task.get("query_bundle") or {}
     values = [bundle.get("incident_title",""),bundle.get("organisation","")]
@@ -344,6 +395,15 @@ def collect_feed(task,channel):
             query_url = registered + "?page=1&limit=50"
             raw,ctype = request(query_url,timeout=10,headers={"X-OTX-API-KEY":OTX_API_KEY})
             items = otx_pulse_items(raw,registered)
+        elif parsed.hostname and parsed.hostname.casefold() == "api.github.com":
+            if parsed.path.rstrip("/") != "/advisories":
+                raise WorkerError("github_advisory_endpoint_not_allowed")
+            query_url = registered + "?type=reviewed&per_page=100&sort=updated&direction=desc"
+            raw,ctype = request(query_url,timeout=10,headers={
+                "Accept":"application/vnd.github+json",
+                "X-GitHub-Api-Version":"2026-03-10"
+            })
+            items = github_advisory_items(raw,registered)
         else:
             raw,ctype = request(registered,timeout=10)
             if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
