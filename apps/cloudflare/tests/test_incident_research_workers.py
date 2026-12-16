@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+WORKER_PATH = ROOT / "incident-research-workers" / "worker.py"
+spec = importlib.util.spec_from_file_location("ei_incident_worker", WORKER_PATH)
+worker = importlib.util.module_from_spec(spec)
+assert spec and spec.loader
+spec.loader.exec_module(worker)
+
+
+class IncidentResearchWorkerTests(unittest.TestCase):
+    def test_rss_parser_extracts_only_title_link_and_date(self):
+        payload = b"""<?xml version="1.0"?><rss><channel><item>
+          <title>Example Organisation confirms security incident</title>
+          <link>https://publisher.example/news/incident-1</link>
+          <pubDate>2026-12-16T00:00:00Z</pubDate>
+          <description>BODY MUST NOT BE RETURNED</description>
+        </item></channel></rss>"""
+        records = worker.rss_items(payload, "https://publisher.example/feed.xml")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["title"], "Example Organisation confirms security incident")
+        self.assertNotIn("description", records[0])
+        self.assertNotIn("BODY MUST NOT BE RETURNED", str(records))
+
+    def test_rss_parser_rejects_cross_origin_links(self):
+        payload = b"""<rss><channel><item><title>Incident</title>
+          <link>https://other.example/leak</link></item></channel></rss>"""
+        self.assertEqual(worker.rss_items(payload, "https://publisher.example/feed.xml"), [])
+
+    def test_rss_parser_rejects_xml_entities(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.rss_items(b"<!DOCTYPE x [<!ENTITY e SYSTEM 'file:///etc/passwd'>]><rss/>",
+                             "https://publisher.example/feed.xml")
+
+    def test_json_parser_accepts_only_same_origin_metadata(self):
+        payload = b'{"items":[{"title":"Incident notice","url":"/notices/1","body":"do not retain"},{"title":"Other","url":"https://other.example/x"}]}'
+        records = worker.json_items(payload, "https://portal.example/api/feed")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["url"], "https://portal.example/notices/1")
+        self.assertNotIn("body", records[0])
+
+    def test_incident_matching_requires_distinctive_overlap(self):
+        terms = {"example", "organisation", "security", "incident"}
+        self.assertTrue(worker.matches("Example Organisation security incident notice", terms))
+        self.assertFalse(worker.matches("Weather forecast for tomorrow", terms))
+
+    def test_registered_source_rejects_private_hosts_and_query_strings(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.safe_registered_url("https://127.0.0.1/feed")
+        with self.assertRaises(worker.WorkerError):
+            worker.safe_registered_url("https://publisher.example/feed?token=x")
+
+    def test_telegram_result_contains_permalink_but_not_message_body(self):
+        task = {"sources":[{"source_id":"telegram-test","source_url":"https://t.me/example_channel"}],
+                "query_bundle":{"incident_title":"Example Organisation security incident",
+                                "search_terms":["Example Organisation","security incident"]}}
+        updates = [{"channel_post":{"chat":{"username":"example_channel"},"message_id":42,
+                    "text":"Example Organisation confirms a security incident and is investigating."}}]
+        records = worker.collect_telegram(task, updates)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["source_url"], "https://t.me/example_channel/42")
+        self.assertEqual(records[0]["source_reference"], "example_channel/42")
+        self.assertNotIn("confirms a security incident", str(records))
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+
+
+if __name__ == "__main__":
+    unittest.main()
