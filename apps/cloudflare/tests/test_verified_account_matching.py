@@ -187,3 +187,20 @@ def test_existing_brevo_setting_selects_channel_specific_email_and_sms(worker):
     provider = worker.main.get_delivery_provider()
     assert provider.can_deliver("email", "alice@example.test")
     assert provider.can_deliver("phone", "+61412345678")
+
+def test_customer_can_delete_identity_profile(worker):
+    profile = _profile(worker, phone=None)
+    deleted = worker.client.delete(f"/v1/identity-profiles/{profile['id']}")
+    assert deleted.status_code == 200, deleted.text
+    assert worker.client.get("/v1/identity-profiles").json()["profiles"] == []
+
+
+def test_customer_can_delete_all_declared_services(worker):
+    login(worker)
+    for name, domain in (("Service A", "service-a.example"), ("Service B", "service-b.example")):
+        response = worker.client.post("/v1/account-services",
+            json={"service_name": name, "service_domain": domain})
+        assert response.status_code == 200
+    deleted = worker.client.delete("/v1/account-services")
+    assert deleted.status_code == 200
+    assert worker.client.get("/v1/account-services").json()["services"] == []
