@@ -453,6 +453,53 @@ def github_repository_release_items(payload, registered):
     return items
 
 
+
+def public_gist_items(payload, registered):
+    """Extract public Gist discovery metadata; never retain descriptions or file names."""
+    parsed = safe_registered_url(registered)
+    if parsed.hostname.casefold() != "api.github.com" or parsed.path.rstrip("/") != "/gists/public":
+        raise WorkerError("github_gist_endpoint_not_allowed")
+    try:
+        rows = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("github_gist_json_invalid") from exc
+    if not isinstance(rows, list):
+        raise WorkerError("github_gist_response_shape_invalid")
+    items = []
+    for row in rows[:100]:
+        if not isinstance(row, dict) or row.get("public") is not True:
+            continue
+        gist_id = row.get("id")
+        if not isinstance(gist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", gist_id):
+            continue
+        description = row.get("description")
+        if not isinstance(description, str):
+            description = ""
+        # Descriptions and file names are transient match inputs only. They are
+        # deliberately excluded from the returned observation and all logs.
+        description = description[:2000]
+        files = row.get("files")
+        filenames = []
+        if isinstance(files, dict):
+            for filename in list(files.keys())[:50]:
+                if isinstance(filename, str):
+                    filenames.append(filename[:200])
+        updated = row.get("updated_at")
+        if not isinstance(updated, str) or len(updated) > 40:
+            updated = ""
+        items.append({
+            "title": "Public GitHub Gist metadata matched incident search terms",
+            "url": "https://gist.github.com/" + gist_id,
+            "published": updated,
+            "incident_date": None,
+            "reference": "github-gist:" + gist_id,
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 15,
+            "match_text": " ".join([description, *filenames])[:12000],
+        })
+    return items
+
 def cisa_kev_items(payload, registered):
     """Extract selected CISA KEV catalogue metadata only; never retain descriptions or actions."""
     parsed = safe_registered_url(registered)
@@ -641,6 +688,13 @@ def collect_feed(task,channel):
                     "X-GitHub-Api-Version":"2026-03-10"
                 })
                 items = github_repository_release_items(raw,registered)
+            elif parsed.path.rstrip("/") == "/gists/public":
+                query_url = registered + "?per_page=100"
+                raw,ctype = request(query_url,timeout=10,headers={
+                    "Accept":"application/vnd.github+json",
+                    "X-GitHub-Api-Version":"2026-03-10"
+                })
+                items = public_gist_items(raw,registered)
             else:
                 raise WorkerError("github_endpoint_not_allowed")
         elif parsed.hostname and parsed.hostname.casefold() == "www.cisa.gov":
@@ -672,7 +726,7 @@ def collect_feed(task,channel):
             else:
                 items = json_items(raw,registered) if "json" in ctype.casefold() or raw.lstrip().startswith((b"{",b"[")) else rss_items(raw,registered)
         for item in items:
-            if matches(item["title"],terms):
+            if matches(item.get("match_text") or item["title"],terms):
                 evidence.append(observation(source,item,channel))
                 if len(evidence)>=20: return evidence
     return evidence
