@@ -46,10 +46,44 @@ a{color:var(--accent)}.empty{padding:26px;text-align:center;color:var(--muted)}.
 </div><p class="meta">Select multiple categories with Ctrl/Cmd. Restricted or access-controlled sources are research leads only; no credential or raw leaked-data collection is authorised by discovery.</p>
 </section>
 <nav aria-label="Source administration views">
-<button class="tab" data-tab="candidates" aria-selected="true">Discovery queue</button><button class="tab" data-tab="sources" aria-selected="false">Approved channels</button><button class="tab" data-tab="reports" aria-selected="false">Breach reports</button><button class="tab" data-tab="runs" aria-selected="false">Discovery history</button>
+<button class="tab" data-tab="candidates" aria-selected="true">Discovery queue</button><button class="tab" data-tab="sources" aria-selected="false">Approved channels</button><button class="tab" data-tab="research" aria-selected="false">Incident research sources</button><button class="tab" data-tab="reports" aria-selected="false">Breach reports</button><button class="tab" data-tab="runs" aria-selected="false">Discovery history</button>
 </nav>
 <section id="view-candidates"><div class="row"><h2>Candidate assessment queue</h2><button id="refresh">Refresh</button></div><div id="candidates" class="grid"></div></section>
 <section id="view-sources" class="hidden"><h2>Approved channels</h2><div id="sources" class="grid"></div></section>
+<section id="view-research" class="hidden">
+<div class="row"><div><h2>Incident research sources</h2><div class="muted">Separate permission for incident-triggered research. Approval and activation are distinct; no channel history or backfill.</div></div></div>
+<div class="panel">
+<h3>Register a public Telegram channel</h3>
+<form id="telegram-source-form">
+<div class="form-grid">
+<div><label for="tg-display">Source display name</label><input id="tg-display" required value="Aussie Breach Watch" maxlength="120"></div>
+<div><label for="tg-channel">Channel name</label><input id="tg-channel" required value="Telegram · Aussie Breach Watch" maxlength="120"></div>
+<div><label for="tg-url">Public channel URL</label><input id="tg-url" type="url" required value="https://t.me/AussieBreachWatch"></div>
+<div><label for="tg-terms">Terms / permission reference URL</label><input id="tg-terms" type="url" required value="https://telegram.org/tos"></div>
+<div><label for="tg-due">Next review due</label><input id="tg-due" type="datetime-local" required></div>
+</div>
+<label for="tg-basis">Permission basis (document the channel's public status, bot access, administrator authorisation and permitted metadata use)</label>
+<textarea id="tg-basis" minlength="20" required placeholder="Record the exact basis for accessing and processing new public channel posts. Do not claim Telegram terms alone grant channel-owner permission."></textarea>
+<label for="tg-retention">Retention policy</label><textarea id="tg-retention" required>Metadata only. Do not store post bodies, attachments, credentials or personal data. Store title/reference and permitted metadata only; apply the approved retention schedule.</textarea>
+<label for="tg-attribution">Attribution template</label><input id="tg-attribution" required value="{publisher} · {title} · {source_reference}">
+<div class="checks">
+<label><input type="checkbox" id="tg-access" required> Public access and bot access are authorised</label>
+<label><input type="checkbox" id="tg-collection" required> Metadata collection is authorised</label>
+<label><input type="checkbox" id="tg-processing" required> Incident-research processing is authorised</label>
+<label><input type="checkbox" id="tg-retention-ok" required> Metadata retention is authorised</label>
+<label><input type="checkbox" id="tg-terms" required> Terms reviewed</label>
+<label><input type="checkbox" id="tg-privacy" required> Privacy reviewed</label>
+<label><input type="checkbox" id="tg-provenance" required> Provenance reviewed</label>
+<label><input type="checkbox" id="tg-retention-review" required> Retention reviewed</label>
+<label><input type="checkbox" id="tg-security" required> Security reviewed</label>
+<label><input type="checkbox" id="tg-jurisdiction" required> Jurisdiction reviewed</label>
+</div>
+<label for="tg-note">Approval rationale</label><textarea id="tg-note" minlength="10" required placeholder="Summarise the evidence supporting each permission and review."></textarea>
+<div class="form-actions"><button class="primary" type="submit">Record incident-research approval (collection off)</button></div>
+</form>
+</div>
+<div id="research-sources" class="grid"></div>
+</section>
 <section id="view-reports" class="hidden"><h2>Public breach report review</h2><div id="reports" class="grid"></div></section>
 <section id="view-runs" class="hidden"><h2>Discovery history</h2><div id="runs"></div></section>
 <section id="assessment" class="panel hidden">
@@ -119,10 +153,11 @@ function render(){
  <div class="actions"><button data-verify="${esc(c.candidate_id)}">${c.verification_status==="reachable"?"Re-verify":"Verify public URL"}</button><button class="primary" data-assess="${esc(c.candidate_id)}" ${c.verification_status!=="reachable"?"disabled":""}>Assess channel</button></div>
  <p class="meta">AI scores are prioritisation hints, not evidence of legitimacy, permission or operational status.</p></article>`).join("")||'<div class="empty">No pending candidates. Run a discovery campaign to find more.</div>';
  $("#sources").innerHTML=data.sources.map(s=>`<article class="card"><div class="row"><h3>${esc(s.display_name)}</h3><span class="pill ${s.enabled?"good":"warn"}">${s.enabled?"Collecting":"Approved · inactive"}</span></div><p><strong>${esc(s.channel_name||s.display_name)}</strong></p><div class="meta">${esc(s.operator_name)} · ${esc(s.source_url)}</div><p>${esc(s.permission_basis)}</p><div class="meta">Review due: ${date(s.review_due_at)} · Purposes: ${esc(JSON.parse(s.permitted_purposes_json||'[]').join(', ')||'none')}</div>${s.enabled?"":`<label>Activation rationale</label><input id="activation-${esc(s.source_id)}" placeholder="Why should this channel start collecting?"><div class="actions"><button class="primary" data-activate="${esc(s.source_id)}">Activate collection</button></div>`}</article>`).join("")||'<div class="empty">No channels have been approved yet.</div>';
+ $("#research-sources").innerHTML=(data.research_sources||[]).map(s=>`<article class="card"><div class="row"><h3>${esc(s.display_name)}</h3><span class="pill ${s.enabled?"good":"warn"}">${s.enabled?"Active":"Approved · inactive"}</span></div><p><strong>${esc(s.channel_name)}</strong></p><div class="meta">${esc(s.source_url)} · ${esc(s.source_type)} · Review due: ${date(s.review_due_at)}</div><p>${esc(s.permission_basis)}</p><div class="meta">Purposes: ${esc(JSON.parse(s.permitted_purposes_json||"[]").join(", "))}</div>${s.enabled?"":`<label>Activation rationale</label><input id="research-activation-${esc(s.source_id)}" placeholder="Why should this channel start collecting?"><div class="actions"><button class="primary" data-research-activate="${esc(s.source_id)}">Activate incident research</button></div>`}</article>`).join("")||'<div class="empty">No Telegram incident-research sources registered yet.</div>';
  $("#reports").innerHTML=data.pending_reports.map(r=>`<article class="card"><div class="row"><h3>${esc(r.title)}</h3><span class="pill warn">${esc(r.report_type)}</span></div><p>${esc(r.publisher)} · Published: ${date(r.published_at)}</p><div class="meta">Organisation: ${esc(r.organisation_label||"Not identified")} · Incident date: ${esc(r.incident_date||"Unknown")}</div><p><a href="${esc(r.report_url)}" target="_blank" rel="noopener noreferrer">Open original report</a></p><div class="meta">Source: ${esc(r.source_id)} · First observed: ${date(r.first_observed_at)}</div><label>Analyst note</label><input id="report-note-${esc(r.observation_id)}" placeholder="Evidence and rationale for decision"><div class="actions"><button data-report="accepted" data-id="${esc(r.observation_id)}">Accept</button><button data-report="duplicate" data-id="${esc(r.observation_id)}">Duplicate</button><button class="danger" data-report="rejected" data-id="${esc(r.observation_id)}">Reject</button></div></article>`).join("")||'<div class="empty">No public breach reports awaiting review. Reports will appear after an approved channel has been activated and collection is enabled.</div>';
  $("#runs").innerHTML=data.discovery_runs.map(r=>`<div class="card" style="margin-bottom:10px"><div class="row"><strong>${esc(r.campaign)}</strong><span class="pill">${esc(r.status)}</span></div><div class="meta">${date(r.created_at)} · ${esc(r.model)} · ${r.candidate_count} candidates · ${esc(r.categories_json)}</div></div>`).join("")||'<div class="empty">No discovery runs yet.</div>';
 }
-function showTab(name){$$(".tab").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===name)));["candidates","sources","reports","runs"].forEach(x=>$("#view-"+x).classList.toggle("hidden",x!==name));$("#assessment").classList.add("hidden")}
+function showTab(name){$$(".tab").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===name)));["candidates","sources","research","reports","runs"].forEach(x=>$("#view-"+x).classList.toggle("hidden",x!==name));$("#assessment").classList.add("hidden")}
 $$(".tab").forEach(b=>b.addEventListener("click",()=>showTab(b.dataset.tab)));
 $("#refresh").onclick=()=>refresh().catch(e=>notice(e.message,"error"));
 $("#run-discovery").onclick=async()=>{try{const categories=$$("#categories option:checked").map(x=>x.value);if(!categories.length)throw new Error("Select at least one discovery channel");if(categories.length>5)throw new Error("Select no more than five discovery channels per run");const r=await api("/v1/admin/discovery/runs",{method:"POST",body:JSON.stringify({campaign:$("#campaign").value,categories,max_candidates:10})});notice("Discovery completed: "+r.candidate_count+" new candidates. Refreshing queue.");await refresh()}catch(e){notice(e.message,"error")}};
@@ -135,8 +170,23 @@ $("#assessment-form").onsubmit=async e=>{e.preventDefault();const v=id=>$("#"+id
 const purposes=[...(c("purpose-public-reports")?["public_breach_reporting"]:[]),...(c("purpose-incident-research")?["incident_research"]:[])];if(!purposes.length){notice("Select at least one permitted purpose.","error");return}const body={reviewer_id:"admin",channel_name:v("channel-name"),permitted_purposes:purposes,feed_url:v("feed-url"),terms_url:v("terms-url"),permission_basis:v("permission-basis"),retention_policy:v("retention"),attribution_template:v("attribution"),review_due_at:due.toISOString(),permission_access:c("permission-access"),permission_collection:c("permission-collection"),permission_processing:c("permission-processing"),permission_retention:c("permission-retention"),permission_display:c("permission-display"),terms_reviewed:c("terms-reviewed"),privacy_reviewed:c("privacy-reviewed"),provenance_reviewed:c("provenance-reviewed"),retention_reviewed:c("retention-reviewed"),security_reviewed:c("security-reviewed"),jurisdiction_reviewed:c("jurisdiction-reviewed"),display_conditions:v("display-conditions"),reviewer_note:v("review-note"),decision:v("decision")};
 try{const r=await api("/v1/admin/discovery-candidates/"+v("candidate-id")+"/assess",{method:"POST",body:JSON.stringify(body)});notice("Assessment recorded: "+r.decision+". Collection remains disabled.");$("#assessment").classList.add("hidden");await refresh();showTab("sources")}catch(x){notice(x.message,"error")}};
 $("#sources").addEventListener("click",async e=>{const b=e.target.closest("[data-activate]");if(!b)return;const note=$("#activation-"+b.dataset.activate).value;if(note.trim().length<10){notice("Provide an activation rationale of at least 10 characters.","error");return}b.disabled=true;try{await api("/v1/admin/sources/"+b.dataset.activate+"/activate",{method:"POST",body:JSON.stringify({reviewer_note:note})});notice("Channel activated. Scheduled collection still requires the global polling switch.");await refresh()}catch(x){notice(x.message,"error")}});
+
+$("#telegram-source-form").onsubmit=async e=>{
+ e.preventDefault();const v=id=>$("#tg-"+id).value,c=id=>$("#tg-"+id).checked;
+ const due=new Date(v("due"));if(!Number.isFinite(due.getTime())){notice("Set a valid review due date.","error");return}
+ const body={display_name:v("display"),channel_name:v("channel"),source_url:v("url"),terms_url:v("terms"),permission_basis:v("basis"),retention_policy:v("retention"),attribution_template:v("attribution"),review_due_at:due.toISOString(),reviewer_note:v("note"),permission_access:c("access"),permission_collection:c("collection"),permission_processing:c("processing"),permission_retention:c("retention-ok"),terms_reviewed:c("terms"),privacy_reviewed:c("privacy"),provenance_reviewed:c("provenance"),retention_reviewed:c("retention-review"),security_reviewed:c("security"),jurisdiction_reviewed:c("jurisdiction")};
+ try{const r=await api("/v1/admin/incident-research-sources",{method:"POST",body:JSON.stringify(body)});notice("Telegram source approved for incident research. Collection remains disabled.");await refresh();showTab("research");}
+ catch(x){notice(x.message,"error")}
+};
+$("#research-sources").addEventListener("click",async e=>{
+ const b=e.target.closest("[data-research-activate]");if(!b)return;
+ const note=$("#research-activation-"+b.dataset.researchActivate).value;
+ if(note.trim().length<10){notice("Provide an activation rationale of at least 10 characters.","error");return}
+ b.disabled=true;try{await api("/v1/admin/incident-research-sources/"+b.dataset.researchActivate+"/activate",{method:"POST",body:JSON.stringify({reviewer_note:note})});notice("Incident research source activated. Global incident-research switch still controls dispatch.");await refresh()}catch(x){notice(x.message,"error")}
+});
+
 $("#reports").addEventListener("click",async e=>{const b=e.target.closest("[data-report]");if(!b)return;const id=b.dataset.id,note=$("#report-note-"+id).value;if(!note.trim()){notice("An analyst note is required.","error");return}b.disabled=true;try{await api("/v1/admin/breach-reports/"+id+"/review",{method:"POST",body:JSON.stringify({decision:b.dataset.report,reviewer_note:note})});notice("Report review recorded.");await refresh()}catch(x){notice(x.message,"error")}});
 $("#logout").onclick=async()=>{try{await api("/v1/auth/logout",{method:"POST",body:"{}"})}finally{location.href="/"}};
-const due=new Date(Date.now()+90*86400000);due.setMinutes(due.getMinutes()-due.getTimezoneOffset());$("#review-due").value=due.toISOString().slice(0,16);
+const due=new Date(Date.now()+90*86400000);due.setMinutes(due.getMinutes()-due.getTimezoneOffset());$("#review-due").value=due.toISOString().slice(0,16);$("#tg-due").value=due.toISOString().slice(0,16);
 boot();
 </script></body></html>
