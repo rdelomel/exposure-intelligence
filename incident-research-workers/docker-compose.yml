@@ -28,7 +28,7 @@ services:
       EI_WORKER_CHANNEL: public_telegram
       EI_WORKER_ID: telegram-worker
       EI_POLL_SECONDS: ${EI_POLL_SECONDS:-30}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       EI_TELEGRAM_STATE_FILE: /data/telegram-offset.json
     volumes: [telegram_state:/data]
     read_only: true
