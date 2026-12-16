@@ -114,7 +114,7 @@ class IncidentResearchWorkerTests(unittest.TestCase):
     def test_misp_observation_is_low_confidence_and_not_a_personal_exposure(self):
         item = {"title":"MISP OSINT event: Synthetic event","url":"https://www.circl.lu/doc/misp/feed-osint/manifest.json",
                 "reference":"misp-event:12345678-1234-4234-8234-123456789abc",
-                "reported_status":"unverified_claim","confidence":30,"incident_date":"2026-12-16"}
+                "reported_status":"unverified_claim","evidence_type":"other","confidence":30,"incident_date":"2026-12-16"}
         result = worker.observation({"source_id":"misp-circl-osint"},item,"open_web")
         self.assertEqual(result["reported_status"],"unverified_claim")
         self.assertEqual(result["evidence_type"],"other")
