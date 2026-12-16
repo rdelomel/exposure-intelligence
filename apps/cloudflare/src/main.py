@@ -1939,7 +1939,7 @@ async def verify_identifier_challenge(
            SET ownership_status = 'verified', association_basis = 'verified_ownership',
                verified_at = ?, verification_method = ?
            WHERE id = ?"""
-    ).bind(verified_at, f"{owned['identifier_kind']}_otp").run()
+    ).bind(verified_at, f"{owned['identifier_kind']}_otp", claimed["identifier_id"]).run()
     owner = await db.prepare(
         "SELECT profile_id FROM identity_identifiers WHERE id = ?"
     ).bind(claimed["identifier_id"]).first()
