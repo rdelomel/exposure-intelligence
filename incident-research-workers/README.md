@@ -65,6 +65,27 @@ retention rights. Review those terms and separately approve/activate each source
 before any collection. MISP feeds are published event snapshots; this adapter
 reads only the manifest and deliberately does not synchronise full event data.
 
+## AlienVault OTX pulse metadata adapter
+
+The open-web worker has an optional adapter for the OTX subscribed-pulses endpoint:
+`https://otx.alienvault.com/api/v1/pulses/subscribed`. OTX requires a free account
+API key supplied through the runtime-only `OTX_API_KEY` environment variable.
+The key is sent only in the `X-OTX-API-KEY` HTTPS request header and is never
+placed in a URL, source record, log or repository file.
+
+The adapter reads only pulse ID, pulse name, publisher username and modified
+timestamp. It does not read pulse descriptions, indicator values, malware
+samples or attachments. Results are labelled unverified threat-intelligence
+metadata, use low confidence, and are not proof of an incident or personal
+exposure. The catalogue entry is pending and disabled until terms, attribution,
+commercial use and retention are reviewed and an administrator separately
+approves and activates the source.
+
+To enable the adapter at runtime after approval, set `OTX_API_KEY` in the
+trusted worker host's secret environment. Do not paste it into chat or commit
+it to a tracked `.env` file. If it is absent, an OTX task fails closed with
+`otx_api_key_not_configured`; other public feed adapters continue to work.
+
 ## Prerequisites
 
 1. Deploy the merged Cloudflare application and apply migrations 0034 and 0035.
@@ -86,13 +107,17 @@ From the repository root on the NAS or another trusted Docker host:
     echo
     export EI_INCIDENT_RESEARCH_TOKEN
     export EI_CONTROL_PLANE_URL="https://exposure-intelligence.rdelomel.workers.dev"
+    # Optional, only if an OTX source is separately approved and activated:
+    read -rsp "OTX API key (optional): " OTX_API_KEY
+    echo
+    export OTX_API_KEY
     read -rsp "Telegram bot token: " TELEGRAM_BOT_TOKEN
     echo
     export TELEGRAM_BOT_TOKEN
     docker compose -f incident-research-workers/docker-compose.yml up -d --build
     docker compose -f incident-research-workers/docker-compose.yml ps
     docker compose -f incident-research-workers/docker-compose.yml logs --tail=100
-    unset EI_INCIDENT_RESEARCH_TOKEN TELEGRAM_BOT_TOKEN
+    unset EI_INCIDENT_RESEARCH_TOKEN TELEGRAM_BOT_TOKEN OTX_API_KEY
 
 To run only one service, append its Compose service name, e.g. up -d --build open-web-worker.
 Keep the environment variables available to Compose when containers are recreated.
