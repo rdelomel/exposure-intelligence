@@ -79,3 +79,59 @@ def test_output_signature_and_dataset_digest_are_present():
     assert len(result["dataset_sha256"]) == 64
     assert len(result["dataset_signature"]) == 64
     assert result["primary_approver"] != result["secondary_approver"]
+
+def test_signed_hmac_only_synthetic_import_persists_no_raw_identifiers(worker):
+    worker.env.EI_SYNTHETIC_IDENTITY_INGEST_TOKEN = "synthetic-import-token-" + "x" * 40
+    signing_key = "dataset-signing-test-key-" + "x" * 40
+    worker.env.EI_DATASET_SIGNING_KEY = signing_key
+
+    class ImportKeys:
+        def key_for(self, kind):
+            return (("email-import-key-" if kind == "email" else "phone-import-key-") + "x" * 40, "synthetic-v1")
+        def signing_key(self):
+            return signing_key
+
+    approval_record = approval()
+    output = run_synthetic_ingestion(fixture(), approval_record, ImportKeys())
+    response = worker.client.post(
+        "/internal/v1/identity-index/synthetic-import",
+        headers={"Authorization": "Bearer " + worker.env.EI_SYNTHETIC_IDENTITY_INGEST_TOKEN},
+        json=output,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "imported"
+    assert response.json()["raw_data_persisted"] is False
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 2
+    run = worker.db.conn.execute("SELECT mode,status,raw_data_persisted FROM identity_ingestion_runs").fetchone()
+    assert tuple(run) == ("synthetic", "completed", 0)
+    persisted = str([tuple(row) for row in worker.db.conn.execute("SELECT * FROM identity_exposure_index")])
+    assert "Alice@Example.test" not in persisted
+    assert "0412 345 678" not in persisted
+    duplicate = worker.client.post(
+        "/internal/v1/identity-index/synthetic-import",
+        headers={"Authorization": "Bearer " + worker.env.EI_SYNTHETIC_IDENTITY_INGEST_TOKEN},
+        json=output,
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["status"] == "already_imported"
+
+
+def test_synthetic_import_rejects_invalid_signature_and_real_mode(worker):
+    worker.env.EI_SYNTHETIC_IDENTITY_INGEST_TOKEN = "synthetic-import-token-" + "x" * 40
+    worker.env.EI_DATASET_SIGNING_KEY = "dataset-signing-test-key-" + "x" * 40
+
+    class ImportKeys:
+        def key_for(self, kind):
+            return (("email-import-key-" if kind == "email" else "phone-import-key-") + "x" * 40, "synthetic-v1")
+        def signing_key(self):
+            return worker.env.EI_DATASET_SIGNING_KEY
+
+    output = run_synthetic_ingestion(fixture(), approval(), ImportKeys())
+    bad_signature = {**output, "dataset_signature": "0" * 64}
+    headers = {"Authorization": "Bearer " + worker.env.EI_SYNTHETIC_IDENTITY_INGEST_TOKEN}
+    rejected = worker.client.post("/internal/v1/identity-index/synthetic-import", headers=headers, json=bad_signature)
+    assert rejected.status_code == 403
+    real_mode = {**output, "mode": "real"}
+    rejected = worker.client.post("/internal/v1/identity-index/synthetic-import", headers=headers, json=real_mode)
+    assert rejected.status_code == 422
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
