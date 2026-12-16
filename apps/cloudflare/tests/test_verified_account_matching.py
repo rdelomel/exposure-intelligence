@@ -93,3 +93,31 @@ def test_account_services_cannot_be_read_by_another_account(worker):
     worker.client.cookies.clear()
     login(worker, "bob@example.test")
     assert worker.client.get("/v1/account-services").json()["services"] == []
+
+def test_versioned_email_hmac_key_is_used_and_recorded(worker):
+    worker.env.IDENTIFIER_HMAC_KEY_EMAIL = "email-key-material-" + "x" * 40
+    worker.env.IDENTIFIER_HMAC_KEY_VERSION_EMAIL = "v2"
+    profile = _profile(worker, phone=None)
+    row = worker.db.conn.execute(
+        "SELECT identifier_fingerprint,fingerprint_key_version FROM identity_identifiers WHERE id = ?",
+        (profile["identifiers"][0]["id"],),
+    ).fetchone()
+    assert row["fingerprint_key_version"] == "v2"
+    assert row["identifier_fingerprint"] != worker.main.fingerprint("email", EMAIL, worker.env.IDENTIFIER_HMAC_KEY)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+
+
+def test_ownership_challenge_rate_limit_is_shared_across_duplicate_profiles(worker):
+    first = _profile(worker, phone=None)
+    for _ in range(3):
+        response = worker.client.post(
+            f"/v1/identity-profiles/{first['id']}/identifiers/{first['identifiers'][0]['id']}/verification-challenges",
+            json={"identifier_value": EMAIL},
+        )
+        assert response.status_code == 200
+    second = _profile(worker, phone=None)
+    limited = worker.client.post(
+        f"/v1/identity-profiles/{second['id']}/identifiers/{second['identifiers'][0]['id']}/verification-challenges",
+        json={"identifier_value": EMAIL},
+    )
+    assert limited.status_code == 429
