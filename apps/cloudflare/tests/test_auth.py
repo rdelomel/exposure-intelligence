@@ -261,3 +261,70 @@ def test_brevo_provider_fails_closed_without_credentials(worker):
     worker.env.DELIVERY_PROVIDER = "brevo"
     provider = worker.main.get_delivery_provider()
     assert not provider.can_deliver("email", "alice@example.com")
+
+
+def test_brevo_provider_logs_only_safe_http_failure_diagnostic(worker, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+
+    worker.env.ENVIRONMENT = "production"
+    worker.env.DELIVERY_PROVIDER = "brevo"
+    worker.env.BREVO_API_KEY = "test-brevo-api-key"
+    worker.env.BREVO_SENDER_EMAIL = "security@example.com"
+    diagnostics = []
+    monkeypatch.setattr(
+        worker.main,
+        "_delivery_diagnostic",
+        lambda event, **details: diagnostics.append((event, details)),
+    )
+
+    async def rejected_fetch(url, **kwargs):
+        return SimpleNamespace(status=401)
+
+    monkeypatch.setattr(worker.main, "fetch", rejected_fetch)
+    provider = worker.main.get_delivery_provider()
+    try:
+        asyncio.run(provider.send_code("email", "alice@example.com", "123456", "login"))
+        assert False, "Expected Brevo rejection to fail closed"
+    except HTTPException as exc:
+        assert exc.status_code == 503
+        assert exc.detail == "Verification email could not be delivered"
+
+    assert diagnostics == [("brevo_http_rejection", {"http_status": 401})]
+    assert "alice@example.com" not in repr(diagnostics)
+    assert "123456" not in repr(diagnostics)
+    assert "test-brevo-api-key" not in repr(diagnostics)
+
+
+def test_brevo_provider_logs_exception_type_without_exception_message(worker, monkeypatch):
+    import asyncio
+    from fastapi import HTTPException
+
+    worker.env.ENVIRONMENT = "production"
+    worker.env.DELIVERY_PROVIDER = "brevo"
+    worker.env.BREVO_API_KEY = "test-brevo-api-key"
+    worker.env.BREVO_SENDER_EMAIL = "security@example.com"
+    diagnostics = []
+    monkeypatch.setattr(
+        worker.main,
+        "_delivery_diagnostic",
+        lambda event, **details: diagnostics.append((event, details)),
+    )
+
+    async def failed_fetch(url, **kwargs):
+        raise RuntimeError("sensitive transport details must not be logged")
+
+    monkeypatch.setattr(worker.main, "fetch", failed_fetch)
+    provider = worker.main.get_delivery_provider()
+    try:
+        asyncio.run(provider.send_code("email", "alice@example.com", "123456", "login"))
+        assert False, "Expected fetch exception to fail closed"
+    except HTTPException as exc:
+        assert exc.status_code == 503
+        assert exc.detail == "Verification email could not be delivered"
+
+    assert diagnostics == [("brevo_request_exception", {"exception_type": "RuntimeError"})]
+    assert "sensitive transport details" not in repr(diagnostics)
+    assert "alice@example.com" not in repr(diagnostics)
+    assert "123456" not in repr(diagnostics)
