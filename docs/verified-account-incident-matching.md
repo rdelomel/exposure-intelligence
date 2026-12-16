@@ -6,7 +6,7 @@
 2. Ownership challenges use the existing one-time verification mechanism. Brevo can deliver email; an optional Twilio SMS adapter is available when configured. Australian mobile numbers are normalised to E.164.
 3. Personal investigations and the Webz exact-email diagnostic require the submitted email/phone to be verified on an identity profile owned by the signed-in account. The only bypass is the fictional .test/synthetic phone fixture in an explicitly declared development environment with ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS=true; this bypass cannot operate in production.
 4. Customers can declare services they use. Reports match exact declared service domains against public exposure claims and return source provenance, distinct-source counts, claimed data categories and a practical remediation checklist.
-5. The HMAC ingestion package is a standalone, no-network, no-filesystem, synthetic-only runner. It emits only HMAC tags, category flags, key versions and a signed dataset digest. Any non-synthetic source is rejected unconditionally. The D1 schema includes provenance and HMAC-index structures. A signed internal import endpoint accepts synthetic HMAC output only; no real dataset ingestion endpoint is enabled.
+5. The HMAC ingestion package is a standalone, no-network, no-filesystem, synthetic-only runner. It emits only HMAC tags, category flags, key versions and a signed manifest covering the dataset digest and every index entry. Any non-synthetic source is rejected unconditionally. The D1 schema includes provenance and HMAC-index structures. A signed internal import endpoint accepts synthetic HMAC output only; no real dataset ingestion endpoint is enabled.
 
 ## Honest match semantics
 
@@ -41,7 +41,7 @@ From the repository root, create temporary synthetic-only keys and run:
 
 The container runs with network_mode=none, a read-only root filesystem, no Linux capabilities and a non-root UID. It loads only the bundled fictional fixture. It cannot read user-supplied datasets, call D1, call the Worker or accept a real source. Its output contains HMAC tags and synthetic metadata only.
 
-The Worker exposes a separate internal import endpoint at POST /internal/v1/identity-index/synthetic-import. It accepts only the signed HMAC-only synthetic output, requires a dedicated runtime token, verifies the dataset signature, checks two distinct fixture approver references, and persists only HMAC tags, data-category flags, key versions and provenance. The import endpoint rejects any real mode and any raw/unknown fields. Imported synthetic entries expire after 30 days.
+The Worker exposes a separate internal import endpoint at POST /internal/v1/identity-index/synthetic-import. It accepts only the signed HMAC-only synthetic output, requires a dedicated runtime token, verifies the signed output manifest, checks two distinct fixture approver references, and persists only HMAC tags, data-category flags, key versions and provenance. The import endpoint rejects any real mode and any raw/unknown fields. Imported synthetic entries expire after 30 days.
 
 For a synthetic end-to-end import, configure the same temporary EI_DATASET_SIGNING_KEY in the Worker runtime and the container environment, plus a separate EI_SYNTHETIC_IDENTITY_INGEST_TOKEN in the Worker runtime. Then pipe the container output from the trusted host to the Worker:
 
