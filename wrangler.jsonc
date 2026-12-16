@@ -15,7 +15,7 @@
   // dashboard on 16 Dec 2026: production environment, dev verification codes
   // disabled, Brevo delivery. Dev codes fail closed in production.
   "vars": {
-    "BREVO_SENDER_EMAIL": "c8d23b001@smtp-brevo.com",
+    "BREVO_SENDER_EMAIL": "rdelomel@gmail.com",
     "BREVO_SENDER_NAME": "Aussie Breach Watch",
     "DELIVERY_PROVIDER": "brevo",
     "ENABLE_DEV_VERIFICATION_CODES": "false",
