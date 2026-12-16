@@ -348,6 +348,55 @@ def github_advisory_items(payload, registered):
     return items
 
 
+def github_repository_release_items(payload, registered):
+    """Extract release metadata from one explicitly registered public GitHub repository."""
+    parsed = safe_registered_url(registered)
+    if parsed.hostname.casefold() != "api.github.com":
+        raise WorkerError("github_repository_host_not_allowed")
+    match = re.fullmatch(r"/repos/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100})/releases", parsed.path.rstrip("/"))
+    if not match or match.group(1) in {".", ".."} or match.group(2) in {".", ".."}:
+        raise WorkerError("github_repository_endpoint_not_allowed")
+    owner, repository = match.groups()
+    try:
+        rows = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("github_repository_json_invalid") from exc
+    if not isinstance(rows, list):
+        raise WorkerError("github_repository_response_shape_invalid")
+    items = []
+    for row in rows[:50]:
+        if not isinstance(row, dict) or row.get("draft") is True:
+            continue
+        tag = row.get("tag_name")
+        if not isinstance(tag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/+~-]{0,99}", tag):
+            continue
+        name = row.get("name")
+        if not isinstance(name, str):
+            name = ""
+        name = " ".join(name.split()).strip()[:160]
+        author = row.get("author")
+        author_login = author.get("login") if isinstance(author, dict) else ""
+        if not isinstance(author_login, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", author_login):
+            author_login = ""
+        published = row.get("published_at")
+        if not isinstance(published, str) or len(published) > 40:
+            published = ""
+        label = f"GitHub release in {owner}/{repository}: {name or tag} (tag {tag})"
+        if author_login:
+            label += f" [publisher: {author_login}]"
+        items.append({
+            "title": label[:300],
+            "url": registered,
+            "published": published,
+            "incident_date": None,
+            "reference": f"github-release:{owner.casefold()}/{repository.casefold()}:{tag}",
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 20,
+        })
+    return items
+
+
 def cisa_kev_items(payload, registered):
     """Extract selected CISA KEV catalogue metadata only; never retain descriptions or actions."""
     parsed = safe_registered_url(registered)
@@ -512,14 +561,22 @@ def collect_feed(task,channel):
             raw,ctype = request(query_url,timeout=10,headers={"X-OTX-API-KEY":OTX_API_KEY})
             items = otx_pulse_items(raw,registered)
         elif parsed.hostname and parsed.hostname.casefold() == "api.github.com":
-            if parsed.path.rstrip("/") != "/advisories":
-                raise WorkerError("github_advisory_endpoint_not_allowed")
-            query_url = registered + "?type=reviewed&per_page=100&sort=updated&direction=desc"
-            raw,ctype = request(query_url,timeout=10,headers={
-                "Accept":"application/vnd.github+json",
-                "X-GitHub-Api-Version":"2026-03-10"
-            })
-            items = github_advisory_items(raw,registered)
+            if parsed.path.rstrip("/") == "/advisories":
+                query_url = registered + "?type=reviewed&per_page=100&sort=updated&direction=desc"
+                raw,ctype = request(query_url,timeout=10,headers={
+                    "Accept":"application/vnd.github+json",
+                    "X-GitHub-Api-Version":"2026-03-10"
+                })
+                items = github_advisory_items(raw,registered)
+            elif re.fullmatch(r"/repos/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/releases", parsed.path.rstrip("/")):
+                query_url = registered + "?per_page=50"
+                raw,ctype = request(query_url,timeout=10,headers={
+                    "Accept":"application/vnd.github+json",
+                    "X-GitHub-Api-Version":"2026-03-10"
+                })
+                items = github_repository_release_items(raw,registered)
+            else:
+                raise WorkerError("github_endpoint_not_allowed")
         elif parsed.hostname and parsed.hostname.casefold() == "www.cisa.gov":
             if parsed.path.rstrip("/") != "/sites/default/files/feeds/known_exploited_vulnerabilities.json":
                 raise WorkerError("cisa_kev_endpoint_not_allowed")
