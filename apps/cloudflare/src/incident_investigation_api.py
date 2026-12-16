@@ -213,6 +213,7 @@ class EvidenceInput(BaseModel):
 
 class ResultRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    worker_id: str = Field(min_length=3, max_length=100)
     observations: list[EvidenceInput] = Field(default_factory=list, max_length=20)
     status: str = Field(default="completed", pattern="^(completed|failed|partial)$")
     error_code: str | None = Field(default=None, pattern="^[a-z0-9_]{1,80}$")
@@ -306,6 +307,8 @@ async def submit_task_results(task_id: str, payload: ResultRequest,
         raise HTTPException(status_code=404, detail="Research task not found")
     if task["status"] != "claimed":
         raise HTTPException(status_code=409, detail="Research task must be claimed before results are submitted")
+    if task["worker_id"] != payload.worker_id:
+        raise HTTPException(status_code=403, detail="Research task is claimed by a different worker")
     source_ids = set(json.loads(task["source_ids_json"]))
     if payload.status == "completed" and payload.error_code:
         raise HTTPException(status_code=422, detail="Completed task cannot include an error code")
