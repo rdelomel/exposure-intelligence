@@ -386,8 +386,8 @@ def cisa_kev_items(payload, registered):
         label = f"CISA KEV {cve}"
         if selected["vendorProject"] and selected["product"]:
             label += f": {selected['vendorProject']} {selected['product']}"
-        elif selected["vulnerabilityName"]:
-            label += f": {selected['vulnerabilityName']}"
+        if selected["vulnerabilityName"]:
+            label += f" — {selected['vulnerabilityName']}"
         if date_added:
             label += f" [added: {date_added}]"
         if due_date:
