@@ -22,6 +22,7 @@ from source_discovery_campaign_api import router as source_discovery_campaign_ro
 from public_advisory_api import router as public_advisory_router
 from source_governance_api import router as source_governance_router
 from public_breach_report_api import router as public_breach_report_router
+from incident_investigation_api import router as incident_investigation_router
 import source_discovery_api as source_discovery_module
 import source_governance_api as source_governance_module
 import public_breach_report_api as public_breach_report_module
@@ -36,6 +37,7 @@ app.include_router(source_discovery_campaign_router)
 app.include_router(public_advisory_router)
 app.include_router(source_governance_router)
 app.include_router(public_breach_report_router)
+app.include_router(incident_investigation_router)
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = RESULT_TTL
 STALE_JOB_AFTER = timedelta(hours=1)
