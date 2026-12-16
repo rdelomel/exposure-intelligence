@@ -348,6 +348,54 @@ def github_advisory_items(payload, registered):
     return items
 
 
+def cisa_kev_items(payload, registered):
+    """Extract selected CISA KEV catalogue metadata only; never retain descriptions or actions."""
+    parsed = safe_registered_url(registered)
+    if (parsed.hostname.casefold() != "www.cisa.gov"
+        or parsed.path.rstrip("/") != "/sites/default/files/feeds/known_exploited_vulnerabilities.json"):
+        raise WorkerError("cisa_kev_endpoint_not_allowed")
+    try:
+        data = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("cisa_kev_json_invalid") from exc
+    rows = data.get("vulnerabilities") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise WorkerError("cisa_kev_response_shape_invalid")
+    items = []
+    for row in rows[:100]:
+        if not isinstance(row, dict):
+            continue
+        cve = row.get("cveID")
+        if not isinstance(cve, str) or not re.fullmatch(r"CVE-\\d{4}-\\d{4,}", cve):
+            continue
+        selected = {}
+        for key, limit in (("vendorProject", 100), ("product", 100), ("vulnerabilityName", 180)):
+            value = row.get(key)
+            if not isinstance(value, str):
+                value = ""
+            selected[key] = " ".join(value.split()).strip()[:limit]
+        date_added = row.get("dateAdded")
+        due_date = row.get("dueDate")
+        if not isinstance(date_added, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", date_added):
+            date_added = ""
+        if not isinstance(due_date, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", due_date):
+            due_date = ""
+        ransomware_use = row.get("knownRansomwareCampaignUse")
+        if ransomware_use not in {"Known", "Unknown"}:
+            ransomware_use = "Unknown"
+        label = f"CISA KEV {cve}"
+        if selected["vendorProject"] and selected["product"]:
+            label += f": {selected['vendorProject']} {selected['product']}"
+        elif selected["vulnerabilityName"]:
+            label += f": {selected['vulnerabilityName']}"
+        label += f" [ransomware use: {ransomware_use.casefold()}]"
+        items.append({
+            "title": label[:300], "url": registered, "published": date_added,
+            "incident_date": None, "reference": "cisa-kev:" + cve,
+            "reported_status": "unverified_claim", "evidence_type": "other", "confidence": 35,
+        })
+    return items
+
 def terms_for(task):
     bundle = task.get("query_bundle") or {}
     values = [bundle.get("incident_title",""),bundle.get("organisation","")]
@@ -404,6 +452,11 @@ def collect_feed(task,channel):
                 "X-GitHub-Api-Version":"2026-03-10"
             })
             items = github_advisory_items(raw,registered)
+        elif parsed.hostname and parsed.hostname.casefold() == "www.cisa.gov":
+            if parsed.path.rstrip("/") != "/sites/default/files/feeds/known_exploited_vulnerabilities.json":
+                raise WorkerError("cisa_kev_endpoint_not_allowed")
+            raw,ctype = request(registered,timeout=10)
+            items = cisa_kev_items(raw,registered)
         else:
             raw,ctype = request(registered,timeout=10)
             if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
