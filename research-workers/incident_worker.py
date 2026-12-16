@@ -18,8 +18,8 @@ import socket
 import sys
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urljoin, urlsplit, urlunsplit, urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 import xml.etree.ElementTree as ET
 
 API_ROOT = os.environ.get("EI_CONTROL_PLANE_URL", "").rstrip("/")
@@ -190,6 +190,101 @@ def _observation(source: dict, url: str, title: str, evidence_type: str, status:
     }
 
 
+def _telegram_handle(source_url: str) -> str:
+    parsed = urlsplit(source_url)
+    if parsed.scheme != "https" or parsed.hostname != "t.me" or parsed.query or parsed.fragment:
+        raise ValueError("telegram_source_must_be_public_channel_url")
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) != 1 or not re.fullmatch(r"[A-Za-z0-9_]{5,64}", parts[0]):
+        raise ValueError("telegram_source_must_be_public_channel_url")
+    return parts[0]
+
+
+def _telegram_state_path():
+    return os.environ.get("EI_TELEGRAM_STATE_PATH", "/var/lib/ei/telegram-offset.json")
+
+
+def _load_telegram_offset() -> int:
+    try:
+        with open(_telegram_state_path(), "r", encoding="utf-8") as handle:
+            state = json.load(handle)
+    except FileNotFoundError:
+        return 0
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("telegram_offset_state_unreadable") from exc
+    offset = state.get("next_offset") if isinstance(state, dict) else None
+    if not isinstance(offset, int) or offset < 0:
+        raise RuntimeError("telegram_offset_state_invalid")
+    return offset
+
+
+def _save_telegram_offset(offset: int) -> None:
+    path = _telegram_state_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump({"next_offset": offset}, handle)
+        handle.write("\\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def _fetch_telegram_updates(offset: int) -> list[dict]:
+    token = os.environ.get("EI_TELEGRAM_BOT_TOKEN", "").strip()
+    if not re.fullmatch(r"[0-9]{5,}:[A-Za-z0-9_-]{20,}", token):
+        raise ValueError("telegram_bot_token_not_configured")
+    query = urlencode({
+        "offset": offset,
+        "timeout": 0,
+        "allowed_updates": json.dumps(["channel_post", "edited_channel_post"]),
+    })
+    request = Request(
+        f"https://api.telegram.org/bot{token}/getUpdates?{query}",
+        headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+    )
+    try:
+        with urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read(1_000_000))
+    except Exception as exc:
+        raise ValueError(f"telegram_provider_request_failed_{type(exc).__name__.lower()}") from None
+    if not isinstance(payload, dict) or payload.get("ok") is not True or not isinstance(payload.get("result"), list):
+        raise ValueError("telegram_provider_response_invalid")
+    return [item for item in payload["result"] if isinstance(item, dict)]
+
+
+def _telegram_observations(sources: list[dict], bundle: dict, updates: list[dict]) -> list[dict]:
+    approved = {}
+    for source in sources:
+        handle = _telegram_handle(str(source.get("source_url") or ""))
+        approved[handle.casefold()] = source
+    observations = []
+    for update in updates:
+        post = update.get("channel_post") or update.get("edited_channel_post")
+        if not isinstance(post, dict):
+            continue
+        chat = post.get("chat")
+        if not isinstance(chat, dict) or chat.get("type") != "channel":
+            continue
+        handle = chat.get("username")
+        if not isinstance(handle, str) or handle.casefold() not in approved:
+            continue
+        message_id = post.get("message_id")
+        if not isinstance(message_id, int) or message_id < 1:
+            continue
+        # Read post text only in memory for matching. Never retain or log it.
+        transient_text = post.get("text") or post.get("caption") or ""
+        if not isinstance(transient_text, str) or not _matches(transient_text, bundle):
+            continue
+        source = approved[handle.casefold()]
+        permalink = f"https://t.me/{handle}/{message_id}"
+        observations.append(_observation(
+            source, permalink, "Public Telegram channel post matched incident terms",
+            "other", "reported", 20,
+        ))
+    return observations[:20]
+
+
 def collect_source(channel: str, source: dict, bundle: dict) -> list[dict]:
     source_url = source.get("source_url", "")
     onion = channel == "dark_web"
@@ -270,6 +365,12 @@ def run_once() -> int:
     if not isinstance(tasks, list):
         raise RuntimeError("task_list_invalid")
     failures = 0
+    telegram_updates = []
+    telegram_offset = 0
+    if CHANNEL == "public_telegram" and tasks:
+        telegram_offset = _load_telegram_offset()
+        telegram_updates = _fetch_telegram_updates(telegram_offset)
+    all_results_submitted = True
     for task in tasks:
         task_id = task.get("task_id")
         if not isinstance(task_id, str):
@@ -285,11 +386,19 @@ def run_once() -> int:
         task_sources = task.get("sources", [])
         if not isinstance(task_sources, list) or not task_sources:
             errors.append("no_currently_approved_sources")
-        for source in task_sources:
+        elif CHANNEL == "public_telegram":
             try:
-                observations.extend(collect_source(CHANNEL, source, task.get("query_bundle", {})))
+                observations.extend(_telegram_observations(
+                    task_sources, task.get("query_bundle", {}), telegram_updates
+                ))
             except Exception as exc:
-                errors.append(str(exc) if str(exc).startswith(("source_", "open_web_", "deep_web_", "telegram_", "no_currently_", "unsafe_", "cross_", "ambiguous_", "dark_")) else "adapter_error")
+                errors.append(str(exc) if str(exc).startswith("telegram_") else "telegram_adapter_error")
+        else:
+            for source in task_sources:
+                try:
+                    observations.extend(collect_source(CHANNEL, source, task.get("query_bundle", {})))
+                except Exception as exc:
+                    errors.append(str(exc) if str(exc).startswith(("source_", "open_web_", "deep_web_", "telegram_", "no_currently_", "unsafe_", "cross_", "ambiguous_", "dark_")) else "adapter_error")
         status = "completed" if not errors else ("partial" if observations else "failed")
         error_code = None if status == "completed" else (errors[0][:80] if errors else "adapter_failed")
         try:
@@ -302,6 +411,10 @@ def run_once() -> int:
                               "sources_processed": len(task.get("sources", []))}, separators=(",", ":")))
         except RuntimeError:
             failures += 1
+            all_results_submitted = False
+    if CHANNEL == "public_telegram" and telegram_updates and all_results_submitted:
+        next_offset = max(int(item.get("update_id", 0)) for item in telegram_updates) + 1
+        _save_telegram_offset(max(telegram_offset, next_offset))
     return 1 if failures else 0
 
 
