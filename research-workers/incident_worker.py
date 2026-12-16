@@ -386,6 +386,7 @@ def run_once() -> int:
             api_request("POST", f"/internal/v1/incident-investigations/tasks/{task_id}/claim",
                         {"worker_id": WORKER_ID})
         except RuntimeError:
+            all_results_submitted = False
             continue  # Another worker may have claimed it.
         observations = []
         errors = []
