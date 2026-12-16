@@ -16,6 +16,7 @@ from workers import env as worker_env, fetch
 
 from public_feed_adapters import PublicFeedSource, RSSAtomAdvisoryAdapter
 from source_registry_governance import SourceNotApproved, require_approved_source
+from incident_investigation_api import create_from_report
 
 MAX_FEED_BYTES = 256 * 1024
 MAX_SOURCES_PER_RUN = 3
@@ -183,6 +184,9 @@ async def run_due_public_breach_report_polls(max_sources: int = MAX_SOURCES_PER_
                 ).run()
                 if not existing:
                     inserted += 1
+                    # A qualifying headline creates a candidate and channel tasks only
+                    # when the independent incident-research feature flag is enabled.
+                    await create_from_report(observation_id)
             inserted_total += inserted
             await _record_run(db, run_id, source_id, started_at, "succeeded", examined, inserted,
                               None, int((time.monotonic() - timer) * 1000))
