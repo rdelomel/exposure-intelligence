@@ -4,7 +4,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 SCANNER_PATH = ROOT / "incident-research-workers" / "secret_scanner.py"
 spec = importlib.util.spec_from_file_location("ei_secret_scanner", SCANNER_PATH)
 scanner = importlib.util.module_from_spec(spec)
