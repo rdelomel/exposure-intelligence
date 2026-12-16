@@ -35,3 +35,35 @@ last_known_collection_date = "2025-06-17"
 repository_status = "archived_2026-03-03"
 permission_basis = "Public historical archive; verify Unlicense terms, attribution and commercial reuse before any import. Not a live monitoring feed."
 terms_url = "https://github.com/joshhighet/ransomwatch/blob/main/LICENSE"
+
+[[sources]]
+source_id = "misp-circl-osint"
+publisher = "CIRCL"
+adapter = "misp_manifest_metadata"
+source_url = "https://www.circl.lu/doc/misp/feed-osint/manifest.json"
+source_type = "community"
+source_family = "threat_intelligence"
+record_type = "unverified_osint_event"
+permission_status = "pending"
+enabled = false
+collection_mode = "manifest_metadata_only"
+data_fields = ["event_uuid", "event_info", "publisher_name", "event_date", "feed_timestamp"]
+excluded_fields = ["event_json", "attributes", "objects", "indicator_values", "personal_data", "attachments"]
+permission_basis = "Public MISP OSINT feed listed by the MISP project; review feed terms, attribution, retention, and commercial reuse before approval."
+terms_url = "https://www.misp-project.org/communities/"
+
+[[sources]]
+source_id = "misp-botvrij-osint"
+publisher = "Botvrij.eu"
+adapter = "misp_manifest_metadata"
+source_url = "https://www.botvrij.eu/data/feed-osint/manifest.json"
+source_type = "community"
+source_family = "threat_intelligence"
+record_type = "unverified_osint_event"
+permission_status = "pending"
+enabled = false
+collection_mode = "manifest_metadata_only"
+data_fields = ["event_uuid", "event_info", "publisher_name", "event_date", "feed_timestamp"]
+excluded_fields = ["event_json", "attributes", "objects", "indicator_values", "personal_data", "attachments"]
+permission_basis = "Public MISP community feed listed by the MISP project; review feed terms, attribution, retention, and commercial reuse before approval."
+terms_url = "https://www.misp-project.org/communities/"

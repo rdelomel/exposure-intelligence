@@ -46,6 +46,25 @@ published posts dataset is historical (last known collection date 2025-06-17).
 It is listed as a historical reference only, not a live alert feed. Do not use
 its old dataset as evidence of current ransomware activity.
 
+## MISP community feed adapter
+
+The open-web worker supports a restricted MISP `manifest.json` metadata adapter
+for the published CIRCL and Botvrij.eu OSINT feeds. It reads event UUID, event
+info/title, publisher name, event date and feed timestamp from the manifest only.
+It does **not** fetch event JSON files, attributes, objects, indicator values,
+personal data or attachments.
+
+MISP event dates are not treated as dates of a real-world incident. Each event
+is submitted as a low-confidence, unverified OSINT claim with its event UUID as
+a stable reference. This is useful for matching and triage, not proof of an
+organisation compromise or an individual's exposure.
+
+Both feed candidates are pending and disabled in `source-catalogue.toml`.
+Their public listing does not itself settle commercial reuse, attribution or
+retention rights. Review those terms and separately approve/activate each source
+before any collection. MISP feeds are published event snapshots; this adapter
+reads only the manifest and deliberately does not synchronise full event data.
+
 ## Prerequisites
 
 1. Deploy the merged Cloudflare application and apply migrations 0034 and 0035.

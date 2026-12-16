@@ -189,6 +189,61 @@ def ransomware_live_items(payload, registered):
     return items
 
 
+def misp_manifest_items(payload, registered):
+    """Read MISP manifest metadata only; never fetch event JSON or attributes."""
+    parsed = safe_registered_url(registered)
+    if parsed.path.rstrip("/").split("/")[-1] != "manifest.json":
+        raise WorkerError("misp_manifest_endpoint_not_allowed")
+    if parsed.hostname.casefold() not in {"www.circl.lu", "www.botvrij.eu"}:
+        raise WorkerError("misp_manifest_host_not_allowed")
+    try:
+        manifest = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("misp_manifest_json_invalid") from exc
+    if not isinstance(manifest, dict):
+        raise WorkerError("misp_manifest_shape_invalid")
+    items = []
+    for event_uuid, metadata in list(manifest.items())[:100]:
+        if not isinstance(event_uuid, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            event_uuid
+        ) or not isinstance(metadata, dict):
+            continue
+        info = metadata.get("info")
+        if not isinstance(info, str):
+            continue
+        info = " ".join(info.split()).strip()
+        if not info or len(info) > 240:
+            continue
+        org = metadata.get("Orgc")
+        org_name = org.get("name") if isinstance(org, dict) else ""
+        if not isinstance(org_name, str):
+            org_name = ""
+        org_name = " ".join(org_name.split()).strip()[:100]
+        event_date = metadata.get("date")
+        if not isinstance(event_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", event_date):
+            event_date = ""
+        timestamp = metadata.get("timestamp")
+        if not isinstance(timestamp, (str, int)) or not str(timestamp).isdigit():
+            timestamp = ""
+        label = f"MISP OSINT event: {info}"
+        if org_name:
+            label += f" (publisher: {org_name})"
+        if event_date:
+            label += f" [event date: {event_date}]"
+        items.append({
+            "title": label[:300],
+            "url": registered,
+            "published": str(timestamp)[:20],
+            "incident_date": None,
+            "reference": "misp-event:" + event_uuid.casefold(),
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 30,
+        })
+    return items
+
+
 def terms_for(task):
     bundle = task.get("query_bundle") or {}
     values = [bundle.get("incident_title",""),bundle.get("organisation","")]
@@ -217,10 +272,10 @@ def observation(source,item,channel):
     return {"source_id":source["source_id"],
             "source_reference":item.get("reference") or "url:"+hashlib.sha256(url.encode()).hexdigest(),
             "source_url":url,"title":" ".join(item["title"].split())[:300],
-            "evidence_type":"media_report" if channel=="open_web" else "other",
+            "evidence_type":item.get("evidence_type") or ("media_report" if channel=="open_web" else "other"),
             "reported_status":"unverified_claim" if is_ransomware_claim else "reported",
             "incident_date":None if is_ransomware_claim else date_only(item.get("incident_date","")),
-            "data_categories":["unknown"],"confidence":20 if is_ransomware_claim else 40,"observed_at":now_iso()}
+            "data_categories":["unknown"],"confidence":item.get("confidence",20 if is_ransomware_claim else 40),"observed_at":now_iso()}
 
 def collect_feed(task,channel):
     evidence,terms = [],terms_for(task)
@@ -231,6 +286,8 @@ def collect_feed(task,channel):
         parsed = urllib.parse.urlsplit(registered)
         if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
             items = ransomware_live_items(raw,registered)
+        elif parsed.path.rstrip("/").endswith("/manifest.json"):
+            items = misp_manifest_items(raw,registered)
         else:
             items = json_items(raw,registered) if "json" in ctype.casefold() or raw.lstrip().startswith((b"{",b"[")) else rss_items(raw,registered)
         for item in items:
