@@ -49,3 +49,18 @@ def test_registered_source_url_rejects_query_and_credentials():
             pass
         else:
             raise AssertionError("unsafe source URL should be rejected")
+
+
+def test_telegram_adapter_fails_closed_without_post_metadata_provider(monkeypatch):
+    monkeypatch.setattr(worker, "_safe_origin", lambda url, onion=False: ("https://t.me", "t.me"))
+    monkeypatch.setattr(worker, "_fetch", lambda *args, **kwargs: (b"<html></html>", "text/html"))
+    try:
+        worker.collect_source(
+            "public_telegram",
+            {"source_id": "telegram-source", "source_url": "https://t.me/examplechannel"},
+            {"search_terms": ["Example Retailer"]},
+        )
+    except ValueError as exc:
+        assert str(exc) == "telegram_post_metadata_provider_not_configured"
+    else:
+        raise AssertionError("Telegram must not be marked complete without post-level metadata")
