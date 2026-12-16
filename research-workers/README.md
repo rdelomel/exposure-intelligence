@@ -22,7 +22,7 @@ them in logs. Run `python incident_worker.py --once` from this directory.
 | Open web | Fetches approved RSS/Atom feeds; matches item titles; submits same-origin metadata | Feed must be approved and activated for `incident_research` |
 | Public Telegram | Checks the public `t.me/s/<handle>` preview endpoint; does not read message bodies | No incident observations are emitted until a separately approved provider supplies post-level metadata |
 | Deep web | Fetches the exact approved HTTPS source URL and inspects document title metadata only | No login bypass, crawling beyond the registered URL, or private content |
-| Dark web | Uses the isolated Tor collector in `research-onion-collector`; this worker does not route dark-web traffic | Requires its own task-to-target scope integration; never use clearnet fallback |
+| Dark web | NAS host bridge claims incident tasks, revalidates the approved Tor target catalogue, and invokes the isolated Tor collector | Requires both separate service tokens, current source/target approval, and the Tor kill switch to be off; never use clearnet fallback |
 
 ## Safety properties
 
@@ -55,3 +55,8 @@ source origins; block loopback, RFC1918, link-local, multicast, reserved and clo
 metadata ranges. The worker's DNS preflight is a defence-in-depth check, not a
 replacement for network-level egress enforcement or DNS pinning. Do not expose any
 worker ports. Keep the token in an untracked secret file or deployment secret store.
+
+The dark-web queue bridge is run on the NAS host (not inside the collector container)
+with `python research-onion-collector/cloudflare_runner.py --incident-queue`.
+See `research-onion-collector/README.md` for the two-token setup and target approval
+requirements.
