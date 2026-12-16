@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
 from source_registry_governance import SourceNotApproved, require_approved_source
 
@@ -44,6 +44,15 @@ def _now() -> datetime:
 
 def _iso(value: datetime | None = None) -> str:
     return (value or _now()).astimezone(timezone.utc).isoformat()
+
+
+async def _changes(db, result) -> int:
+    meta = getattr(result, "meta", None)
+    value = getattr(meta, "changes", None)
+    if value is not None:
+        return int(value)
+    row = await db.prepare("SELECT changes() AS n").first()
+    return int(row["n"]) if row else 0
 
 
 def _auth(value: str | None) -> None:
@@ -158,7 +167,7 @@ async def create_from_report(observation_id: str) -> dict | None:
                ON CONFLICT(incident_id,channel) DO NOTHING"""
         ).bind(task_id, incident_id, channel, json.dumps(source_ids),
                json.dumps(bundle, sort_keys=True), task_status, error_code, now).run()
-        changes = getattr(getattr(result, "meta", None), "changes", 0)
+        changes = await _changes(db, result)
         queued += int(bool(changes) and task_status == "queued")
     await db.prepare(
         """UPDATE incident_investigations SET status=?,updated_at=? WHERE incident_id=?"""
@@ -185,14 +194,16 @@ class EvidenceInput(BaseModel):
     confidence: int = Field(ge=0, le=100)
     observed_at: str = Field(min_length=20, max_length=80)
 
-    @staticmethod
-    def _validate_reference(value: str) -> str:
+    @field_validator("source_reference")
+    @classmethod
+    def _validate_reference(cls, value: str) -> str:
         if not SAFE_REFERENCE.fullmatch(value):
             raise ValueError("Invalid source reference")
         return value
 
-    @staticmethod
-    def _validate_date(value: str | None) -> str | None:
+    @field_validator("incident_date")
+    @classmethod
+    def _validate_date(cls, value: str | None) -> str | None:
         if value is not None and not SAFE_DATE.fullmatch(value):
             raise ValueError("incident_date must be YYYY-MM-DD")
         if value is not None:
@@ -273,7 +284,7 @@ async def claim_task(task_id: str, payload: ClaimRequest, authorization: str | N
                   started_at=?,attempts=attempts+1
            WHERE task_id=? AND status='queued'"""
     ).bind(payload.worker_id, lease, _iso(now), task_id).run()
-    changes = getattr(getattr(result, "meta", None), "changes", 0)
+    changes = await _changes(db, result)
     if not changes:
         raise HTTPException(status_code=409, detail="Research task was claimed by another worker")
     await db.prepare(
@@ -352,7 +363,7 @@ async def submit_task_results(task_id: str, payload: ResultRequest,
                item.source_reference, item.source_url, " ".join(item.title.split()),
                item.evidence_type, item.reported_status, item.incident_date,
                json.dumps(sorted(set(categories))), item.confidence, item.observed_at, fingerprint).run()
-        changes = getattr(getattr(result, "meta", None), "changes", 0)
+        changes = await _changes(db, result)
         inserted += int(bool(changes))
     await db.prepare(
         """UPDATE incident_research_tasks SET status=?,error_code=?,completed_at=?,lease_expires_at=NULL
