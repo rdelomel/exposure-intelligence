@@ -31,6 +31,7 @@ class SourceAssessment(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reviewer_id: str = Field(min_length=2, max_length=120)
     channel_name: str = Field(default="", max_length=120)
+    permitted_purposes: list[str] = Field(default_factory=lambda: ["public_breach_reporting"], min_length=1, max_length=2)
     reviewer_note: str = Field(min_length=10, max_length=1000)
     decision: str = Field(pattern="^(approved|rejected|deferred)$")
     feed_url: str = Field(min_length=10, max_length=2048)
@@ -114,6 +115,10 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
     terms_url = _https(payload.terms_url, "terms_url")
     due = _review_due(payload.review_due_at)
     approved = payload.decision == "approved"
+    allowed_purposes = {"public_breach_reporting", "incident_research"}
+    if any(purpose not in allowed_purposes for purpose in payload.permitted_purposes):
+        raise HTTPException(status_code=422, detail="Unsupported source collection purpose")
+    purposes = sorted(set(payload.permitted_purposes))
     required_checks = (
         payload.permission_access, payload.permission_collection,
         payload.permission_processing, payload.permission_retention,
@@ -138,20 +143,20 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
             discovery_notes,assessment_status,proposed_identifier_kinds_json,
             proposed_purposes_json,created_at,updated_at)
            VALUES (?,?,?, 'public', ?, ?, 'ai_public_web_discovery', ?, ?, '[]',
-                   '["public_breach_reporting"]', ?, ?)"""
+                   ?, ?, ?)"""
     ).bind(source_candidate_id, candidate["display_name"], channel_name, candidate["operator_name"],
-           feed_url, candidate["summary"], assessment_status, now, now).run()
+           feed_url, candidate["summary"], assessment_status, json.dumps(purposes), now, now).run()
 
     await db.prepare(
         """INSERT INTO source_assessments
-           (assessment_id,candidate_id,reviewer_reference,permission_access,permission_collection,
+           (assessment_id,candidate_id,reviewer_reference,permitted_purposes_json,permission_access,permission_collection,
             permission_processing,permission_retention,permission_display,terms_reviewed,
             privacy_reviewed,provenance_reviewed,retention_reviewed,security_reviewed,
             jurisdiction_reviewed,decision,permission_basis,terms_url,retention_policy,
             display_conditions,review_notes,reviewed_at,review_due_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
     ).bind(
-        assessment_id, source_candidate_id, payload.reviewer_id,
+        assessment_id, source_candidate_id, payload.reviewer_id, json.dumps(purposes),
         int(payload.permission_access), int(payload.permission_collection),
         int(payload.permission_processing), int(payload.permission_retention),
         int(payload.permission_display), int(payload.terms_reviewed), int(payload.privacy_reviewed),
@@ -169,12 +174,12 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
                 permission_basis,terms_url,source_url,geographic_scope,data_location,
                 retention_policy,attribution_template,last_reviewed_at,review_due_at,created_at,updated_at)
                VALUES (?,?,?, 'public', ?, ?, 'approved', 0, '[]',
-                       '["public_breach_reporting"]', 'Approved RSS/Atom metadata-only feed adapter',
+                       ?, 'Approved RSS/Atom metadata-only feed adapter',
                        ?, ?, ?, 'Public web', 'Cloudflare D1 metadata store', ?, ?, ?, ?, ?, ?)"""
         ).bind(
             source_id, candidate["display_name"], channel_name, candidate["operator_name"],
             "Public breach-report metadata source; analyst review required.",
-            payload.permission_basis, terms_url, feed_url, payload.retention_policy,
+            json.dumps(purposes), payload.permission_basis, terms_url, feed_url, payload.retention_policy,
             payload.attribution_template, now, due, now, now,
         ).run()
         await db.prepare(

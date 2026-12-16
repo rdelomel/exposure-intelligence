@@ -194,3 +194,24 @@ def test_stale_reachability_verification_must_be_refreshed(worker):
     )
     assert response.status_code == 423
     assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
+
+
+def test_incident_research_purpose_is_explicitly_recorded(worker):
+    auth = headers(worker)
+    candidate_id = seed_candidate(worker)
+    response = worker.client.post(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/assess",
+        json=assessment(permitted_purposes=["public_breach_reporting", "incident_research"]),
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    source_id = response.json()["source_id"]
+    purposes = worker.db.scalar(
+        "SELECT permitted_purposes_json FROM source_registry WHERE source_id=?", source_id
+    )
+    assert purposes == '["incident_research", "public_breach_reporting"]'
+    assert worker.db.scalar("SELECT permitted_purposes_json FROM source_assessments") == purposes
+    assert worker.db.scalar(
+        "SELECT proposed_purposes_json FROM source_candidates WHERE candidate_id=?",
+        response.json()["source_candidate_id"],
+    ) == purposes
