@@ -1,0 +1,20 @@
+services:
+  synthetic-identity-ingestion:
+    build:
+      context: ..
+      dockerfile: incident-research-workers/Dockerfile.identity-ingestion
+    image: exposure-intelligence-identity-ingestion:synthetic
+    profiles: ["synthetic-only"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=8m,noexec,nosuid,nodev
+    environment:
+      ENVIRONMENT: development
+      EI_INGESTION_MODE: synthetic
+      EI_HMAC_EMAIL_KEY: ${EI_HMAC_EMAIL_KEY:?set a temporary synthetic test key}
+      EI_HMAC_PHONE_KEY: ${EI_HMAC_PHONE_KEY:?set a temporary synthetic test key}
+      EI_DATASET_SIGNING_KEY: ${EI_DATASET_SIGNING_KEY:?set a temporary synthetic signing key}
+    restart: "no"
