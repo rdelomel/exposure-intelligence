@@ -16,6 +16,7 @@ import os
 import re
 import socket
 import sys
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -231,10 +232,10 @@ def collect_source(channel: str, source: dict, bundle: dict) -> list[dict]:
             raise ValueError("telegram_preview_not_html")
         parser = MetadataParser()
         parser.feed(payload.decode("utf-8", errors="replace"))
-        # A channel title alone is not evidence of an incident. The adapter validates
-        # public reachability and emits no incident observation without a post-level,
-        # incident-specific metadata provider.
-        return []
+        # A channel title alone is not evidence of an incident. Fail visibly rather
+        # than marking the research task complete until a separately approved provider
+        # supplies post-level metadata.
+        raise ValueError("telegram_post_metadata_provider_not_configured")
 
     raise ValueError("channel_adapter_not_configured")
 
@@ -304,12 +305,22 @@ def run_once() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="Process one bounded queue batch and exit")
-    parser.parse_args()
+    parser.add_argument("--poll-seconds", type=int, default=60,
+                        help="Delay between queue polls when running continuously (10-3600)")
+    args = parser.parse_args()
+    if not 10 <= args.poll_seconds <= 3600:
+        parser.error("--poll-seconds must be between 10 and 3600")
     try:
-        return run_once()
-    except RuntimeError as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
+        if args.once:
+            return run_once()
+        while True:
+            try:
+                run_once()
+            except RuntimeError as exc:
+                print(str(exc), file=sys.stderr)
+            time.sleep(args.poll_seconds)
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":
