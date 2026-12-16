@@ -35,3 +35,24 @@ them in logs. Run `python incident_worker.py --once` from this directory.
 
 The runner is a one-shot process. Schedule it using a supervisor or container scheduler;
 do not assume it runs continuously merely because the API has a scheduled trigger.
+
+## Container deployment
+
+From the repository root, provide `EI_CONTROL_PLANE_URL` and
+`EI_INCIDENT_RESEARCH_TOKEN` in the local shell or an untracked `.env` file, then run:
+
+```bash
+docker compose -f research-workers/docker-compose.yml up -d --build
+```
+
+This starts separate continuously polling open-web, Telegram and deep-web processes.
+The Telegram process deliberately marks tasks failed with
+`telegram_post_metadata_provider_not_configured` until an approved post-metadata
+provider is implemented. It does not falsely report a completed investigation.
+
+Before production use, enforce outbound network policy at the host/firewall or an
+egress proxy: allow only the Cloudflare control-plane hostname and currently approved
+source origins; block loopback, RFC1918, link-local, multicast, reserved and cloud
+metadata ranges. The worker's DNS preflight is a defence-in-depth check, not a
+replacement for network-level egress enforcement or DNS pinning. Do not expose any
+worker ports. Keep the token in an untracked secret file or deployment secret store.
