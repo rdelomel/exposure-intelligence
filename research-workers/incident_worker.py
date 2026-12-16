@@ -282,11 +282,14 @@ def run_once() -> int:
             continue  # Another worker may have claimed it.
         observations = []
         errors = []
-        for source in task.get("sources", []):
+        task_sources = task.get("sources", [])
+        if not isinstance(task_sources, list) or not task_sources:
+            errors.append("no_currently_approved_sources")
+        for source in task_sources:
             try:
                 observations.extend(collect_source(CHANNEL, source, task.get("query_bundle", {})))
             except Exception as exc:
-                errors.append(str(exc) if str(exc).startswith(("source_", "open_web_", "deep_web_", "telegram_", "unsafe_", "cross_", "ambiguous_", "dark_")) else "adapter_error")
+                errors.append(str(exc) if str(exc).startswith(("source_", "open_web_", "deep_web_", "telegram_", "no_currently_", "unsafe_", "cross_", "ambiguous_", "dark_")) else "adapter_error")
         status = "completed" if not errors else ("partial" if observations else "failed")
         error_code = None if status == "completed" else (errors[0][:80] if errors else "adapter_failed")
         try:
