@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Header, HTTPException, Query
 from workers import env as worker_env
 from source_registry_governance import SourceNotApproved, require_approved_source
+from incident_investigation_api import create_from_report
 
 router = APIRouter()
 TOKEN_NAME = "EI_PUBLIC_BREACH_REPORT_TOKEN"
@@ -148,6 +149,7 @@ async def ingest_public_breach_reports(payload: dict, authorization: str | None 
         ).run()
         if not existing:
             inserted += 1
+            await create_from_report(observation_id)
     return {"received": len(clean), "inserted": inserted, "duplicates": len(clean) - inserted}
 
 
