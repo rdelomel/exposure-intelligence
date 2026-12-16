@@ -136,7 +136,7 @@ async def create_from_report(observation_id: str) -> dict | None:
     sources = (await db.prepare(
         """SELECT * FROM source_registry
            WHERE enabled=1 AND permission_status='approved'
-           ORDER BY source_id"""
+           ORDER BY source_id LIMIT 200"""
     ).all()).results
     eligible = {channel: [] for channel in CHANNELS}
     for source in sources:
@@ -150,7 +150,8 @@ async def create_from_report(observation_id: str) -> dict | None:
             )
         except SourceNotApproved:
             continue
-        eligible[channel].append(approved["source_id"])
+        if len(eligible[channel]) < 20:
+            eligible[channel].append(approved["source_id"])
 
     bundle = _query_bundle(dict(report))
     queued = 0
@@ -174,10 +175,16 @@ async def create_from_report(observation_id: str) -> dict | None:
                json.dumps(bundle, sort_keys=True), task_status, error_code, now).run()
         changes = await _changes(db, result)
         queued += int(bool(changes) and task_status == "queued")
+    queued = int((await db.prepare(
+        "SELECT COUNT(*) AS n FROM incident_research_tasks WHERE incident_id=? AND status='queued'"
+    ).bind(incident_id).first())["n"])
     await db.prepare(
-        """UPDATE incident_investigations SET status=?,updated_at=? WHERE incident_id=?"""
-    ).bind("queued" if queued else "candidate", now, incident_id).run()
-    return {"incident_id": incident_id, "status": "queued" if queued else "candidate",
+        """UPDATE incident_investigations SET
+             status=CASE WHEN ? > 0 THEN 'queued' ELSE status END,updated_at=?
+           WHERE incident_id=?"""
+    ).bind(queued, now, incident_id).run()
+    status = "queued" if queued else "candidate"
+    return {"incident_id": incident_id, "status": status,
             "tasks_queued": queued, "channels_with_sources": [k for k, v in eligible.items() if v]}
 
 
@@ -363,9 +370,11 @@ async def submit_task_results(task_id: str, payload: ResultRequest,
         try:
             parsed = urlsplit(item.source_url)
             registered = urlsplit(source.get("source_url") or "")
+            expected_scheme = "http" if task["channel"] == "dark_web" else "https"
+            expected_port = 80 if expected_scheme == "http" else 443
             if (not parsed.hostname or parsed.hostname.casefold() != (registered.hostname or "").casefold()
                     or parsed.username or parsed.password or parsed.query or parsed.fragment
-                    or parsed.scheme != ("http" if task["channel"] == "dark_web" else "https")):
+                    or parsed.scheme != expected_scheme or parsed.port not in (None, expected_port)):
                 raise ValueError
             if task["channel"] == "dark_web" and not parsed.hostname.endswith(".onion"):
                 raise ValueError
