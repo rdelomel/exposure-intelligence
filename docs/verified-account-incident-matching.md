@@ -18,7 +18,7 @@ The UI and API must not say "probably affected" based solely on a domain match, 
 
 - Email: Brevo transactional delivery using the existing runtime BREVO_API_KEY, BREVO_SENDER_EMAIL and optional sender name.
 - SMS: optional Twilio provider using runtime-only TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER.
-- Set DELIVERY_PROVIDER=multi to use Brevo for email and Twilio for phone. No credentials belong in source control or chat.
+- Set DELIVERY_PROVIDER=multi explicitly, or keep the existing brevo setting: the multi-channel selector uses Brevo for email and Twilio for phone when the corresponding runtime credentials exist. No credentials belong in source control or chat.
 - Twilio delivery is unavailable unless all three runtime settings are present. The implementation does not configure an account, buy credits or assess Twilio's regional processing terms; review APP 8 and supplier terms before enabling it.
 - Verification proves control at the time of the challenge, not legal identity or exclusive ownership. Shared email addresses and reassigned mobile numbers remain relevant limitations.
 
