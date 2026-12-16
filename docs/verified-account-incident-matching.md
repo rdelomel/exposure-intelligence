@@ -45,10 +45,10 @@ The Worker exposes a separate internal import endpoint at POST /internal/v1/iden
 
 For a synthetic end-to-end import, configure the same temporary EI_DATASET_SIGNING_KEY in the Worker runtime and the container environment, plus a separate EI_SYNTHETIC_IDENTITY_INGEST_TOKEN in the Worker runtime. Then pipe the container output from the trusted host to the Worker:
 
-    docker compose -f incident-research-workers/identity-ingestion.compose.yml run --rm -T synthetic-identity-ingestion | \\
-      curl --fail-with-body -sS -X POST \\
-        https://exposure-intelligence.rdelomel.workers.dev/internal/v1/identity-index/synthetic-import \\
-        -H "Authorization: Bearer $EI_SYNTHETIC_IDENTITY_INGEST_TOKEN" \\
+    docker compose -f incident-research-workers/identity-ingestion.compose.yml run --rm -T synthetic-identity-ingestion | \
+      curl --fail-with-body -sS -X POST \
+        https://exposure-intelligence.rdelomel.workers.dev/internal/v1/identity-index/synthetic-import \
+        -H "Authorization: Bearer $EI_SYNTHETIC_IDENTITY_INGEST_TOKEN" \
         -H "Content-Type: application/json" --data-binary @-
 
 The container itself has no network access; the host shell performs the separate HTTPS submission. The signing key and import token must be generated and stored through your secret-management process, never pasted into chat or committed. This is a synthetic smoke test only.
