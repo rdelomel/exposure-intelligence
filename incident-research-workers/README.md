@@ -230,3 +230,36 @@ search terms is only an unverified research observation. This adapter does
 not perform secret scanning; any future secret-detection capability must be a
 separate, explicitly authorised design with immediate redaction and no
 credential or secret-snippet retention.
+
+## Owner-authorised GitHub secret-scanning alert metadata
+
+The open-web worker can query the GitHub Secret Scanning alerts endpoint for
+one explicitly registered repository:
+`https://api.github.com/repos/OWNER/REPOSITORY/secret-scanning/alerts`.
+
+This uses GitHub's existing secret-scanning detections; it does **not** scan
+repository contents, clone code, search commit history or attempt to discover
+credentials. The repository owner must explicitly authorise the monitoring
+purpose and provide a GitHub token with read-only `security_events` access.
+Store that token only as the worker-host runtime secret `GITHUB_SECURITY_TOKEN`.
+The worker sends it only to `api.github.com` for this exact endpoint.
+
+The adapter reads only alert number, repository identity, secret type/display
+name, alert state, validity and timestamps. It never follows `locations_url`,
+reads file paths or line numbers, or retains secret values, credential material,
+code, diffs, raw API payloads or resolution comments. Only open alerts are
+requested, with a maximum of 100 records per response. A GitHub alert is a
+security signal requiring owner review; validity can be unknown and the alert
+is not proof that a credential remains active or was abused.
+
+The catalogue entry is pending and disabled. Approval and activation are
+separate, per-repository actions. The source owner must review GitHub terms,
+retention, attribution and commercial-use conditions before activation.
+
+Configure the token on the trusted worker host (never in chat or a tracked
+`.env` file):
+
+    read -rsp "GitHub security-events read token: " GITHUB_SECURITY_TOKEN
+    echo
+    export GITHUB_SECURITY_TOKEN
+
