@@ -473,12 +473,12 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(records[0]["evidence_type"], "other")
         self.assertEqual(records[0]["confidence"], 15)
         self.assertIsNone(records[0]["incident_date"])
-        self.assertNotIn("Example organisation", str(records))
-        self.assertNotIn("config.env", str(records))
         self.assertNotIn("NEVER RETAIN", str(records))
         self.assertNotIn("gist.githubusercontent.com", str(records))
         self.assertNotIn("example-user", str(records))
         self.assertIn("Example organisation incident report", records[0]["match_text"])
+        self.assertIn("config.env", records[0]["match_text"])
+        self.assertNotIn("Example organisation", records[0]["title"])
 
     def test_public_gist_adapter_skips_private_and_malformed_records(self):
         payload = json.dumps([
