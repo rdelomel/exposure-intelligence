@@ -1,0 +1,57 @@
+services:
+  open-web-worker:
+    build:
+      context: ..
+      dockerfile: research-workers/Dockerfile
+    command: ["--poll-seconds", "60"]
+    environment:
+      EI_CONTROL_PLANE_URL: ${EI_CONTROL_PLANE_URL:?Set EI_CONTROL_PLANE_URL}
+      EI_INCIDENT_RESEARCH_TOKEN: ${EI_INCIDENT_RESEARCH_TOKEN:?Set EI_INCIDENT_RESEARCH_TOKEN}
+      EI_RESEARCH_CHANNEL: open_web
+      EI_RESEARCH_WORKER_ID: open-web-worker-01
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  telegram-worker:
+    build:
+      context: ..
+      dockerfile: research-workers/Dockerfile
+    command: ["--poll-seconds", "60"]
+    environment:
+      EI_CONTROL_PLANE_URL: ${EI_CONTROL_PLANE_URL:?Set EI_CONTROL_PLANE_URL}
+      EI_INCIDENT_RESEARCH_TOKEN: ${EI_INCIDENT_RESEARCH_TOKEN:?Set EI_INCIDENT_RESEARCH_TOKEN}
+      EI_RESEARCH_CHANNEL: public_telegram
+      EI_RESEARCH_WORKER_ID: telegram-worker-01
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  deep-web-worker:
+    build:
+      context: ..
+      dockerfile: research-workers/Dockerfile
+    command: ["--poll-seconds", "60"]
+    environment:
+      EI_CONTROL_PLANE_URL: ${EI_CONTROL_PLANE_URL:?Set EI_CONTROL_PLANE_URL}
+      EI_INCIDENT_RESEARCH_TOKEN: ${EI_INCIDENT_RESEARCH_TOKEN:?Set EI_INCIDENT_RESEARCH_TOKEN}
+      EI_RESEARCH_CHANNEL: deep_web
+      EI_RESEARCH_WORKER_ID: deep-web-worker-01
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
