@@ -15,9 +15,11 @@ from typing import Protocol
 
 
 ALLOWED_FLAGS = {
-    "email_address", "phone_number", "password", "date_of_birth",
-    "physical_address", "government_id", "financial_information",
-    "health_information", "unknown",
+    "email_address", "phone_number", "password", "username", "full_name",
+    "date_of_birth", "physical_address", "government_id", "drivers_licence",
+    "passport", "medicare_number", "tax_file_number", "bank_account",
+    "payment_card", "security_questions", "ip_address", "employment",
+    "family_details", "health", "session_token", "device_info", "unknown",
 }
 
 
