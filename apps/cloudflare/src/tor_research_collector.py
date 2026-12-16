@@ -63,6 +63,7 @@ class FetchResponse:
 class ResearchObservation:
     source_id: str
     source_reference: str
+    source_url: str
     document_fingerprint: str
     incident_type: str
     incident_date: str | None
@@ -170,6 +171,7 @@ def _extract_observation(source_id: str, url: str, parser: _MetadataParser) -> R
     return ResearchObservation(
         source_id=source_id,
         source_reference=source_reference,
+        source_url=_canonical_url(url),
         document_fingerprint=fingerprint,
         incident_type=incident_type,
         incident_date=incident_date,
