@@ -464,13 +464,7 @@ def get_delivery_provider() -> DeliveryProvider:
         choice = "dev" if dev_codes_allowed() else "null"
     if choice == "dev":
         return DevDeliveryProvider()
-    if choice == "brevo":
-        return BrevoDeliveryProvider()
-    if choice == "twilio":
-        return TwilioDeliveryProvider()
-    if choice == "multi":
-        return MultiChannelDeliveryProvider()
-    if not choice:
+    if choice in {"brevo", "twilio", "multi", ""}:
         return MultiChannelDeliveryProvider()
     return NullDeliveryProvider()
 
