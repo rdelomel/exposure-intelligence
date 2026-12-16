@@ -137,9 +137,11 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
             """INSERT INTO source_registry
                (source_id,display_name,source_type,description,permission_status,enabled,
                 supported_identifier_kinds_json,permitted_purposes_json,collection_method,
-                retention_policy,attribution_template,created_at,updated_at)
-               VALUES (?,?, 'public','Test source','pending_review',0,'[]','[]',
-                       'metadata feed','minimal','{display_name}','2026-12-17','2026-12-17')""",
+                permission_basis,terms_url,retention_policy,attribution_template,
+                last_reviewed_at,review_due_at,created_at,updated_at)
+               VALUES (?,?, 'public','Test source','approved',1,'[]','[]',
+                       'metadata feed','test fixture permission','https://example.test/terms',
+                       'minimal','{display_name}','2026-12-17','2099-12-31','2026-12-17','2026-12-17')""",
             (source_id, display_name))
 
     correlation = hashlib.sha256(b"one public incident cluster").hexdigest()
