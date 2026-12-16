@@ -44,7 +44,7 @@ app.include_router(incident_investigation_router)
 app.include_router(account_exposure_router)
 app.include_router(identity_index_router)
 RESULT_TTL = timedelta(hours=4)
-PROFILE_TTL = RESULT_TTL
+PROFILE_TTL = timedelta(days=365)
 STALE_JOB_AFTER = timedelta(hours=1)
 TOMBSTONE_TTL = timedelta(hours=24)
 MAX_CODE_ATTEMPTS = 5
@@ -1959,6 +1959,19 @@ async def verify_identifier_challenge(
         "verified_at": verified_at,
         "message": "Control of this synthetic email/phone identifier was demonstrated. This does not prove that other identifiers in the profile belong to the same person.",
     }
+
+
+@app.delete("/v1/identity-profiles/{profile_id}")
+async def delete_identity_profile(
+    profile_id: str, request: Request, session=Depends(current_session)
+):
+    require_same_origin(request)
+    db = d1()
+    await get_owned_profile(db, profile_id, session["account_id"])
+    await delete_profile(db, profile_id)
+    await audit(db, "identity_profile_deleted", account_id=session["account_id"],
+                object_type="profile", object_id=profile_id, detail="user_requested")
+    return {"status": "deleted", "profile_id": profile_id}
 
 
 @app.get("/v1/identity-profiles/{profile_id}")
