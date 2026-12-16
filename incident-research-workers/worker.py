@@ -13,6 +13,7 @@ from pathlib import Path
 API_BASE = os.environ.get("EI_CONTROL_PLANE_URL", "").rstrip("/")
 TOKEN = os.environ.get("EI_INCIDENT_RESEARCH_TOKEN", "")
 OTX_API_KEY = os.environ.get("OTX_API_KEY", "").strip()
+GITHUB_SECURITY_TOKEN = os.environ.get("GITHUB_SECURITY_TOKEN", "").strip()
 CHANNEL = os.environ.get("EI_WORKER_CHANNEL", "")
 WORKER_ID = os.environ.get("EI_WORKER_ID", f"{CHANNEL}-{os.uname().nodename}")
 POLL_SECONDS = max(10, min(int(os.environ.get("EI_POLL_SECONDS", "30")), 300))
@@ -348,6 +349,61 @@ def github_advisory_items(payload, registered):
     return items
 
 
+def github_secret_scanning_alert_items(payload, registered):
+    """Extract alert metadata only from one owner-authorised GitHub repository."""
+    parsed = safe_registered_url(registered)
+    if parsed.hostname.casefold() != "api.github.com":
+        raise WorkerError("github_secret_alert_host_not_allowed")
+    match = re.fullmatch(r"/repos/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100})/secret-scanning/alerts", parsed.path.rstrip("/"))
+    if not match or match.group(1) in {".", ".."} or match.group(2) in {".", ".."}:
+        raise WorkerError("github_secret_alert_endpoint_not_allowed")
+    owner, repository = match.groups()
+    try:
+        rows = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("github_secret_alert_json_invalid") from exc
+    if not isinstance(rows, list):
+        raise WorkerError("github_secret_alert_response_shape_invalid")
+    items = []
+    for row in rows[:100]:
+        if not isinstance(row, dict):
+            continue
+        number = row.get("number")
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            continue
+        secret_type = row.get("secret_type")
+        if not isinstance(secret_type, str) or not re.fullmatch(r"[a-z0-9_-]{1,80}", secret_type.casefold()):
+            continue
+        display = row.get("secret_type_display_name")
+        if not isinstance(display, str):
+            display = secret_type.replace("_", " ")
+        display = " ".join(display.split()).strip()[:100]
+        state = row.get("state")
+        if state not in {"open", "resolved"}:
+            state = "unknown"
+        validity = row.get("validity")
+        if validity not in {"active", "inactive", "unknown"}:
+            validity = "unknown"
+        created = row.get("created_at")
+        updated = row.get("updated_at")
+        if not isinstance(created, str) or len(created) > 40:
+            created = ""
+        if not isinstance(updated, str) or len(updated) > 40:
+            updated = ""
+        label = f"GitHub secret-scanning alert in {owner}/{repository}: {display} (alert #{number}; state {state}; validity {validity})"
+        items.append({
+            "title": label[:300],
+            "url": f"https://github.com/{owner}/{repository}/security/secret-scanning/{number}",
+            "published": created or updated,
+            "incident_date": None,
+            "reference": f"github-secret-alert:{owner.casefold()}/{repository.casefold()}:{number}",
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 45,
+        })
+    return items
+
+
 def github_repository_release_items(payload, registered):
     """Extract release metadata from one explicitly registered public GitHub repository."""
     parsed = safe_registered_url(registered)
@@ -568,6 +624,16 @@ def collect_feed(task,channel):
                     "X-GitHub-Api-Version":"2026-03-10"
                 })
                 items = github_advisory_items(raw,registered)
+            elif re.fullmatch(r"/repos/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/secret-scanning/alerts", parsed.path.rstrip("/")):
+                if len(GITHUB_SECURITY_TOKEN) < 20:
+                    raise WorkerError("github_security_token_not_configured")
+                query_url = registered + "?state=open&per_page=100"
+                raw,ctype = request(query_url,timeout=10,headers={
+                    "Accept":"application/vnd.github+json",
+                    "X-GitHub-Api-Version":"2026-03-10",
+                    "Authorization":"Bearer " + GITHUB_SECURITY_TOKEN
+                })
+                items = github_secret_scanning_alert_items(raw,registered)
             elif re.fullmatch(r"/repos/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/releases", parsed.path.rstrip("/")):
                 query_url = registered + "?per_page=50"
                 raw,ctype = request(query_url,timeout=10,headers={
