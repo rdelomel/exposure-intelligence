@@ -827,6 +827,33 @@ async def admin_activate_source(source_id: str, payload: dict, request: Request,
     )
 
 
+
+
+@app.post("/v1/admin/incident-research-sources")
+async def admin_register_incident_research_source(
+        payload: source_governance_module.IncidentResearchSourceRegistration,
+        request: Request, session=Depends(require_admin)):
+    require_same_origin(request)
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_governance_module.register_incident_research_source(
+        payload, authorization="Bearer " + token
+    )
+
+
+@app.post("/v1/admin/incident-research-sources/{source_id}/activate")
+async def admin_activate_incident_research_source(source_id: str, payload: dict,
+        request: Request, session=Depends(require_admin)):
+    require_same_origin(request)
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Activation rationale is required")
+    payload = {"reviewer_id": "account:" + session["account_id"],
+               "reviewer_note": payload.get("reviewer_note", "")}
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_governance_module.activate_incident_research_source(
+        source_id, payload, authorization="Bearer " + token
+    )
+
+
 @app.post("/v1/admin/breach-reports/{observation_id}/review")
 async def admin_review_breach_report(observation_id: str, payload: dict,
                                      request: Request, session=Depends(require_admin)):
