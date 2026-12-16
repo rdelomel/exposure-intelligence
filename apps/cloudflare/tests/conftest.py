@@ -80,6 +80,7 @@ def worker(monkeypatch):
         IDENTIFIER_HMAC_KEY="test-secret-test-secret-test-secret-00",
         ENVIRONMENT="development",
         ENABLE_DEV_VERIFICATION_CODES="true",
+        ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS="true",
     )
     stub = types.ModuleType("workers")
     stub.env = env
