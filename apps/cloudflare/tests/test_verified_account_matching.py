@@ -139,7 +139,7 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
                 supported_identifier_kinds_json,permitted_purposes_json,collection_method,
                 permission_basis,terms_url,retention_policy,attribution_template,
                 last_reviewed_at,review_due_at,created_at,updated_at)
-               VALUES (?,?, 'public','Test source','approved',1,'[]','[]',
+               VALUES (?,?, 'public','Test source','approved',1,'[]','[\"exposure_claim_monitoring\"]',
                        'metadata feed','test fixture permission','https://example.test/terms',
                        'minimal','{display_name}','2026-12-17','2099-12-31','2026-12-17','2026-12-17')""",
             (source_id, display_name))
