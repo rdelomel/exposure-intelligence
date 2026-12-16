@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from pathlib import Path
 
@@ -114,6 +115,10 @@ def test_signed_hmac_only_synthetic_import_persists_no_raw_identifiers(worker):
     )
     assert duplicate.status_code == 200
     assert duplicate.json()["status"] == "already_imported"
+    past = "2000-01-01T00:00:00+00:00"
+    worker.db.conn.execute("UPDATE identity_exposure_index SET expires_at=?", (past,))
+    asyncio.run(worker.main.expire_results(worker.db))
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
 
 
 def test_synthetic_import_rejects_invalid_signature_and_real_mode(worker):
