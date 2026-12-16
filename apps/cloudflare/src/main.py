@@ -782,6 +782,7 @@ async def admin_source_intelligence(session=Depends(require_admin)):
         },
         "candidates": [dict(row) for row in candidates],
         "sources": [dict(row) for row in sources],
+        "research_sources": [dict(row) for row in research_sources],
         "pending_reports": [dict(row) for row in reports],
         "discovery_runs": [dict(row) for row in runs],
     }
