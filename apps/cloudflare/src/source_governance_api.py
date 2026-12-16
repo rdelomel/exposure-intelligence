@@ -426,3 +426,17 @@ async def activate_incident_research_source(source_id: str, payload: dict,
            now, source["review_due_at"]).run()
     return {"source_id": source_id, "enabled": True, "purpose": "incident_research",
             "activated_at": now, "note": "Source activated for incident research. The global incident research switch still controls dispatch."}
+
+
+@router.post("/incident-research-sources")
+async def register_incident_research_source_route(
+        payload: IncidentResearchSourceRegistration,
+        authorization: str | None = Header(default=None)):
+    return await register_incident_research_source(payload, authorization=authorization)
+
+
+@router.post("/incident-research-sources/{source_id}/activate")
+async def activate_incident_research_source_route(
+        source_id: str, payload: dict,
+        authorization: str | None = Header(default=None)):
+    return await activate_incident_research_source(source_id, payload, authorization=authorization)
