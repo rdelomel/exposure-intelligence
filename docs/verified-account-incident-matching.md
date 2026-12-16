@@ -24,7 +24,7 @@ The UI and API must not say "probably affected" based solely on a domain match, 
 
 ## HMAC and key rotation
 
-The current profile matcher preserves the repository's existing IDENTIFIER_HMAC_KEY compatibility and records fingerprint_key_version=legacy-v1. The isolated ingestion prototype uses separate email, phone and dataset-signing keys and labels each key version. These are deliberately separate interfaces; do not mix their tags until a reviewed KMS/HSM-backed key service establishes a shared versioned key contract.
+The current profile matcher preserves the repository's existing IDENTIFIER_HMAC_KEY compatibility and records fingerprint_key_version=legacy-v1. It also supports optional per-channel IDENTIFIER_HMAC_KEY_EMAIL and IDENTIFIER_HMAC_KEY_PHONE secrets, with optional IDENTIFIER_HMAC_KEY_VERSION_EMAIL and IDENTIFIER_HMAC_KEY_VERSION_PHONE labels; version-specific keys may use IDENTIFIER_HMAC_KEY_EMAIL_V2 and IDENTIFIER_HMAC_KEY_PHONE_V2. If no per-channel key is configured, the legacy key remains in use. The isolated ingestion prototype uses separate synthetic email, phone and dataset-signing keys and labels each key version. These are deliberately separate interfaces; do not mix their tags until a reviewed KMS/HSM-backed key service establishes a shared versioned key contract.
 
 When a key changes, old HMACs cannot be re-derived from tags. Retain the old version only for a bounded migration window, or re-ingest from an authorised supplier after approval. Never retain raw identifiers solely to simplify key rotation. Production key custody should move to a dedicated KMS/HSM-backed service; this PR does not claim that Worker environment secrets are equivalent to an HSM.
 
