@@ -753,6 +753,13 @@ async def admin_source_intelligence(session=Depends(require_admin)):
            FROM source_registry WHERE source_type='public'
            ORDER BY enabled DESC,display_name LIMIT 100"""
     ).all()).results
+    research_sources = (await db.prepare(
+        """SELECT source_id,display_name,channel_name,operator_name,source_type,source_url,
+                  permission_status,enabled,permitted_purposes_json,permission_basis,terms_url,
+                  retention_policy,last_reviewed_at,review_due_at,created_at
+           FROM source_registry WHERE source_type='community' AND channel_name LIKE '%Telegram%'
+           ORDER BY enabled DESC,display_name LIMIT 100"""
+    ).all()).results
     reports = (await db.prepare(
         """SELECT observation_id,source_id,source_reference,feed_url,report_url,publisher,title,
                   report_type,organisation_label,incident_date,published_at,review_status,
@@ -836,7 +843,8 @@ async def admin_register_incident_research_source(
     require_same_origin(request)
     token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
     return await source_governance_module.register_incident_research_source(
-        payload, authorization="Bearer " + token
+        payload, authorization="Bearer " + token,
+        reviewer_id="account:" + session["account_id"]
     )
 
 
