@@ -221,7 +221,7 @@ def misp_manifest_items(payload, registered):
             org_name = ""
         org_name = " ".join(org_name.split()).strip()[:100]
         event_date = metadata.get("date")
-        if not isinstance(event_date, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", event_date):
+        if not isinstance(event_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", event_date):
             event_date = ""
         timestamp = metadata.get("timestamp")
         if not isinstance(timestamp, (str, int)) or not str(timestamp).isdigit():
