@@ -388,6 +388,10 @@ def cisa_kev_items(payload, registered):
             label += f": {selected['vendorProject']} {selected['product']}"
         elif selected["vulnerabilityName"]:
             label += f": {selected['vulnerabilityName']}"
+        if date_added:
+            label += f" [added: {date_added}]"
+        if due_date:
+            label += f" [due: {due_date}]"
         label += f" [ransomware use: {ransomware_use.casefold()}]"
         items.append({
             "title": label[:300], "url": registered, "published": date_added,
