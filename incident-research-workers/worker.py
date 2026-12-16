@@ -63,9 +63,13 @@ def api(method, path, payload=None):
     return result
 
 def safe_registered_url(value):
-    parsed = urllib.parse.urlsplit(value)
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise WorkerError("source_url_not_allowed") from exc
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
-        or parsed.query or parsed.fragment or parsed.port not in (None,443)
+        or parsed.query or parsed.fragment or port not in (None,443)
         or parsed.hostname.endswith((".localhost",".local",".internal",".test",".onion"))):
         raise WorkerError("source_url_not_allowed")
     try:
@@ -198,7 +202,6 @@ def telegram_updates():
     except json.JSONDecodeError as exc: raise WorkerError("telegram_response_invalid") from exc
     if not response.get("ok") or not isinstance(response.get("result"),list): raise WorkerError("telegram_api_error")
     updates=response["result"]
-    if updates: save_telegram_offset(max(int(x.get("update_id",0)) for x in updates)+1)
     return [x for x in updates if isinstance(x,dict) and isinstance(x.get("channel_post"),dict)]
 
 def collect_telegram(task,updates):
@@ -245,6 +248,12 @@ def run_once():
     for task in tasks:
         try: process_task(task,updates)
         except WorkerError as exc: print(f"task_error:{exc}",file=sys.stderr,flush=True)
+    # Advance the Bot API offset only after task processing has completed. A crash
+    # before this point safely replays updates rather than silently dropping them.
+    if updates:
+        all_updates = [x for x in updates if isinstance(x.get("update_id"),int)]
+        if all_updates:
+            save_telegram_offset(max(x["update_id"] for x in all_updates)+1)
     return len(tasks)
 
 def stop(_signum,_frame):
