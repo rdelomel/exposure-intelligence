@@ -241,6 +241,22 @@ async def list_incidents(
     return {"count": len(rows), "incidents": [dict(row) for row in rows]}
 
 
+@router.post("/{incident_id}/dispatch")
+async def dispatch_incident(incident_id: str, authorization: str | None = Header(default=None)):
+    _auth(authorization)
+    if str(getattr(worker_env, "EI_INCIDENT_RESEARCH_ENABLED", "")).casefold() != "true":
+        raise HTTPException(status_code=423, detail="Incident research dispatch is disabled")
+    incident = await worker_env.DB.prepare(
+        "SELECT trigger_observation_id FROM incident_investigations WHERE incident_id=?"
+    ).bind(incident_id).first()
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident investigation not found")
+    result = await create_from_report(incident["trigger_observation_id"])
+    if result is None:
+        raise HTTPException(status_code=409, detail="Incident no longer qualifies for automated research")
+    return result
+
+
 @router.get("/tasks")
 async def list_tasks(
     channel: str = Query(..., pattern="^(open_web|public_telegram|deep_web|dark_web)$"),
