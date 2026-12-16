@@ -213,6 +213,56 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         with self.assertRaises(worker.WorkerError):
             worker.github_advisory_items(b'{"results":[]}', "https://api.github.com/advisories")
 
+    def test_github_repository_release_adapter_extracts_metadata_only(self):
+        payload = json.dumps([{
+            "tag_name": "v2.4.0",
+            "name": "Synthetic security update",
+            "published_at": "2026-12-16T12:00:00Z",
+            "draft": False,
+            "prerelease": False,
+            "author": {"login": "example-maintainer"},
+            "body": "DO NOT RETAIN release notes or secrets",
+            "assets": [{"name": "private-build.zip", "browser_download_url": "https://attacker.example/file"}]
+        }]).encode()
+        endpoint = "https://api.github.com/repos/example-org/example-app/releases"
+        records = worker.github_repository_release_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertIn("example-org/example-app", records[0]["title"])
+        self.assertIn("v2.4.0", records[0]["title"])
+        self.assertIn("example-maintainer", records[0]["title"])
+        self.assertEqual(records[0]["reference"], "github-release:example-org/example-app:v2.4.0")
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertEqual(records[0]["evidence_type"], "other")
+        self.assertEqual(records[0]["confidence"], 20)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("DO NOT RETAIN", str(records))
+        self.assertNotIn("private-build.zip", str(records))
+        self.assertNotIn("attacker.example", str(records))
+
+    def test_github_repository_release_adapter_skips_drafts_and_rejects_bad_endpoint(self):
+        endpoint = "https://api.github.com/repos/example-org/example-app/releases"
+        self.assertEqual(worker.github_repository_release_items(
+            b'[{"tag_name":"v1","draft":true}]', endpoint), [])
+        for invalid in (
+            "https://attacker.example/repos/example-org/example-app/releases",
+            "https://api.github.com/repos/example-org/example-app/contents",
+            "https://api.github.com/repos/../example-app/releases",
+        ):
+            with self.assertRaises(worker.WorkerError):
+                worker.github_repository_release_items(b'[]', invalid)
+
+    def test_github_repository_release_observation_is_unverified_context(self):
+        item = {"title":"GitHub release in example-org/example-app: security fix (tag v2)",
+                "url":"https://api.github.com/repos/example-org/example-app/releases",
+                "reference":"github-release:example-org/example-app:v2",
+                "reported_status":"unverified_claim","evidence_type":"other","confidence":20,
+                "incident_date":"2026-12-16"}
+        result = worker.observation({"source_id":"github-example-repository-releases"},item,"open_web")
+        self.assertEqual(result["reported_status"], "unverified_claim")
+        self.assertEqual(result["evidence_type"], "other")
+        self.assertEqual(result["confidence"], 20)
+        self.assertIsNone(result["incident_date"])
+
     def test_cisa_kev_adapter_extracts_only_catalogue_metadata(self):
         payload = json.dumps({
             "title": "Known Exploited Vulnerabilities Catalog",
