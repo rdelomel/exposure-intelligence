@@ -11,6 +11,7 @@ services:
       EI_WORKER_CHANNEL: open_web
       EI_WORKER_ID: open-web-worker
       EI_POLL_SECONDS: ${EI_POLL_SECONDS:-30}
+      OTX_API_KEY: ${OTX_API_KEY:-}
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]

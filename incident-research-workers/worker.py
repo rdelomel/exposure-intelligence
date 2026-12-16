@@ -12,6 +12,7 @@ from pathlib import Path
 
 API_BASE = os.environ.get("EI_CONTROL_PLANE_URL", "").rstrip("/")
 TOKEN = os.environ.get("EI_INCIDENT_RESEARCH_TOKEN", "")
+OTX_API_KEY = os.environ.get("OTX_API_KEY", "").strip()
 CHANNEL = os.environ.get("EI_WORKER_CHANNEL", "")
 WORKER_ID = os.environ.get("EI_WORKER_ID", f"{CHANNEL}-{os.uname().nodename}")
 POLL_SECONDS = max(10, min(int(os.environ.get("EI_POLL_SECONDS", "30")), 300))
@@ -189,6 +190,58 @@ def ransomware_live_items(payload, registered):
     return items
 
 
+
+def otx_pulse_items(payload, registered):
+    """Extract pulse-level OTX metadata only; never read descriptions or indicators."""
+    parsed = safe_registered_url(registered)
+    if (parsed.hostname.casefold() != "otx.alienvault.com"
+        or parsed.path.rstrip("/") != "/api/v1/pulses/subscribed"):
+        raise WorkerError("otx_endpoint_not_allowed")
+    try:
+        data = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("otx_json_invalid") from exc
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise WorkerError("otx_response_shape_invalid")
+    items = []
+    for row in rows[:50]:
+        if not isinstance(row, dict):
+            continue
+        pulse_id = row.get("id")
+        name = row.get("name")
+        if not isinstance(pulse_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", pulse_id):
+            continue
+        if not isinstance(name, str):
+            continue
+        name = " ".join(name.split()).strip()
+        if not name or len(name) > 240:
+            continue
+        author = row.get("author")
+        author_name = author.get("username") if isinstance(author, dict) else ""
+        if not isinstance(author_name, str):
+            author_name = ""
+        author_name = " ".join(author_name.split()).strip()[:80]
+        modified = row.get("modified") or row.get("created") or ""
+        if not isinstance(modified, str):
+            modified = ""
+        modified = modified[:40]
+        title = "OTX threat-intelligence pulse: " + name
+        if author_name:
+            title += " (publisher: " + author_name + ")"
+        items.append({
+            "title": title[:300],
+            "url": registered,
+            "published": modified,
+            "incident_date": None,
+            "reference": "otx-pulse:" + pulse_id,
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 25,
+        })
+    return items
+
+
 def misp_manifest_items(payload, registered):
     """Read MISP manifest metadata only; never fetch event JSON or attributes."""
     parsed = safe_registered_url(registered)
@@ -282,14 +335,23 @@ def collect_feed(task,channel):
     for source in task.get("sources",[]):
         registered = source.get("source_url","")
         safe_registered_url(registered)
-        raw,ctype = request(registered,timeout=10)
         parsed = urllib.parse.urlsplit(registered)
-        if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
-            items = ransomware_live_items(raw,registered)
-        elif parsed.path.rstrip("/").endswith("/manifest.json"):
-            items = misp_manifest_items(raw,registered)
+        if parsed.hostname and parsed.hostname.casefold() == "otx.alienvault.com":
+            if parsed.path.rstrip("/") != "/api/v1/pulses/subscribed":
+                raise WorkerError("otx_endpoint_not_allowed")
+            if not OTX_API_KEY:
+                raise WorkerError("otx_api_key_not_configured")
+            query_url = registered + "?page=1&limit=50"
+            raw,ctype = request(query_url,timeout=10,headers={"X-OTX-API-KEY":OTX_API_KEY})
+            items = otx_pulse_items(raw,registered)
         else:
-            items = json_items(raw,registered) if "json" in ctype.casefold() or raw.lstrip().startswith((b"{",b"[")) else rss_items(raw,registered)
+            raw,ctype = request(registered,timeout=10)
+            if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
+                items = ransomware_live_items(raw,registered)
+            elif parsed.path.rstrip("/").endswith("/manifest.json"):
+                items = misp_manifest_items(raw,registered)
+            else:
+                items = json_items(raw,registered) if "json" in ctype.casefold() or raw.lstrip().startswith((b"{",b"[")) else rss_items(raw,registered)
         for item in items:
             if matches(item["title"],terms):
                 evidence.append(observation(source,item,channel))

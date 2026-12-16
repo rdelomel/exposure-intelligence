@@ -67,3 +67,19 @@ data_fields = ["event_uuid", "event_info", "publisher_name", "event_date", "feed
 excluded_fields = ["event_json", "attributes", "objects", "indicator_values", "personal_data", "attachments"]
 permission_basis = "Public MISP community feed listed by the MISP project; review feed terms, attribution, retention, and commercial reuse before approval."
 terms_url = "https://www.misp-project.org/communities/"
+
+[[sources]]
+source_id = "alienvault-otx-subscribed-pulses"
+publisher = "AlienVault Open Threat Exchange (OTX)"
+adapter = "otx_subscribed_pulse_metadata"
+source_url = "https://otx.alienvault.com/api/v1/pulses/subscribed"
+source_type = "community"
+source_family = "threat_intelligence"
+record_type = "unverified_threat_intelligence_pulse"
+permission_status = "pending"
+enabled = false
+collection_mode = "authenticated_pulse_metadata_only"
+data_fields = ["pulse_id", "pulse_name", "publisher_username", "modified_timestamp"]
+excluded_fields = ["pulse_description", "indicators", "malware_samples", "attachments", "raw_payloads"]
+permission_basis = "Requires a free OTX account API key. Review OTX terms, attribution, commercial use and retention before approval; API access is not itself permission for commercial reuse."
+terms_url = "https://otx.alienvault.com/api"
