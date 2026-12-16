@@ -203,3 +203,30 @@ OSV aggregates upstream vulnerability databases whose licences can vary by
 source. The catalogue entry remains pending and disabled until the record's
 upstream provenance/licence, attribution, retention and commercial reuse are
 reviewed and an administrator separately approves and activates it.
+
+## Explicit public GitHub repository release monitoring
+
+The open-web worker can monitor release metadata for an individually registered
+public GitHub repository using the endpoint:
+
+`https://api.github.com/repos/OWNER/REPOSITORY/releases`
+
+Register one repository endpoint at a time through the incident-research source
+governance workflow. The source must be reviewed and separately approved and
+activated for `incident_research`. This is not an organisation-wide scan and
+does not discover or enumerate repositories.
+
+The adapter requests at most 50 release records and retains only the repository
+owner/name, release name (bounded), tag, publisher login and publication time.
+Draft releases are ignored. Release notes, source code, assets, download URLs,
+commit diffs, issues, discussions, secrets and credentials are not read or
+retained. It uses the GitHub API's public unauthenticated access; rate limits
+may apply. The source remains subject to GitHub terms, attribution and
+commercial-reuse review.
+
+These are repository activity signals, not proof of a security incident,
+vulnerability, compromise or personal exposure. A release matching incident
+search terms is only an unverified research observation. This adapter does
+not perform secret scanning; any future secret-detection capability must be a
+separate, explicitly authorised design with immediate redaction and no
+credential or secret-snippet retention.
