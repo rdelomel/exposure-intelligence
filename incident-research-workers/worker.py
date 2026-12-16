@@ -137,6 +137,58 @@ def json_items(payload, registered):
                           "incident_date":str(row.get("incident_date") or "")[:10]})
     return items
 
+def ransomware_live_items(payload, registered):
+    """Extract only public victim-claim metadata from the Ransomware.live v2 API.
+
+    Never follows victim URLs or consumes descriptions, screenshots, press links,
+    infostealer counts, ransom notes, IOCs or other potentially sensitive payloads.
+    """
+    parsed = safe_registered_url(registered)
+    if parsed.hostname.casefold() != "api.ransomware.live" or parsed.path.rstrip("/") != "/v2/recentvictims":
+        raise WorkerError("ransomware_live_endpoint_not_allowed")
+    try:
+        rows = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("ransomware_live_json_invalid") from exc
+    if isinstance(rows, dict):
+        rows = rows.get("victims")
+    if not isinstance(rows, list):
+        raise WorkerError("ransomware_live_response_shape_invalid")
+    items = []
+    for row in rows[:100]:
+        if not isinstance(row, dict):
+            continue
+        victim, group = row.get("victim"), row.get("group")
+        if not isinstance(victim, str) or not isinstance(group, str):
+            continue
+        victim = " ".join(victim.split()).strip()
+        group = " ".join(group.split()).strip()
+        if not victim or len(victim) > 200 or not group or len(group) > 120:
+            continue
+        country = row.get("country", "")
+        if country is None:
+            country = ""
+        if not isinstance(country, str) or len(country) > 3 or (country and not re.fullmatch(r"[A-Za-z]{2,3}", country)):
+            country = ""
+        discovered = row.get("discovered", "")
+        if discovered is not None and not isinstance(discovered, str):
+            discovered = ""
+        discovered = discovered[:40] if discovered else ""
+        material = json.dumps({"victim":victim.casefold(),"group":group.casefold(),
+                               "discovered":discovered},sort_keys=True,separators=(",",":"))
+        reference = "ransomware-live:"+hashlib.sha256(material.encode()).hexdigest()
+        label = f"Ransomware victim claim: {victim} (claimed group: {group}"
+        if country:
+            label += f"; country: {country.upper()}"
+        label += ")"
+        if discovered:
+            label += f" [discovered {discovered}]"
+        items.append({"title":label[:300],"url":registered,"published":discovered,
+                      "incident_date":None,"reference":reference,
+                      "reported_status":"unverified_claim"})
+    return items
+
+
 def terms_for(task):
     bundle = task.get("query_bundle") or {}
     values = [bundle.get("incident_title",""),bundle.get("organisation","")]
@@ -161,12 +213,14 @@ def date_only(value):
 
 def observation(source,item,channel):
     url = item["url"]
+    is_ransomware_claim = item.get("reported_status") == "unverified_claim"
     return {"source_id":source["source_id"],
-            "source_reference":"url:"+hashlib.sha256(url.encode()).hexdigest(),
+            "source_reference":item.get("reference") or "url:"+hashlib.sha256(url.encode()).hexdigest(),
             "source_url":url,"title":" ".join(item["title"].split())[:300],
             "evidence_type":"media_report" if channel=="open_web" else "other",
-            "reported_status":"reported","incident_date":date_only(item.get("incident_date","")),
-            "data_categories":["unknown"],"confidence":40,"observed_at":now_iso()}
+            "reported_status":"unverified_claim" if is_ransomware_claim else "reported",
+            "incident_date":None if is_ransomware_claim else date_only(item.get("incident_date","")),
+            "data_categories":["unknown"],"confidence":20 if is_ransomware_claim else 40,"observed_at":now_iso()}
 
 def collect_feed(task,channel):
     evidence,terms = [],terms_for(task)
@@ -174,7 +228,11 @@ def collect_feed(task,channel):
         registered = source.get("source_url","")
         safe_registered_url(registered)
         raw,ctype = request(registered,timeout=10)
-        items = json_items(raw,registered) if "json" in ctype.casefold() or raw.lstrip().startswith((b"{",b"[")) else rss_items(raw,registered)
+        parsed = urllib.parse.urlsplit(registered)
+        if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
+            items = ransomware_live_items(raw,registered)
+        else:
+            items = json_items(raw,registered) if "json" in ctype.casefold() or raw.lstrip().startswith((b"{",b"[")) else rss_items(raw,registered)
         for item in items:
             if matches(item["title"],terms):
                 evidence.append(observation(source,item,channel))
