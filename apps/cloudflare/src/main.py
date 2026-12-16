@@ -1662,7 +1662,7 @@ async def create_identity_profile(
     profile_expires = (datetime.now(timezone.utc) + PROFILE_TTL).isoformat()
     statements = [db.prepare(
         """INSERT INTO identity_profiles (id, status, created_at, expires_at, retention_class, account_id)
-           VALUES (?, 'active', ?, ?, 'ephemeral', ?)"""
+           VALUES (?, 'active', ?, ?, 'account_scoped', ?)"""
     ).bind(profile_id, created_at, profile_expires, session["account_id"])]
     response_identifiers = []
     for item in normalised:
@@ -1775,7 +1775,7 @@ async def create_verification_challenge(
     request: Request,
     session=Depends(current_session),
 ):
-    """Issue a short-lived development challenge for synthetic email/phone fixtures only."""
+    """Issue a short-lived one-time code through the configured email or SMS provider."""
     require_same_origin(request)
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
@@ -1957,7 +1957,7 @@ async def verify_identifier_challenge(
         "status": "verified",
         "ownership_status": "verified",
         "verified_at": verified_at,
-        "message": "Control of this synthetic email/phone identifier was demonstrated. This does not prove that other identifiers in the profile belong to the same person.",
+        "message": "Control of this email or phone was demonstrated through a one-time code. This does not establish legal identity or exclusive ownership, and does not prove that other identifiers in the profile belong to the same person.",
     }
 
 
