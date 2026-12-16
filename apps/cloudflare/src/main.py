@@ -1807,7 +1807,7 @@ async def create_verification_challenge(
 
     identifier_bucket = _keyed(
         secret, "exposure-intelligence:ratelimit-identifier:ownership:v1",
-        f"{kind}:{identifier['identifier_fingerprint']}"
+        f"{kind}:{fingerprint(kind, value, secret)}"
     )
     if not await consume_rate_limit(db, identifier_bucket, IDENTIFIER_OWNERSHIP_CHALLENGES_PER_HOUR):
         await audit(db, "ownership_challenge_rate_limited", account_id=session["account_id"],
