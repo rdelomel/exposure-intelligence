@@ -302,6 +302,29 @@ async def list_tasks(
         item = dict(row)
         item["source_ids"] = json.loads(item.pop("source_ids_json"))
         item["query_bundle"] = json.loads(item.pop("query_bundle_json"))
+        # Return only the minimum source descriptor required by the matching channel
+        # worker. Revalidate approval here and again when evidence is submitted.
+        item["sources"] = []
+        for source_id in item["source_ids"]:
+            try:
+                source = await require_approved_source(
+                    worker_env.DB, source_id, purpose="incident_research",
+                    expected_source_types=CHANNEL_TYPES[channel], require_enabled=True,
+                )
+            except SourceNotApproved:
+                continue
+            source_url = str(source.get("source_url") or "")
+            parsed_source_url = urlsplit(source_url)
+            if (not parsed_source_url.hostname or parsed_source_url.username
+                    or parsed_source_url.password or parsed_source_url.query
+                    or parsed_source_url.fragment):
+                continue
+            item["sources"].append({
+                "source_id": source_id,
+                "source_url": source_url,
+                "channel_name": source.get("channel_name"),
+                "source_type": source.get("source_type"),
+            })
         tasks.append(item)
     return {"count": len(tasks), "tasks": tasks}
 
