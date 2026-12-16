@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>My exposure dashboard · Aussie Breach Watch</title>
+<style>
+:root{font:17px/1.55 system-ui,sans-serif;color:#17303a;background:#f4f8f7;--teal:#075e6b;--dark:#04434d;--border:#d7e4e2;--muted:#49616a;--gold:#fdf3df}
+*{box-sizing:border-box}body{margin:0}header{background:#fff;border-bottom:1px solid var(--border);padding:14px max(18px,calc((100vw - 980px)/2));display:flex;justify-content:space-between;gap:16px;align-items:center}header a{color:var(--dark);font-weight:800}main{max-width:980px;margin:auto;padding:28px 18px 60px}h1,h2,h3{color:var(--dark)}h1{font-size:clamp(30px,5vw,42px);margin:0}h2{margin:0 0 10px}p{max-width:78ch}.sub{color:var(--muted)}.card{background:#fff;border:1px solid var(--border);border-radius:18px;padding:22px;margin:18px 0;box-shadow:0 8px 24px #04434d0c}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}label{display:block;font-weight:750;margin:14px 0 6px}input{width:100%;padding:12px 14px;border:1px solid var(--border);border-radius:10px;font:inherit;min-height:48px}button{padding:12px 18px;border:0;border-radius:10px;background:var(--teal);color:white;font:inherit;font-weight:800;cursor:pointer;margin-top:12px}button.secondary{background:#fff;color:var(--dark);border:1px solid var(--border)}button:disabled{opacity:.5;cursor:not-allowed}.note{padding:14px;border-radius:12px;background:var(--gold);color:#543d0a}.error{color:#a3211a;font-weight:700}.success{color:#146c43;font-weight:700}.row{padding:14px;border:1px solid var(--border);border-radius:12px;margin:12px 0}.row h3{margin:0 0 6px}.pill{display:inline-block;padding:3px 9px;border-radius:99px;background:#e3f2f1;color:var(--dark);font-size:14px;font-weight:800}.hidden{display:none!important}.actions{display:flex;flex-wrap:wrap;gap:8px}.actions button{margin-top:0}ul{padding-left:22px}.small{font-size:14px;color:var(--muted)}.service-row{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.service-row button{margin:0}
+</style>
+</head>
+<body>
+<header><a href="/">← Aussie Breach Watch</a><strong>My exposure dashboard</strong><span id="session">Checking sign-in…</span></header>
+<main>
+<section class="card" id="login-card">
+<h1>Sign in securely</h1>
+<p class="sub">We send a one-time code to your email. Your email and mobile must also be verified before they can be used for personal matching.</p>
+<form id="login-form">
+<label for="login-email">Email address</label><input id="login-email" type="email" autocomplete="email" required maxlength="320">
+<button id="send-login">Email me a sign-in code</button>
+</form>
+<div id="login-code-panel" class="hidden">
+<label for="login-code">Six-digit code</label><input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+<button id="verify-login">Sign in</button>
+</div>
+<p id="login-message" aria-live="polite"></p>
+</section>
+
+<div id="dashboard" class="hidden">
+<section class="card">
+<h1>Your verified identifiers</h1>
+<p class="sub">Only email and mobile numbers can be matching identifiers. We store keyed HMAC fingerprints, not the raw values. Verification demonstrates control at the time of the challenge; it does not prove legal identity or exclusive ownership.</p>
+<form id="profile-form">
+<div class="grid">
+<div><label for="profile-email">Email to verify</label><input id="profile-email" type="email" autocomplete="email" maxlength="320" required></div>
+<div><label for="profile-phone">Australian mobile (optional)</label><input id="profile-phone" type="tel" autocomplete="tel" placeholder="04xx xxx xxx" maxlength="32"></div>
+</div>
+<button id="create-profile">Add email / mobile to my profile</button>
+</form>
+<div id="profiles"></div>
+</section>
+
+<section class="card">
+<h2>Services you use</h2>
+<p class="sub">Tell us which organisations you have an account with. This is your declaration, not proof of an account. We compare the service domain with public incident claims.</p>
+<form id="service-form">
+<div class="grid">
+<div><label for="service-name">Service / organisation</label><input id="service-name" required maxlength="120" placeholder="e.g. Example Bank"></div>
+<div><label for="service-domain">Official service domain</label><input id="service-domain" required maxlength="253" placeholder="e.g. example.com"></div>
+<div><label for="joined-before">Account existed before (optional)</label><input id="joined-before" type="date"></div>
+</div>
+<button id="add-service">Add service</button>
+</form>
+<div id="services"></div>
+</section>
+
+<section class="card">
+<div class="actions"><h2 style="margin-right:auto">Your incident matches</h2><button id="refresh-reports" class="secondary">Refresh</button></div>
+<p class="note">A service/account match and a public incident claim do not prove that your individual record was included. We will say so clearly in every report.</p>
+<div id="reports"><p class="sub">Add a service you use, then refresh your report.</p></div>
+</section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let loginChallenge=null;
+let profileValues={};
+function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+async function api(url,options={}){const response=await fetch(url,{...options,headers:{"content-type":"application/json",...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(typeof data.detail==="string"?data.detail:"Request failed");return data}
+function msg(el,text,kind){el.textContent=text;el.className=kind||""}
+async function refresh(){
+ const me=await api("/v1/auth/session");
+ $("session").textContent="Signed in";
+ $("login-card").classList.add("hidden");$("dashboard").classList.remove("hidden");
+ await Promise.all([loadProfiles(),loadServices(),loadReports()]);
+ return me;
+}
+$("login-form").addEventListener("submit",async e=>{e.preventDefault();msg($("login-message"),"Sending code…");try{const d=await api("/v1/auth/login-challenges",{method:"POST",body:JSON.stringify({email:$("login-email").value.trim()})});loginChallenge=d.challenge_id;$("login-code-panel").classList.remove("hidden");if(d.development_code)$("login-code").value=d.development_code;msg($("login-message"),d.development_code?"Development code ready.":"If this address can receive a code, one has been sent.");}catch(err){msg($("login-message"),err.message,"error")}});
+$("verify-login").addEventListener("click",async()=>{try{await api("/v1/auth/login-challenges/"+loginChallenge+"/verify",{method:"POST",body:JSON.stringify({code:$("login-code").value.replace(/\D/g,"")})});await refresh()}catch(err){msg($("login-message"),err.message,"error")}});
+async function loadProfiles(){
+ const d=await api("/v1/identity-profiles");const host=$("profiles");host.replaceChildren();
+ if(!d.profiles.length){host.append(node("p","No identity profile yet. Add an email and optional mobile above.","sub"));return}
+ for(const p of d.profiles){const card=node("div",undefined,"row");card.append(node("h3","Profile created "+new Date(p.created_at).toLocaleString()));for(const id of p.identifiers){const line=node("div",undefined,"row");line.append(node("strong",id.identifier_kind+" · "+id.ownership_status));if(id.ownership_status!=="verified"){const value=node("input");value.type=id.identifier_kind==="email"?"email":"tel";value.placeholder="Re-enter the "+id.identifier_kind+" to verify";value.maxLength=320;const send=node("button","Send verification code");send.addEventListener("click",async()=>{try{const c=await api("/v1/identity-profiles/"+p.id+"/identifiers/"+id.id+"/verification-challenges",{method:"POST",body:JSON.stringify({identifier_value:value.value})});const code=node("input");code.inputMode="numeric";code.maxLength=6;code.placeholder="Six-digit verification code";const verify=node("button","Verify "+id.identifier_kind);verify.addEventListener("click",async()=>{try{await api("/v1/identity-verification/"+c.challenge_id+"/verify",{method:"POST",body:JSON.stringify({code:code.value.replace(/\D/g,"")})});await loadProfiles();msg($("login-message"),"Identifier verified.","success")}catch(err){msg($("login-message"),err.message,"error")}});line.append(code,verify);send.disabled=true;msg($("login-message"),c.development_code?"Development code: "+c.development_code:"A code has been sent to the destination you entered.","success")}catch(err){msg($("login-message"),err.message,"error")}});line.append(value,send)}card.append(line)}host.append(card)}
+}
+$("profile-form").addEventListener("submit",async e=>{e.preventDefault();const email=$("profile-email").value.trim();const phone=$("profile-phone").value.trim();const identifiers=[{kind:"email",value:email}];if(phone)identifiers.push({kind:"phone",value:phone});$("create-profile").disabled=true;try{const p=await api("/v1/identity-profiles",{method:"POST",body:JSON.stringify({identifiers})});profileValues[p.id]={email,phone};for(let i=0;i<p.identifiers.length;i++){const id=p.identifiers[i];const value=id.kind==="email"?email:phone;try{const c=await api("/v1/identity-profiles/"+p.id+"/identifiers/"+id.id+"/verification-challenges",{method:"POST",body:JSON.stringify({identifier_value:value})});msg($("login-message"),c.development_code?"Development code for "+id.kind+": "+c.development_code:"Verification code sent to "+id.kind+".","success")}catch(err){msg($("login-message"),id.kind+": "+err.message,"error")}}$("profile-email").value="";$("profile-phone").value="";await loadProfiles()}catch(err){msg($("login-message"),err.message,"error")}finally{$("create-profile").disabled=false}});
+async function loadServices(){const d=await api("/v1/account-services");const host=$("services");host.replaceChildren();if(!d.services.length){host.append(node("p","No services added yet.","sub"));return}for(const s of d.services){const row=node("div",undefined,"row service-row");const info=node("div");info.append(node("strong",s.service_name),node("div",s.service_domain+" · "+(s.joined_before||"account date not supplied"),"small"));const remove=node("button","Remove","secondary");remove.addEventListener("click",async()=>{try{await api("/v1/account-services/"+s.service_id,{method:"DELETE"});await loadServices();await loadReports()}catch(err){msg($("login-message"),err.message,"error")}});row.append(info,remove);host.append(row)}}
+$("service-form").addEventListener("submit",async e=>{e.preventDefault();try{await api("/v1/account-services",{method:"POST",body:JSON.stringify({service_name:$("service-name").value,service_domain:$("service-domain").value,joined_before:$("joined-before").value||null})});$("service-name").value="";$("service-domain").value="";$("joined-before").value="";await loadServices();await loadReports()}catch(err){msg($("login-message"),err.message,"error")}});
+async function loadReports(){const d=await api("/v1/exposure-reports");const host=$("reports");host.replaceChildren();if(!d.reports.length){host.append(node("p","No public incident claims currently match your declared service domains.","sub"));return}for(const r of d.reports){const card=node("article",undefined,"row");card.append(node("h3",r.organisation+" · "+r.service));card.append(node("p",r.customer_message));card.append(node("p","Claimed incident date: "+(r.claimed_incident_date||"not established")+" · Independent source IDs: "+r.independent_source_count+" · "+(r.corroborated_by_multiple_sources?"multiple sources":"not independently corroborated"),"small"));card.append(node("p","Reported data categories: "+r.data_categories.join(", ").replaceAll("_"," ")));const sources=node("ul");for(const s of r.sources)sources.append(node("li",s.source_name+" · "+s.source_reference));card.append(node("strong","Sources"),sources,node("strong","Suggested actions"));const actions=node("ul");for(const a of r.remediation){const li=node("li",a.title+": "+a.steps.join(" "));actions.append(li)}card.append(actions,node("p","Individual record inclusion: not confirmed.","note"));host.append(card)}}
+$("refresh-reports").addEventListener("click",()=>loadReports().catch(err=>msg($("login-message"),err.message,"error")));
+api("/v1/auth/session").then(refresh).catch(()=>{$("session").textContent="Not signed in";$("login-card").classList.remove("hidden")});
+</script>
+</body>
+</html>
