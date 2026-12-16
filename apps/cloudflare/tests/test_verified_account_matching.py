@@ -121,3 +121,57 @@ def test_ownership_challenge_rate_limit_is_shared_across_duplicate_profiles(work
         json={"identifier_value": EMAIL},
     )
     assert limited.status_code == 429
+
+def test_account_to_incident_report_preserves_honest_match_semantics(worker):
+    import hashlib
+    import json
+
+    login(worker)
+    added = worker.client.post("/v1/account-services", json={
+        "service_name": "Example Service", "service_domain": "example.com",
+        "joined_before": "2020-01-01"})
+    assert added.status_code == 200
+
+    for source_id, display_name in (("public-source-a", "Publisher A"), ("public-source-b", "Publisher B")):
+        worker.db.conn.execute(
+            """INSERT INTO source_registry
+               (source_id,display_name,source_type,description,permission_status,enabled,
+                supported_identifier_kinds_json,permitted_purposes_json,collection_method,
+                retention_policy,attribution_template,created_at,updated_at)
+               VALUES (?,?, 'public','Test source','pending_review',0,'[]','[]',
+                       'metadata feed','minimal','{display_name}','2026-12-17','2026-12-17')""",
+            (source_id, display_name))
+
+    correlation = hashlib.sha256(b"one public incident cluster").hexdigest()
+    claims = [
+        ("public-source-a", "ref-a", ["email_address", "date_of_birth"]),
+        ("public-source-a", "ref-a-repeat", ["email_address"]),
+        ("public-source-b", "ref-b", ["phone_number"]),
+    ]
+    for index, (source_id, reference, categories) in enumerate(claims):
+        claim_id = hashlib.sha256(f"claim-{index}".encode()).hexdigest()
+        worker.db.conn.execute(
+            """INSERT INTO exposure_claims
+               (claim_id,correlation_key,source_id,source_family,source_reference,
+                source_url_fingerprint,published_at,claimed_incident_date,organisation,
+                domains_json,claimed_actor,assessed_actor,data_categories_json,claim_status,
+                confidence_score,confidence_band,confidence_factors_json,
+                corroborating_references_json,summary,first_observed_at,last_observed_at,
+                created_at,updated_at)
+               VALUES (?,?,?,'public_disclosure',?,?,?,?,'Example Organisation',
+                       '[\"example.com\"]',NULL,NULL,?,'new',65,'moderate','[]','[]',
+                       'Public incident claim','2026-12-17','2026-12-17','2026-12-17','2026-12-17')""",
+            (claim_id, correlation, source_id, reference, hashlib.sha256(reference.encode()).hexdigest(),
+             "2026-12-17", "2026-12-10", json.dumps(categories)))
+        worker.db.conn.execute(
+            "INSERT INTO exposure_claim_domains (claim_id,domain) VALUES (?,?)",
+            (claim_id, "example.com"))
+
+    response = worker.client.get("/v1/exposure-reports")
+    assert response.status_code == 200, response.text
+    report = response.json()["reports"][0]
+    assert report["distinct_source_count"] == 2
+    assert report["multiple_source_ids_observed"] is True
+    assert report["individual_record_inclusion"] == "not_confirmed"
+    assert report["account_relationship"] == "customer_declared"
+    assert "Protect your email account" in [item["title"] for item in report["remediation"]]
