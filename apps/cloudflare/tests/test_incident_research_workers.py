@@ -166,6 +166,53 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(result["confidence"],25)
         self.assertIsNone(result["incident_date"])
 
+
+    def test_github_advisory_adapter_extracts_only_public_advisory_metadata(self):
+        payload = json.dumps([{
+            "ghsa_id": "GHSA-abcd-1234-efgh",
+            "cve_id": "CVE-2026-12345",
+            "summary": "Synthetic package vulnerability affecting request parsing",
+            "severity": "high",
+            "published_at": "2026-12-16T10:00:00Z",
+            "description": "DO NOT RETAIN detailed exploit narrative",
+            "references": ["https://attacker.example/payload"],
+            "vulnerabilities": [{
+                "package": {"ecosystem": "npm", "name": "example"},
+                "vulnerable_version_range": "< 9.9.9",
+                "vulnerable_functions": ["dangerous_function"]
+            }]
+        }]).encode()
+        endpoint = "https://api.github.com/advisories"
+        records = worker.github_advisory_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertIn("GHSA-abcd-1234-efgh", records[0]["title"])
+        self.assertIn("CVE-2026-12345", records[0]["title"])
+        self.assertIn("severity: high", records[0]["title"])
+        self.assertEqual(records[0]["url"], "https://github.com/advisories/GHSA-abcd-1234-efgh")
+        self.assertEqual(records[0]["reference"], "github-ghsa:GHSA-abcd-1234-efgh")
+        self.assertEqual(records[0]["evidence_type"], "other")
+        self.assertEqual(records[0]["confidence"], 30)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("DO NOT RETAIN", str(records))
+        self.assertNotIn("attacker.example", str(records))
+        self.assertNotIn("vulnerable_version_range", str(records))
+        self.assertNotIn("dangerous_function", str(records))
+
+    def test_github_advisory_adapter_rejects_unapproved_host_and_path(self):
+        with self.assertRaises(worker.WorkerError):
+            worker.github_advisory_items(b'[]', "https://attacker.example/advisories")
+        with self.assertRaises(worker.WorkerError):
+            worker.github_advisory_items(b'[]', "https://api.github.com/repos/org/repo/advisories")
+
+    def test_github_advisory_adapter_rejects_malformed_identifiers_and_shape(self):
+        payload = json.dumps([
+            {"ghsa_id": "not-a-ghsa", "summary": "Synthetic summary"},
+            {"ghsa_id": "GHSA-abcd-1234-efgh", "summary": "   "}
+        ]).encode()
+        self.assertEqual(worker.github_advisory_items(payload, "https://api.github.com/advisories"), [])
+        with self.assertRaises(worker.WorkerError):
+            worker.github_advisory_items(b'{"results":[]}', "https://api.github.com/advisories")
+
     def test_incident_matching_requires_distinctive_overlap(self):
         terms = {"example", "organisation", "security", "incident"}
         self.assertTrue(worker.matches("Example Organisation security incident notice", terms))
