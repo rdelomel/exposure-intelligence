@@ -51,6 +51,8 @@ LOGIN_CHALLENGES_PER_HOUR = 3
 LOGIN_CHALLENGES_PER_IP_HOUR = 20
 OWNERSHIP_CHALLENGES_PER_HOUR = 3
 OWNERSHIP_CHALLENGES_PER_ACCOUNT_HOUR = 20
+IDENTIFIER_OWNERSHIP_CHALLENGES_PER_HOUR = 3
+IDENTIFIER_INVESTIGATIONS_PER_HOUR = 10
 INVESTIGATIONS_PER_ACCOUNT_HOUR = 20
 INVESTIGATIONS_PER_IP_HOUR = 40
 PROFILES_PER_ACCOUNT_HOUR = 20
@@ -1414,6 +1416,13 @@ async def create_investigation(
             ).bind(session["account_id"], item["kind"], fingerprint(item["kind"], item["value"], secret)).first()
             if not verified:
                 raise HTTPException(status_code=403, detail="Only identifiers verified on your own identity profile can be checked")
+            identifier_bucket = _keyed(
+                secret, "exposure-intelligence:ratelimit-identifier:investigation:v1",
+                f"{item['kind']}:{fingerprint(item['kind'], item['value'], secret)}"
+            )
+            if not await consume_rate_limit(db, identifier_bucket, IDENTIFIER_INVESTIGATIONS_PER_HOUR):
+                await audit(db, "investigation_rate_limited", account_id=session["account_id"], detail="identifier")
+                raise HTTPException(status_code=429, detail="Investigation limit reached for this identifier; try again later")
 
     investigation_id = str(uuid4())
     created_at = now_iso()
@@ -1753,6 +1762,15 @@ async def create_verification_challenge(
         await audit(db, "ownership_challenge_rate_limited", account_id=session["account_id"],
                     object_type="profile", object_id=profile_id, detail="account")
         raise HTTPException(status_code=429, detail="Challenge limit reached; try again later")
+
+    identifier_bucket = _keyed(
+        secret, "exposure-intelligence:ratelimit-identifier:ownership:v1",
+        f"{kind}:{identifier['identifier_fingerprint']}"
+    )
+    if not await consume_rate_limit(db, identifier_bucket, IDENTIFIER_OWNERSHIP_CHALLENGES_PER_HOUR):
+        await audit(db, "ownership_challenge_rate_limited", account_id=session["account_id"],
+                    object_type="identifier", object_id=identifier_id, detail="identifier")
+        raise HTTPException(status_code=429, detail="Challenge limit reached for this identifier; try again later")
 
     recent = await db.prepare(
         """SELECT COUNT(*) AS count FROM identity_verification_challenges
