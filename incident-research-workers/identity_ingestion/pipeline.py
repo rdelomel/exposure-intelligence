@@ -92,12 +92,6 @@ def run_synthetic_ingestion(
     # returned, logged, written to disk, or sent to a network service.
     canonical = json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
     dataset_digest = sha256(canonical).hexdigest()
-    signature = hmac.new(
-        key_provider.signing_key().encode(),
-        f"exposure-intelligence:synthetic-dataset:v1:{dataset_digest}".encode(),
-        sha256,
-    ).hexdigest()
-
     entries: dict[tuple[str, str, str, str], set[str]] = {}
     versions: dict[str, str] = {}
     for record in records:
@@ -137,6 +131,22 @@ def run_synthetic_ingestion(
         }
         for (kind, tag, version, incident_reference), flags in sorted(entries.items())
     ]
+    signed_payload = {
+        "mode": "synthetic",
+        "source_id": approval.source_id,
+        "provenance_reference": approval.provenance_reference,
+        "dataset_sha256": dataset_digest,
+        "key_versions": versions,
+        "primary_approver": approval.primary_approver,
+        "secondary_approver": approval.secondary_approver,
+        "records_examined": len(records),
+        "index_entries": output_entries,
+    }
+    signature_message = (
+        "exposure-intelligence:synthetic-index-output:v1:"
+        + json.dumps(signed_payload, sort_keys=True, separators=(",", ":"))
+    ).encode()
+    signature = hmac.new(key_provider.signing_key().encode(), signature_message, sha256).hexdigest()
     return {
         "mode": "synthetic",
         "source_id": approval.source_id,
