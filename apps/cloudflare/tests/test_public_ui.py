@@ -121,7 +121,7 @@ def test_verified_exposure_dashboard_is_linked_and_uses_private_account_routes()
     for phrase in (
         "My exposure dashboard",
         "Only email and mobile numbers can be matching identifiers",
-        "customer-declared",
+        "This is your declaration",
         "individual record was included",
         "/v1/identity-profiles",
         "/v1/identity-verification/",
