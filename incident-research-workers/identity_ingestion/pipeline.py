@@ -47,11 +47,11 @@ def normalise(kind: str, value: str) -> str:
     value = value.strip()
     if kind == "email":
         value = value.casefold()
-        if not re.fullmatch(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+", value):
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
             raise IngestionRejected("email_invalid")
         return value
     if kind == "phone":
-        digits = re.sub(r"\\D", "", value)
+        digits = re.sub(r"\D", "", value)
         if len(digits) == 10 and digits.startswith("0"):
             digits = "61" + digits[1:]
         elif len(digits) == 11 and digits.startswith("61"):
