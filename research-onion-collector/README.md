@@ -62,3 +62,43 @@ unset EI_CONTROL_PLANE_TOKEN
 ```
 
 This runs only the fixed owned fixture with the two-page budget and posts the minimised run report to `/internal/v1/research/fixture-runs`. The endpoint rejects any other target and stores only run telemetry and explicit incident metadata. The ordinary `/internal/v1/research/targets` and `/runs` routes remain behind the global Tor research kill switch and current source approvals.
+
+## Incident-queue integration (dark-web channel)
+
+The NAS host-side bridge can also consume the dark-web incident task queue. This is
+separate from the one-shot synthetic fixture mode and requires both independent
+service credentials:
+
+- `EI_CONTROL_PLANE_TOKEN`: the existing Tor research ingest token, used to fetch
+  currently approved Tor target configurations (including the Tor global kill switch).
+- `EI_INCIDENT_RESEARCH_TOKEN`: the incident queue token, used only to list, claim
+  and submit incident tasks.
+- `EI_CONTROL_PLANE_URL`: the HTTPS Worker origin.
+
+After the incident research feature gate is enabled and the source is separately
+approved and activated for `incident_research`, configure a matching Tor target
+with its own explicit path scope, authorisation reference and current review. Then
+run from the NAS host, from this directory:
+
+```bash
+read -rsp "Tor research token: " EI_CONTROL_PLANE_TOKEN
+echo
+export EI_CONTROL_PLANE_TOKEN
+read -rsp "Incident research token: " EI_INCIDENT_RESEARCH_TOKEN
+echo
+export EI_INCIDENT_RESEARCH_TOKEN
+export EI_CONTROL_PLANE_URL="https://YOUR-WORKER.workers.dev"
+python cloudflare_runner.py --incident-queue
+unset EI_CONTROL_PLANE_TOKEN EI_INCIDENT_RESEARCH_TOKEN
+```
+
+The bridge re-fetches the Tor target catalogue after claiming a task, so the Tor
+global kill switch and target/source approval are checked again before collection.
+It runs only the isolated Tor collector with the approved origin, start path and
+path prefixes. It submits only the explicit incident metadata and exact page URL;
+it does not submit page bodies, credentials, or arbitrary scraped content. The
+incident API independently revalidates source permission and creates no exposure
+claims. The normal manual/default target run and `--fixture-once` mode are unchanged.
+
+Run this command under a host-level scheduler only after a successful manual test.
+Do not place either token in this repository or in the Docker Compose file.

@@ -46,6 +46,7 @@ def test_collects_only_explicit_incident_metadata():
     assert result.pages_accepted == 1
     assert len(result.observations) == 1
     assert result.observations[0].source_reference == "notice-2026-001"
+    assert result.observations[0].source_url == ORIGIN + "/research"
     assert result.observations[0].incident_type == "breach_notice"
     assert not hasattr(result.observations[0], "body")
     assert not hasattr(result.observations[0], "email")
