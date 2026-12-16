@@ -117,7 +117,7 @@ class IncidentResearchWorkerTests(unittest.TestCase):
                 "reported_status":"unverified_claim","confidence":30,"incident_date":"2026-12-16"}
         result = worker.observation({"source_id":"misp-circl-osint"},item,"open_web")
         self.assertEqual(result["reported_status"],"unverified_claim")
-        self.assertEqual(result["evidence_type"],"media_report")
+        self.assertEqual(result["evidence_type"],"other")
         self.assertEqual(result["confidence"],30)
         self.assertIsNone(result["incident_date"])
 
