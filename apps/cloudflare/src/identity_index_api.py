@@ -108,11 +108,22 @@ async def import_synthetic_identity_index(
     signing_key = str(getattr(worker_env, "EI_DATASET_SIGNING_KEY", "") or "")
     if len(signing_key) < 32:
         raise HTTPException(status_code=503, detail="Synthetic dataset signature verification is not configured")
-    expected = hmac.new(
-        signing_key.encode(),
-        f"exposure-intelligence:synthetic-dataset:v1:{payload.dataset_sha256}".encode(),
-        "sha256",
-    ).hexdigest()
+    signed_payload = {
+        "mode": payload.mode,
+        "source_id": payload.source_id,
+        "provenance_reference": payload.provenance_reference,
+        "dataset_sha256": payload.dataset_sha256,
+        "key_versions": payload.key_versions,
+        "primary_approver": payload.primary_approver,
+        "secondary_approver": payload.secondary_approver,
+        "records_examined": payload.records_examined,
+        "index_entries": [entry.model_dump() for entry in payload.index_entries],
+    }
+    signature_message = (
+        "exposure-intelligence:synthetic-index-output:v1:"
+        + json.dumps(signed_payload, sort_keys=True, separators=(",", ":"))
+    ).encode()
+    expected = hmac.new(signing_key.encode(), signature_message, "sha256").hexdigest()
     if not hmac.compare_digest(expected, payload.dataset_signature):
         raise HTTPException(status_code=403, detail="Synthetic dataset signature is invalid")
 
