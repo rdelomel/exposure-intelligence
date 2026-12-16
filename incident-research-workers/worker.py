@@ -366,7 +366,7 @@ def cisa_kev_items(payload, registered):
         if not isinstance(row, dict):
             continue
         cve = row.get("cveID")
-        if not isinstance(cve, str) or not re.fullmatch(r"CVE-\\d{4}-\\d{4,}", cve):
+        if not isinstance(cve, str) or not re.fullmatch(r"CVE-\d{4}-\d{4,}", cve):
             continue
         selected = {}
         for key, limit in (("vendorProject", 100), ("product", 100), ("vulnerabilityName", 180)):
@@ -376,9 +376,9 @@ def cisa_kev_items(payload, registered):
             selected[key] = " ".join(value.split()).strip()[:limit]
         date_added = row.get("dateAdded")
         due_date = row.get("dueDate")
-        if not isinstance(date_added, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", date_added):
+        if not isinstance(date_added, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_added):
             date_added = ""
-        if not isinstance(due_date, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", due_date):
+        if not isinstance(due_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date):
             due_date = ""
         ransomware_use = row.get("knownRansomwareCampaignUse")
         if ransomware_use not in {"Known", "Unknown"}:
