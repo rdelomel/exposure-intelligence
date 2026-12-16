@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import re
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException
@@ -294,7 +295,7 @@ class IncidentResearchSourceRegistration(BaseModel):
 
 def _telegram_username(source_url: str) -> str:
     parsed_url = _https(source_url, "source_url")
-    parsed = __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(parsed_url)
+    parsed = urlsplit(parsed_url)
     match = re.fullmatch(r"/([A-Za-z0-9_]{5,32})/?", parsed.path)
     if parsed.hostname not in {"t.me", "www.t.me"} or parsed.query or parsed.fragment or not match:
         raise HTTPException(status_code=422, detail="Telegram source URL must be a public channel link such as https://t.me/ChannelName")
