@@ -266,3 +266,161 @@ async def activate_source(source_id: str, payload: dict,
            now, source["review_due_at"]).run()
     return {"source_id": source_id, "enabled": True, "purpose": "public_breach_reporting",
             "activated_at": now, "note": "Source activated for metadata-only report collection; analyst review remains mandatory."}
+
+
+class IncidentResearchSourceRegistration(BaseModel):
+    """Explicit human approval for a community source used only in incident research."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    display_name: str = Field(min_length=2, max_length=120)
+    channel_name: str = Field(min_length=2, max_length=120)
+    source_url: str = Field(min_length=10, max_length=2048)
+    terms_url: str = Field(min_length=10, max_length=2048)
+    permission_basis: str = Field(min_length=20, max_length=2000)
+    retention_policy: str = Field(min_length=10, max_length=1000)
+    attribution_template: str = Field(min_length=2, max_length=300)
+    reviewer_note: str = Field(min_length=10, max_length=1000)
+    review_due_at: str = Field(min_length=20, max_length=80)
+    permission_access: StrictBool
+    permission_collection: StrictBool
+    permission_processing: StrictBool
+    permission_retention: StrictBool
+    terms_reviewed: StrictBool
+    privacy_reviewed: StrictBool
+    provenance_reviewed: StrictBool
+    retention_reviewed: StrictBool
+    security_reviewed: StrictBool
+    jurisdiction_reviewed: StrictBool
+
+
+def _telegram_username(source_url: str) -> str:
+    parsed_url = _https(source_url, "source_url")
+    parsed = __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(parsed_url)
+    match = re.fullmatch(r"/([A-Za-z0-9_]{5,32})/?", parsed.path)
+    if parsed.hostname not in {"t.me", "www.t.me"} or parsed.query or parsed.fragment or not match:
+        raise HTTPException(status_code=422, detail="Telegram source URL must be a public channel link such as https://t.me/ChannelName")
+    return match.group(1)
+
+
+async def register_incident_research_source(payload: IncidentResearchSourceRegistration,
+                                            authorization: str | None = None):
+    _auth(authorization)
+    username = _telegram_username(payload.source_url)
+    terms_url = _https(payload.terms_url, "terms_url")
+    due = _review_due(payload.review_due_at)
+    required = (
+        payload.permission_access, payload.permission_collection,
+        payload.permission_processing, payload.permission_retention,
+        payload.terms_reviewed, payload.privacy_reviewed,
+        payload.provenance_reviewed, payload.retention_reviewed,
+        payload.security_reviewed, payload.jurisdiction_reviewed,
+    )
+    if not all(required):
+        raise HTTPException(status_code=422, detail="Incident research approval requires all permission confirmations and mandatory reviews")
+    db = worker_env.DB
+    source_id = "telegram-" + username.casefold()
+    existing = await db.prepare("SELECT source_id FROM source_registry WHERE source_id=? OR source_url=?").bind(source_id, payload.source_url).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="This Telegram source is already registered")
+    now = _now()
+    candidate_id = str(uuid4())
+    assessment_id = str(uuid4())
+    purposes = json.dumps(["incident_research"])
+    channel_name = payload.channel_name.strip()
+    await db.prepare(
+        """INSERT INTO source_candidates
+           (candidate_id,display_name,channel_name,source_type,operator_name,source_url,
+            discovery_method,discovery_notes,assessment_status,proposed_identifier_kinds_json,
+            proposed_purposes_json,created_at,updated_at)
+           VALUES (?,?,?,'community',?,?, 'operator_submitted',?,'approved','[]',?,?,?)"""
+    ).bind(candidate_id, payload.display_name, channel_name, payload.display_name,
+           payload.source_url, payload.reviewer_note, purposes, now, now).run()
+    await db.prepare(
+        """INSERT INTO source_assessments
+           (assessment_id,candidate_id,reviewer_reference,permitted_purposes_json,
+            permission_access,permission_collection,permission_processing,permission_retention,
+            permission_display,terms_reviewed,privacy_reviewed,provenance_reviewed,
+            retention_reviewed,security_reviewed,jurisdiction_reviewed,decision,
+            permission_basis,terms_url,retention_policy,display_conditions,review_notes,
+            reviewed_at,review_due_at)
+           VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,?, 'approved',?,?,?,NULL,?,?,?)"""
+    ).bind(
+        assessment_id, candidate_id, "service-review", purposes,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, payload.permission_basis,
+        terms_url, payload.retention_policy, payload.reviewer_note, now, due,
+    ).run()
+    await db.prepare(
+        """INSERT INTO source_registry
+           (source_id,display_name,channel_name,source_type,operator_name,description,
+            permission_status,enabled,supported_identifier_kinds_json,permitted_purposes_json,
+            collection_method,permission_basis,terms_url,source_url,geographic_scope,data_location,
+            retention_policy,attribution_template,last_reviewed_at,review_due_at,created_at,updated_at)
+           VALUES (?,?,?,'community',?,?,'approved',0,'[]',?,
+                   'Telegram Bot API; public channel posts only; metadata-only; no history or backfill',
+                   ?,?,?, 'Public Telegram channel', 'Cloudflare D1 metadata store', ?,?,?, ?,?,?)"""
+    ).bind(
+        source_id, payload.display_name, channel_name, payload.display_name,
+        "Community Telegram source for incident-triggered metadata research.",
+        purposes, payload.permission_basis, terms_url, payload.source_url,
+        payload.retention_policy, payload.attribution_template, now, due, now, now,
+    ).run()
+    await db.prepare(
+        """INSERT INTO source_review_events
+           (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
+            review_notes,reviewed_at,review_due_at)
+           VALUES (?,?, 'approved', ?, ?, ?, ?, ?, ?)"""
+    ).bind(str(uuid4()), source_id, "service-review", payload.permission_basis,
+           terms_url, payload.reviewer_note, now, due).run()
+    return {"source_id": source_id, "permission_status": "approved", "enabled": False,
+            "permitted_purposes": ["incident_research"], "channel": "public_telegram",
+            "note": "Registered and approved for incident research. Collection remains disabled until separately activated."}
+
+
+async def activate_incident_research_source(source_id: str, payload: dict,
+                                             authorization: str | None = None):
+    _auth(authorization)
+    if not re.fullmatch(r"telegram-[a-z0-9_]{5,32}", source_id):
+        raise HTTPException(status_code=422, detail="Invalid Telegram source ID")
+    if not isinstance(payload, dict) or set(payload) != {"reviewer_id", "reviewer_note"}:
+        raise HTTPException(status_code=422, detail="Reviewer identity and activation rationale are required")
+    reviewer, note = payload["reviewer_id"], payload["reviewer_note"]
+    if not isinstance(reviewer, str) or not 2 <= len(reviewer.strip()) <= 120:
+        raise HTTPException(status_code=422, detail="Reviewer identity is required")
+    if not isinstance(note, str) or not 10 <= len(note.strip()) <= 1000:
+        raise HTTPException(status_code=422, detail="Activation rationale must be at least 10 characters")
+    db = worker_env.DB
+    source = await db.prepare("SELECT * FROM source_registry WHERE source_id=?").bind(source_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Incident research source not found")
+    try:
+        purposes = json.loads(source["permitted_purposes_json"] or "[]")
+        due = datetime.fromisoformat(source["review_due_at"].replace("Z", "+00:00"))
+    except (TypeError, ValueError, AttributeError):
+        raise HTTPException(status_code=423, detail="Source approval metadata is incomplete")
+    assessment = await db.prepare(
+        """SELECT a.permission_access,a.permission_collection,a.permission_processing,
+                  a.permission_retention,a.decision
+           FROM source_assessments a JOIN source_candidates c ON c.candidate_id=a.candidate_id
+           WHERE c.source_url=? AND a.decision='approved'
+           ORDER BY a.reviewed_at DESC LIMIT 1"""
+    ).bind(source["source_url"]).first()
+    if (source["source_type"] != "community" or source["permission_status"] != "approved"
+            or "incident_research" not in purposes or not source["permission_basis"]
+            or not source["terms_url"] or due.tzinfo is None or due <= datetime.now(timezone.utc)
+            or not assessment or not all(int(assessment[k]) == 1 for k in (
+                "permission_access", "permission_collection", "permission_processing", "permission_retention"
+            ))):
+        raise HTTPException(status_code=423, detail="Source is not currently approved for incident research")
+    if int(source["enabled"]) == 1:
+        raise HTTPException(status_code=409, detail="Source is already active")
+    now = _now()
+    await db.prepare("UPDATE source_registry SET enabled=1,updated_at=? WHERE source_id=? AND enabled=0").bind(now, source_id).run()
+    await db.prepare(
+        """INSERT INTO source_review_events
+           (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
+            review_notes,reviewed_at,review_due_at)
+           VALUES (?,?, 'metadata_updated', ?, ?, ?, ?, ?, ?)"""
+    ).bind(str(uuid4()), source_id, reviewer.strip(), source["permission_basis"],
+           source["terms_url"], "Activated for incident research: " + note.strip(),
+           now, source["review_due_at"]).run()
+    return {"source_id": source_id, "enabled": True, "purpose": "incident_research",
+            "activated_at": now, "note": "Source activated for incident research. The global incident research switch still controls dispatch."}
