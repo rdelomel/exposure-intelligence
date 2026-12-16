@@ -757,7 +757,7 @@ async def admin_source_intelligence(session=Depends(require_admin)):
         """SELECT source_id,display_name,channel_name,operator_name,source_type,source_url,
                   permission_status,enabled,permitted_purposes_json,permission_basis,terms_url,
                   retention_policy,last_reviewed_at,review_due_at,created_at
-           FROM source_registry WHERE source_type='community' AND channel_name LIKE '%Telegram%'
+           FROM source_registry WHERE channel_name LIKE '%Telegram%' OR source_url LIKE 'https://t.me/%'
            ORDER BY enabled DESC,display_name LIMIT 100"""
     ).all()).results
     reports = (await db.prepare(
