@@ -24,6 +24,25 @@ content from the Cloudflare Worker and does not create exposure claims.
 6. Evidence remains attached to the incident and original source provenance. It is not
    converted into an exposure claim. Analyst review remains a separate decision.
 
+## Initial Australian news feed pack
+
+The repository catalogue now includes these candidate feeds. All five are **pending and
+disabled**. Their presence in TOML is not permission to collect, display or republish.
+Complete an individual terms/licence, privacy, attribution, retention and jurisdiction
+assessment in the source-governance console before registering and activating any source.
+
+| Publisher | Feed | Initial role |
+|---|---|---|
+| ABC News Australia | `https://www.abc.net.au/news/feed/51120/rss.xml` | Broad Australian incident discovery |
+| iTnews | `https://www.itnews.com.au/RSS/rss.ashx` | Australian technology/cyber reporting |
+| The Guardian Australia | `https://www.theguardian.com/au/rss` | General Australian news discovery |
+| CyberSecurity Hunter | `https://cybersecurityhunter.com/category/data-breaches/feed/` | Secondary breach discovery |
+| CyberSecurity Hunter | `https://cybersecurityhunter.com/category/incident-updates/feed/` | Incident updates and corroboration leads |
+
+Store feed metadata only. Do not retain article bodies, excerpts, images, enclosures or
+full scraped pages. CyberSecurity Hunter is a secondary source: its tracker entries and
+source links must be treated as leads, not as primary confirmation.
+
 ## Channel mapping
 
 The existing source registry `channel_name` is used to map an approved source to a
