@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Purpose-gated incident research worker for open web, Telegram and registered HTTPS endpoints.
+
+Only source metadata is submitted to the control plane. Page/message bodies, credentials,
+attachments and raw personal data are never persisted or submitted.
+"""
+from __future__ import annotations
+import hashlib, json, os, re, signal, sys, time, urllib.error, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from pathlib import Path
+
+API_BASE = os.environ.get("EI_CONTROL_PLANE_URL", "").rstrip("/")
+TOKEN = os.environ.get("EI_INCIDENT_RESEARCH_TOKEN", "")
+CHANNEL = os.environ.get("EI_WORKER_CHANNEL", "")
+WORKER_ID = os.environ.get("EI_WORKER_ID", f"{CHANNEL}-{os.uname().nodename}")
+POLL_SECONDS = max(10, min(int(os.environ.get("EI_POLL_SECONDS", "30")), 300))
+MAX_RESPONSE_BYTES = 1_000_000
+STOP = False
+STOPWORDS = {"about","after","against","amid","among","and","are","australia","company","data",
+             "from","has","have","into","its","more","over","that","the","their","this","was","were","with","year"}
+
+class WorkerError(Exception):
+    pass
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+OPENER = urllib.request.build_opener(NoRedirect())
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+def request(url, method="GET", payload=None, headers=None, timeout=20):
+    body = json.dumps(payload).encode() if payload is not None else None
+    h = {"Accept":"application/json, application/rss+xml, application/atom+xml, application/xml",
+         "User-Agent":"ExposureIntelligenceIncidentWorker/1.0"}
+    if body is not None: h["Content-Type"] = "application/json"
+    if headers: h.update(headers)
+    req = urllib.request.Request(url, data=body, headers=h, method=method)
+    try:
+        with OPENER.open(req, timeout=timeout) as response:
+            if getattr(response, "status", 200) != 200: raise WorkerError("http_status_error")
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES: raise WorkerError("response_too_large")
+            return raw, response.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400: raise WorkerError("redirect_rejected") from exc
+        raise WorkerError(f"http_status_{exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise WorkerError("network_error") from exc
+
+def api(method, path, payload=None):
+    if not API_BASE.startswith("https://") or len(TOKEN) < 32:
+        raise WorkerError("control_plane_not_configured")
+    raw, _ = request(API_BASE + path, method, payload,
+                     {"Authorization": "Bearer " + TOKEN})
+    try: result = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("invalid_control_plane_response") from exc
+    if not isinstance(result, dict): raise WorkerError("invalid_control_plane_response")
+    return result
+
+def safe_registered_url(value):
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise WorkerError("source_url_not_allowed") from exc
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+        or parsed.query or parsed.fragment or port not in (None,443)
+        or parsed.hostname.endswith((".localhost",".local",".internal",".test",".onion"))):
+        raise WorkerError("source_url_not_allowed")
+    try:
+        import ipaddress
+        ipaddress.ip_address(parsed.hostname)
+    except ValueError: pass
+    else: raise WorkerError("ip_literal_source_rejected")
+    return parsed
+
+def same_origin(candidate, registered):
+    try:
+        a,b = urllib.parse.urlsplit(candidate), urllib.parse.urlsplit(registered)
+        return (a.scheme == b.scheme == "https" and a.hostname and b.hostname
+                and a.hostname.casefold() == b.hostname.casefold()
+                and a.port in (None,443) and b.port in (None,443)
+                and not a.username and not a.password and not a.query and not a.fragment)
+    except ValueError: return False
+
+def local_name(tag):
+    return tag.rsplit("}",1)[-1].split(":")[-1].casefold()
+
+def child_text(element, names):
+    for child in list(element):
+        if local_name(child.tag) in names:
+            value = (child.text or "").strip()
+            if value: return value
+    return None
+
+def rss_items(payload, registered):
+    if b"<!DOCTYPE" in payload.upper() or b"<!ENTITY" in payload.upper():
+        raise WorkerError("xml_entities_rejected")
+    try: root = ET.fromstring(payload)
+    except ET.ParseError as exc: raise WorkerError("feed_parse_error") from exc
+    items = []
+    for element in root.iter():
+        if local_name(element.tag) not in {"item","entry"}: continue
+        title = child_text(element, {"title"})
+        link = None
+        for child in list(element):
+            if local_name(child.tag) == "link":
+                link = child.attrib.get("href") or child.text
+                if link: break
+        published = child_text(element, {"pubdate","published","updated","date"})
+        if title and link:
+            url = urllib.parse.urljoin(registered, link.strip())
+            if same_origin(url, registered):
+                items.append({"title":title[:300],"url":url,"published":(published or "")[:80],"incident_date":None})
+        if len(items) >= 100: break
+    return items
+
+def json_items(payload, registered):
+    try: data = json.loads(payload)
+    except (UnicodeDecodeError,json.JSONDecodeError) as exc: raise WorkerError("json_feed_parse_error") from exc
+    rows = data.get("items",data.get("results",data.get("entries",[]))) if isinstance(data,dict) else data
+    if not isinstance(rows,list): raise WorkerError("json_feed_shape_not_supported")
+    items = []
+    for row in rows[:100]:
+        if not isinstance(row,dict): continue
+        title,link = row.get("title") or row.get("name"),row.get("url") or row.get("link")
+        if not isinstance(title,str) or not isinstance(link,str): continue
+        url = urllib.parse.urljoin(registered,link)
+        if same_origin(url,registered):
+            published = row.get("published_at") or row.get("published") or row.get("date") or ""
+            items.append({"title":title[:300],"url":url,"published":str(published)[:80],
+                          "incident_date":str(row.get("incident_date") or "")[:10]})
+    return items
+
+def terms_for(task):
+    bundle = task.get("query_bundle") or {}
+    values = [bundle.get("incident_title",""),bundle.get("organisation","")]
+    values.extend(bundle.get("search_terms") or [])
+    terms = set()
+    for value in values:
+        if isinstance(value,str):
+            terms.update(x for x in re.findall(r"[a-z0-9]{3,}",value.casefold()) if x not in STOPWORDS)
+    return terms
+
+def matches(title, terms):
+    words = set(re.findall(r"[a-z0-9]{3,}",title.casefold()))
+    if not words or not terms: return False
+    if any(len(term) >= 8 and term in title.casefold() for term in terms): return True
+    overlap = words & terms
+    return len(overlap) >= 2 or (len(terms) == 1 and len(overlap) == 1)
+
+def date_only(value):
+    if not value: return None
+    try: return datetime.fromisoformat(value.replace("Z","+00:00")).date().isoformat()
+    except ValueError: return None
+
+def observation(source,item,channel):
+    url = item["url"]
+    return {"source_id":source["source_id"],
+            "source_reference":"url:"+hashlib.sha256(url.encode()).hexdigest(),
+            "source_url":url,"title":" ".join(item["title"].split())[:300],
+            "evidence_type":"media_report" if channel=="open_web" else "other",
+            "reported_status":"reported","incident_date":date_only(item.get("incident_date","")),
+            "data_categories":["unknown"],"confidence":40,"observed_at":now_iso()}
+
+def collect_feed(task,channel):
+    evidence,terms = [],terms_for(task)
+    for source in task.get("sources",[]):
+        registered = source.get("source_url","")
+        safe_registered_url(registered)
+        raw,ctype = request(registered,timeout=10)
+        items = json_items(raw,registered) if "json" in ctype.casefold() or raw.lstrip().startswith((b"{",b"[")) else rss_items(raw,registered)
+        for item in items:
+            if matches(item["title"],terms):
+                evidence.append(observation(source,item,channel))
+                if len(evidence)>=20: return evidence
+    return evidence
+
+def telegram_state_path():
+    return Path(os.environ.get("EI_TELEGRAM_STATE_FILE","/data/telegram-offset.json"))
+
+def telegram_offset():
+    try: return max(0,int(json.loads(telegram_state_path().read_text()).get("offset",0)))
+    except FileNotFoundError: return 0
+    except (OSError,ValueError,json.JSONDecodeError) as exc: raise WorkerError("telegram_offset_state_invalid") from exc
+
+def save_telegram_offset(offset):
+    path=telegram_state_path(); path.parent.mkdir(parents=True,exist_ok=True)
+    temp=path.with_suffix(".tmp"); temp.write_text(json.dumps({"offset":offset})); os.replace(temp,path)
+
+def telegram_updates():
+    bot_token=os.environ.get("TELEGRAM_BOT_TOKEN","")
+    if not bot_token or ":" not in bot_token: raise WorkerError("telegram_bot_not_configured")
+    query=urllib.parse.urlencode({"offset":telegram_offset(),"timeout":0,
+                                 "allowed_updates":json.dumps(["channel_post"])})
+    raw,_=request(f"https://api.telegram.org/bot{bot_token}/getUpdates?{query}",timeout=15)
+    try: response=json.loads(raw)
+    except json.JSONDecodeError as exc: raise WorkerError("telegram_response_invalid") from exc
+    if not response.get("ok") or not isinstance(response.get("result"),list): raise WorkerError("telegram_api_error")
+    updates=response["result"]
+    return [x for x in updates if isinstance(x,dict) and isinstance(x.get("channel_post"),dict)]
+
+def collect_telegram(task,updates):
+    terms=terms_for(task); allowed={}
+    for source in task.get("sources",[]):
+        parsed=safe_registered_url(source.get("source_url",""))
+        if parsed.hostname.casefold()!="t.me": continue
+        path_parts=[part for part in parsed.path.split("/") if part]
+        handle=path_parts[1] if len(path_parts)>1 and path_parts[0]=="s" else (path_parts[0] if path_parts else "")
+        if handle: allowed[handle.casefold()]=source
+    evidence=[]
+    for update in updates:
+        post=update["channel_post"]; chat=post.get("chat") or {}
+        handle=str(chat.get("username") or "").casefold()
+        message=str(post.get("text") or post.get("caption") or "")
+        message_id=post.get("message_id"); source=allowed.get(handle)
+        if not source or not isinstance(message_id,int) or not matches(message,terms): continue
+        evidence.append({"source_id":source["source_id"],"source_reference":f"{handle}/{message_id}",
+            "source_url":f"https://t.me/{handle}/{message_id}",
+            "title":"Public Telegram channel post matched incident search terms",
+            "evidence_type":"media_report","reported_status":"unverified_claim",
+            "incident_date":None,"data_categories":["unknown"],"confidence":20,"observed_at":now_iso()})
+        if len(evidence)>=20: break
+    return evidence
+
+def process_task(task,updates=None):
+    task_id=task["task_id"]
+    claimed=api("POST",f"/internal/v1/incident-investigations/tasks/{task_id}/claim",{"worker_id":WORKER_ID})
+    if claimed.get("status")!="claimed": return
+    try:
+        if CHANNEL=="open_web": observations=collect_feed(task,"open_web")
+        elif CHANNEL=="deep_web": observations=collect_feed(task,"deep_web")
+        elif CHANNEL=="public_telegram": observations=collect_telegram(task,updates or [])
+        else: raise WorkerError("unsupported_channel")
+        payload={"worker_id":WORKER_ID,"status":"completed","observations":observations}
+    except WorkerError as exc:
+        payload={"worker_id":WORKER_ID,"status":"failed","observations":[],"error_code":str(exc)}
+    api("POST",f"/internal/v1/incident-investigations/tasks/{task_id}/results",payload)
+
+def run_once():
+    response=api("GET",f"/internal/v1/incident-investigations/tasks?channel={CHANNEL}&status=queued&limit=3")
+    tasks=response.get("tasks",[])
+    updates=telegram_updates() if CHANNEL=="public_telegram" and tasks else []
+    for task in tasks:
+        try: process_task(task,updates)
+        except WorkerError as exc: print(f"task_error:{exc}",file=sys.stderr,flush=True)
+    # Advance the Bot API offset only after task processing has completed. A crash
+    # before this point safely replays updates rather than silently dropping them.
+    if updates:
+        # Keep the same update batch available to later incident tasks. Only advance
+        # the offset after the channel queue has drained, otherwise a post matching
+        # two concurrent incidents could be consumed by the first task only.
+        remaining = api("GET",f"/internal/v1/incident-investigations/tasks?channel={CHANNEL}&status=queued&limit=1")
+        all_updates = [x for x in updates if isinstance(x.get("update_id"),int)]
+        if not remaining.get("tasks") and all_updates:
+            save_telegram_offset(max(x["update_id"] for x in all_updates)+1)
+    return len(tasks)
+
+def stop(_signum,_frame):
+    global STOP
+    STOP=True
+
+def main():
+    if CHANNEL not in {"open_web","public_telegram","deep_web"}:
+        print("EI_WORKER_CHANNEL must be open_web, public_telegram or deep_web",file=sys.stderr); return 2
+    if not API_BASE.startswith("https://") or len(TOKEN)<32:
+        print("Control-plane URL/token configuration is invalid",file=sys.stderr); return 2
+    if CHANNEL=="public_telegram" and not os.environ.get("TELEGRAM_BOT_TOKEN"):
+        print("TELEGRAM_BOT_TOKEN is required for Telegram worker",file=sys.stderr); return 2
+    signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGINT,stop)
+    print(f"worker_started channel={CHANNEL} worker_id={WORKER_ID}",flush=True)
+    while not STOP:
+        try: run_once()
+        except WorkerError as exc: print(f"poll_error:{exc}",file=sys.stderr,flush=True)
+        for _ in range(POLL_SECONDS):
+            if STOP: break
+            time.sleep(1)
+    print(f"worker_stopped channel={CHANNEL}",flush=True)
+    return 0
+
+if __name__=="__main__": raise SystemExit(main())

@@ -1,0 +1,82 @@
+# Incident research workers
+
+This directory contains the three external Docker workers required by the incident queue.
+They are independent consumers of the Cloudflare task API; deploying the Cloudflare Worker
+does not start them.
+
+## Channels and collection boundaries
+
+- open-web-worker: reads RSS/Atom or JSON metadata from registered HTTPS origins; matches titles only.
+- telegram-worker: receives new channel_post updates through the official Telegram Bot API; no history/backfill.
+- deep-web-worker: reads metadata from registered, unauthenticated HTTPS RSS/Atom or JSON endpoints.
+- NAS Tor runner: existing isolated dark-web collector consumes dark_web tasks; see research-onion-collector/README.md.
+
+The three Docker services share one worker image but run with separate channel identities.
+They submit bounded metadata only. They do not submit article or Telegram message bodies,
+attachments, credentials, session tokens, leaked records or arbitrary linked-host content.
+Telegram message text is inspected transiently for term matching and is not persisted or
+submitted; the submitted evidence title is a neutral label.
+
+A task is not proof of exposure. Results remain incident research observations and do not
+create exposure claims. Sources are revalidated by the Cloudflare API when tasks are listed
+and again when evidence is submitted.
+
+## Prerequisites
+
+1. Deploy the merged Cloudflare application and apply migrations 0034 and 0035.
+2. Configure Worker secret EI_INCIDENT_RESEARCH_TOKEN with a random value of at least
+   32 characters. Set the identical value in the external worker environment.
+3. Set Worker variable EI_INCIDENT_RESEARCH_ENABLED=true only after deployment and queue readiness.
+4. Separately approve and activate each source for incident_research.
+5. For Telegram, create a bot with BotFather, store its token only in the NAS/worker secret
+   store, add it as administrator to each approved public channel, and enable channel posts.
+   The bot receives new posts only; it does not backfill historical channel archives.
+
+Do not commit secrets to the repository, a tracked .env file, or chat.
+
+## Start the three Docker workers
+
+From the repository root on the NAS or another trusted Docker host:
+
+    read -rsp "Incident research token: " EI_INCIDENT_RESEARCH_TOKEN
+    echo
+    export EI_INCIDENT_RESEARCH_TOKEN
+    export EI_CONTROL_PLANE_URL="https://exposure-intelligence.rdelomel.workers.dev"
+    read -rsp "Telegram bot token: " TELEGRAM_BOT_TOKEN
+    echo
+    export TELEGRAM_BOT_TOKEN
+    docker compose -f incident-research-workers/docker-compose.yml up -d --build
+    docker compose -f incident-research-workers/docker-compose.yml ps
+    docker compose -f incident-research-workers/docker-compose.yml logs --tail=100
+    unset EI_INCIDENT_RESEARCH_TOKEN TELEGRAM_BOT_TOKEN
+
+To run only one service, append its Compose service name, e.g. up -d --build open-web-worker.
+Keep the environment variables available to Compose when containers are recreated.
+
+## Operational checks
+
+- All three containers should remain running and log only their channel and worker ID.
+- A worker polls only its own queue, claims a task lease, and posts a bounded result.
+- HTTP redirects are rejected. Open/deep-web items must remain on the exact registered host.
+- Deep-web supports public JSON and RSS/Atom endpoints only; it does not attempt authenticated portals.
+- The Telegram state volume stores only the Bot API update offset, not messages.
+- Failed tasks report static error codes, not response bodies or credentials.
+
+## Synthetic end-to-end test
+
+Do not use a real publisher or real incident for the first run. Create a dedicated synthetic
+source with a controlled HTTPS feed endpoint, approve and enable it for incident_research,
+and use a fictional incident title present in that feed. For Telegram, use a test public
+channel and post a synthetic message after the bot is administrator. For deep web, use a
+controlled public JSON/RSS endpoint. Confirm the task moves from queued to completed, a
+minimised observation appears, and exposure-claim count remains zero.
+
+The repository-owned NAS onion fixture remains the dark-web synthetic test. Run it through
+research-onion-collector/cloudflare_runner.py --incident-queue only after its separate Tor
+kill switch and target checks pass.
+
+## Deployment boundary
+
+This implementation creates worker services and runbooks. It does not configure Cloudflare
+secrets, enable source approvals, create a Telegram bot, add it to channels, deploy containers
+to your NAS, or start Tor. Those require operator credentials, approvals and deployment access.

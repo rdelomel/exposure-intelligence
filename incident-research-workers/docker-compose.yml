@@ -1,0 +1,57 @@
+services:
+  open-web-worker:
+    build:
+      context: ..
+      dockerfile: incident-research-workers/Dockerfile
+    image: exposure-intelligence/incident-worker:local
+    restart: unless-stopped
+    environment:
+      EI_CONTROL_PLANE_URL: ${EI_CONTROL_PLANE_URL:?Set EI_CONTROL_PLANE_URL}
+      EI_INCIDENT_RESEARCH_TOKEN: ${EI_INCIDENT_RESEARCH_TOKEN:?Set EI_INCIDENT_RESEARCH_TOKEN}
+      EI_WORKER_CHANNEL: open_web
+      EI_WORKER_ID: open-web-worker
+      EI_POLL_SECONDS: ${EI_POLL_SECONDS:-30}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  telegram-worker:
+    build:
+      context: ..
+      dockerfile: incident-research-workers/Dockerfile
+    image: exposure-intelligence/incident-worker:local
+    restart: unless-stopped
+    environment:
+      EI_CONTROL_PLANE_URL: ${EI_CONTROL_PLANE_URL:?Set EI_CONTROL_PLANE_URL}
+      EI_INCIDENT_RESEARCH_TOKEN: ${EI_INCIDENT_RESEARCH_TOKEN:?Set EI_INCIDENT_RESEARCH_TOKEN}
+      EI_WORKER_CHANNEL: public_telegram
+      EI_WORKER_ID: telegram-worker
+      EI_POLL_SECONDS: ${EI_POLL_SECONDS:-30}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      EI_TELEGRAM_STATE_FILE: /data/telegram-offset.json
+    volumes: [telegram_state:/data]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  deep-web-worker:
+    build:
+      context: ..
+      dockerfile: incident-research-workers/Dockerfile
+    image: exposure-intelligence/incident-worker:local
+    restart: unless-stopped
+    environment:
+      EI_CONTROL_PLANE_URL: ${EI_CONTROL_PLANE_URL:?Set EI_CONTROL_PLANE_URL}
+      EI_INCIDENT_RESEARCH_TOKEN: ${EI_INCIDENT_RESEARCH_TOKEN:?Set EI_INCIDENT_RESEARCH_TOKEN}
+      EI_WORKER_CHANNEL: deep_web
+      EI_WORKER_ID: deep-web-worker
+      EI_POLL_SECONDS: ${EI_POLL_SECONDS:-30}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+volumes:
+  telegram_state:

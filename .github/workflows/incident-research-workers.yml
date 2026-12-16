@@ -1,0 +1,38 @@
+name: Incident research worker image
+
+on:
+  pull_request:
+    paths:
+      - "incident-research-workers/**"
+      - "apps/cloudflare/tests/test_incident_research_workers.py"
+      - ".github/workflows/incident-research-workers.yml"
+  push:
+    branches: [main]
+    paths:
+      - "incident-research-workers/**"
+      - "apps/cloudflare/tests/test_incident_research_workers.py"
+      - ".github/workflows/incident-research-workers.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  worker-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Run worker unit tests
+        run: python -m unittest discover -s apps/cloudflare/tests -p "test_incident_research_workers.py" -v
+      - name: Validate Docker Compose configuration
+        env:
+          EI_CONTROL_PLANE_URL: https://example.invalid
+          EI_INCIDENT_RESEARCH_TOKEN: synthetic-test-token-that-is-not-a-secret
+          TELEGRAM_BOT_TOKEN: "123456:synthetic-test-token"
+        run: docker compose -f incident-research-workers/docker-compose.yml config --quiet
+      - name: Build incident research worker image
+        run: docker build -f incident-research-workers/Dockerfile -t exposure-intelligence/incident-worker:test .
