@@ -1,4 +1,4 @@
-"""Static checks for the Aussie Data Watch public UI.
+"""Static checks for the Aussie Breach Watch public UI.
 
 The page is a single static file; these tests guard the brand, the
 plain-English identification flow, and the element IDs / API endpoints
@@ -13,11 +13,11 @@ ADMIN = (PUBLIC / "admin.html").read_text(encoding="utf-8")
 
 
 def test_brand_and_logo_present():
-    assert "Aussie Data Watch" in INDEX
+    assert "Aussie Breach Watch" in INDEX
     assert "Know where your data surfaced" in INDEX
     assert "/assets/aussie-data-watch-logo.svg" in INDEX
     assert (PUBLIC / "assets" / "aussie-data-watch-logo.svg").exists()
-    assert "Aussie Data Watch" in ADMIN
+    assert "Aussie Breach Watch" in ADMIN
 
 
 def test_identification_flow_explained_in_plain_english():

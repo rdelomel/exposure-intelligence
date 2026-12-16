@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-<title>Aussie Data Watch · Source Administration</title>
+<title>Aussie Breach Watch · Source Administration</title>
 <style>
 :root{color-scheme:dark;font:14px/1.5 Inter,system-ui,sans-serif;background:#08111f;color:#e8eef7;--panel:#101d2d;--raised:#142338;--line:#293d53;--muted:#91a4ba;--accent:#55d7c5;--warn:#f2c56f;--bad:#ff827d}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 10% 0%,#17334a 0,transparent 38rem),#08111f}
@@ -95,7 +95,7 @@ async function api(path,options={}){const r=await fetch(path,{credentials:"same-
 function notice(message,kind=""){const n=$("#notice");n.className="banner "+kind;n.textContent=message}
 async function boot(){
  try{const s=await api("/v1/auth/session");accountId=s.account_id;$("#account").textContent="Account "+accountId;
- }catch{notice("Sign in to the main Aussie Data Watch workspace first, then reopen /admin.");return}
+ }catch{notice("Sign in to the main Aussie Breach Watch workspace first, then reopen /admin.");return}
  try{data=await api("/v1/admin/source-intelligence");$("#workspace").classList.remove("hidden");notice("Administrator access verified. All approval and activation actions are separately audited.","ok");render()}
  catch(e){if(e.message.includes("Administrator")){notice("This account is not on the administrator allowlist. Copy the account ID shown above, then run: uv run pywrangler secret put EI_ADMIN_ACCOUNT_IDS. Enter the account ID as the secret value and reload /admin. The page itself exposes no source data until server-side authorisation succeeds.");}
  else notice("Admin API unavailable: "+e.message,"error")}
