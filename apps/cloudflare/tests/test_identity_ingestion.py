@@ -131,6 +131,13 @@ def test_synthetic_import_rejects_invalid_signature_and_real_mode(worker):
     headers = {"Authorization": "Bearer " + worker.env.EI_SYNTHETIC_IDENTITY_INGEST_TOKEN}
     rejected = worker.client.post("/internal/v1/identity-index/synthetic-import", headers=headers, json=bad_signature)
     assert rejected.status_code == 403
+    altered_entries = [
+        {**output["index_entries"][0], "identifier_hmac": "0" * 64},
+        *output["index_entries"][1:],
+    ]
+    altered_manifest = {**output, "index_entries": altered_entries}
+    rejected = worker.client.post("/internal/v1/identity-index/synthetic-import", headers=headers, json=altered_manifest)
+    assert rejected.status_code == 403
     real_mode = {**output, "mode": "real"}
     rejected = worker.client.post("/internal/v1/identity-index/synthetic-import", headers=headers, json=real_mode)
     assert rejected.status_code == 422
