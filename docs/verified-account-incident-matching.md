@@ -1,0 +1,56 @@
+# Verified account-to-incident matching and gated identity index
+
+## What is implemented
+
+1. Customer identity profiles accept email and phone only. Names, dates of birth and addresses are not identity-match keys.
+2. Ownership challenges use the existing one-time verification mechanism. Brevo can deliver email; an optional Twilio SMS adapter is available when configured. Australian mobile numbers are normalised to E.164.
+3. Personal investigations and the Webz exact-email diagnostic require the submitted email/phone to be verified on an identity profile owned by the signed-in account. The only bypass is the fictional .test/synthetic phone fixture in an explicitly declared development environment with ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS=true; this bypass cannot operate in production.
+4. Customers can declare services they use. Reports match exact declared service domains against public exposure claims and return source provenance, distinct-source counts, claimed data categories and a practical remediation checklist.
+5. The HMAC ingestion package is a standalone, no-network, no-filesystem, synthetic-only runner. It emits only HMAC tags, category flags, key versions and a signed dataset digest. Any non-synthetic source is rejected unconditionally. The D1 schema reserves provenance and HMAC-index structures but no real dataset ingestion endpoint is enabled.
+
+## Honest match semantics
+
+A customer-declared service relationship plus a public claim about that service is an account-to-incident match, not proof that the customer's individual record was included. Repeated reports from one source do not increase the independent source count. The API always returns individual_record_inclusion=not_confirmed for this pathway.
+
+The UI and API must not say "probably affected" based solely on a domain match, source count or confidence score. A breached organisation's report and a customer's account relationship are separate facts.
+
+## Verification and delivery
+
+- Email: Brevo transactional delivery using the existing runtime BREVO_API_KEY, BREVO_SENDER_EMAIL and optional sender name.
+- SMS: optional Twilio provider using runtime-only TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER.
+- Set DELIVERY_PROVIDER=multi to use Brevo for email and Twilio for phone. No credentials belong in source control or chat.
+- Twilio delivery is unavailable unless all three runtime settings are present. The implementation does not configure an account, buy credits or assess Twilio's regional processing terms; review APP 8 and supplier terms before enabling it.
+- Verification proves control at the time of the challenge, not legal identity or exclusive ownership. Shared email addresses and reassigned mobile numbers remain relevant limitations.
+
+## HMAC and key rotation
+
+The current profile matcher preserves the repository's existing IDENTIFIER_HMAC_KEY compatibility and records fingerprint_key_version=legacy-v1. The isolated ingestion prototype uses separate email, phone and dataset-signing keys and labels each key version. These are deliberately separate interfaces; do not mix their tags until a reviewed KMS/HSM-backed key service establishes a shared versioned key contract.
+
+When a key changes, old HMACs cannot be re-derived from tags. Retain the old version only for a bounded migration window, or re-ingest from an authorised supplier after approval. Never retain raw identifiers solely to simplify key rotation. Production key custody should move to a dedicated KMS/HSM-backed service; this PR does not claim that Worker environment secrets are equivalent to an HSM.
+
+## Synthetic ingestion runner
+
+From the repository root, create temporary synthetic-only keys and run:
+
+    export EI_HMAC_EMAIL_KEY="$(openssl rand -hex 32)"
+    export EI_HMAC_PHONE_KEY="$(openssl rand -hex 32)"
+    export EI_DATASET_SIGNING_KEY="$(openssl rand -hex 32)"
+    docker compose -f incident-research-workers/identity-ingestion.compose.yml build
+    docker compose -f incident-research-workers/identity-ingestion.compose.yml run --rm synthetic-identity-ingestion
+    unset EI_HMAC_EMAIL_KEY EI_HMAC_PHONE_KEY EI_DATASET_SIGNING_KEY
+
+The container runs with network_mode=none, a read-only root filesystem, no Linux capabilities and a non-root UID. It loads only the bundled fictional fixture. It cannot read user-supplied datasets, call D1, call the Worker or accept a real source. Its output contains HMAC tags and synthetic metadata only.
+
+## Real-data gate
+
+Real ingestion is not implemented and cannot be enabled with an environment variable. Before a future real-data path is considered, require:
+
+- Counsel-approved written legal/privacy assessment for the supplier, original acquisition, purpose and onward processing.
+- A provenance record, explicit permission basis, terms, retention, jurisdiction and commercial reuse assessment.
+- Two distinct approvers and a separately documented privacy/legal review reference.
+- Dedicated KMS/HSM key custody and versioned keys.
+- An isolated runner with no outbound network, no disk staging, no swap/core dumps and tested log redaction.
+- A supplier deletion/takedown path, customer rights workflow and an index-specific NDB incident response plan.
+- End-to-end tests proving raw records never reach D1, logs, telemetry, control-plane APIs or customer reports.
+
+The migration's real-mode ingestion-run constraint is intentionally status=blocked. No route or worker in this release accepts real breach datasets.
