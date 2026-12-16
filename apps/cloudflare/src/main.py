@@ -1878,7 +1878,7 @@ async def verify_identifier_challenge(
 
     # Ownership: challenge must belong to an identifier on a profile owned by this account.
     owned = await db.prepare(
-        """SELECT c.identifier_id FROM identity_verification_challenges c
+        """SELECT c.identifier_id, i.identifier_kind FROM identity_verification_challenges c
            JOIN identity_identifiers i ON i.id = c.identifier_id
            JOIN identity_profiles p ON p.id = i.profile_id
            WHERE c.id = ? AND p.account_id = ?"""
@@ -1941,9 +1941,9 @@ async def verify_identifier_challenge(
     await db.prepare(
         """UPDATE identity_identifiers
            SET ownership_status = 'verified', association_basis = 'verified_ownership',
-               verified_at = ?, verification_method = 'synthetic_email_or_phone_challenge'
+               verified_at = ?, verification_method = ?
            WHERE id = ?"""
-    ).bind(verified_at, claimed["identifier_id"]).run()
+    ).bind(verified_at, f"{owned['identifier_kind']}_otp").run()
     owner = await db.prepare(
         "SELECT profile_id FROM identity_identifiers WHERE id = ?"
     ).bind(claimed["identifier_id"]).first()
