@@ -242,14 +242,22 @@ async def list_exposure_reports(session=Depends(_current_session)):
                        JOIN source_registry s2 ON s2.source_id=c2.source_id
                        WHERE c2.correlation_key=c.correlation_key
                          AND c2.claim_status IN ('new','updated')
-                         AND s2.permission_status='approved' AND s2.enabled=1) AS distinct_source_count
+                         AND s2.permission_status='approved' AND s2.enabled=1
+                         AND s2.permission_basis IS NOT NULL AND s2.terms_url IS NOT NULL
+                         AND s2.last_reviewed_at IS NOT NULL AND s2.review_due_at>?
+                         AND EXISTS (SELECT 1 FROM json_each(s2.permitted_purposes_json) p
+                                     WHERE p.value='exposure_claim_monitoring')) AS distinct_source_count
                FROM exposure_claims c
                JOIN exposure_claim_domains d ON d.claim_id=c.claim_id
                JOIN source_registry s ON s.source_id=c.source_id
                  AND s.permission_status='approved' AND s.enabled=1
+                 AND s.permission_basis IS NOT NULL AND s.terms_url IS NOT NULL
+                 AND s.last_reviewed_at IS NOT NULL AND s.review_due_at>?
+                 AND EXISTS (SELECT 1 FROM json_each(s.permitted_purposes_json) p
+                             WHERE p.value='exposure_claim_monitoring')
                WHERE d.domain=? AND c.claim_status IN ('new','updated')
                ORDER BY c.last_observed_at DESC LIMIT 100"""
-        ).bind(service["service_domain"]).all()).results
+        ).bind(_now_iso(), _now_iso(), service["service_domain"]).all()).results
         grouped: dict[str, dict] = {}
         for row in rows:
             key = row["correlation_key"]
