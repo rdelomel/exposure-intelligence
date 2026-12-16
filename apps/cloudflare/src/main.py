@@ -310,6 +310,11 @@ class DevDeliveryProvider:
         }
 
 
+def _delivery_diagnostic(event: str, **details) -> None:
+    """Emit allow-listed, non-sensitive delivery diagnostics for Worker logs."""
+    print(json.dumps({"event": event, **details}, sort_keys=True))
+
+
 class BrevoDeliveryProvider:
     """Send one-time authentication codes through Brevo transactional email."""
     name = "brevo"
@@ -327,9 +332,11 @@ class BrevoDeliveryProvider:
         payload = {"sender": {"name": self.sender_name, "email": self.sender_email}, "to": [{"email": address}], "subject": subject, "textContent": f"Your Aussie Breach Watch code is {code}.\n\nType it into the Aussie Breach Watch website to sign in. It expires in 10 minutes and can be used once.\n\nNever share this code. We will never phone and ask for it. If you did not request it, ignore this email."}
         try:
             response = await fetch(self.endpoint, method="POST", headers={"accept": "application/json", "api-key": self.api_key, "content-type": "application/json"}, body=json.dumps(payload))
-        except Exception:
+        except Exception as exc:
+            _delivery_diagnostic("brevo_request_exception", exception_type=type(exc).__name__)
             raise HTTPException(status_code=503, detail="Verification email could not be delivered") from None
         if response.status < 200 or response.status >= 300:
+            _delivery_diagnostic("brevo_http_rejection", http_status=int(response.status))
             raise HTTPException(status_code=503, detail="Verification email could not be delivered")
         return {"provider": self.name, "channel": "email", "expose_code": False}
 
