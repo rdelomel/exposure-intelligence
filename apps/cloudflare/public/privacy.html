@@ -15,13 +15,13 @@
 <main>
 <p class="eyebrow">Privacy policy</p>
 <h1>Your privacy, in plain English</h1>
-<p class="updated">Last updated: 16 December 2026</p>
+<p class="updated">Last updated: 17 December 2026</p>
 <section class="summary"><h2>The short version</h2>
 <ul>
 <li>Aussie Breach Watch is a free Australian service, currently in development, that helps you understand public incident claims associated with services you use. Personal matching uses only your verified email and phone; names, dates of birth and addresses are not matching keys.</li>
-<li><strong>We never store the raw details you ask us to check.</strong> We store one-way HMAC fingerprints — scrambled codes we can match against, but cannot read back.</li>
+<li>Raw email and phone values are used transiently for verification and matching. Identity profiles retain keyed HMAC fingerprints — values the service can match but cannot reverse to recover the original identifier — rather than the raw values.</li>
 <li>Results are <strong>metadata only</strong>: where data surfaced and what type it was (for example, “email address: yes, password: yes”). We never collect or show stolen passwords or stolen values.</li>
-<li>Investigation results expire <strong>four hours</strong> after processing.</li>
+<li>Ephemeral investigation results expire <strong>four hours</strong> after processing. Customer incident re-check snapshots and fix-list items are retained for up to <strong>90 days</strong>.</li>
 <li>We do not sell your personal information. We do not ask for your password.</li>
 </ul></section>
 <div class="note"><strong>Honest status:</strong> this is a development build. Standard investigations currently search fictional test fixtures only and production exposure monitoring is not enabled yet. Please do not rely on a result here as a real-world safety check until we clearly say production sources are live.</div>
@@ -40,10 +40,7 @@
 <p>We use service providers to run the service, including Cloudflare for hosting and database services and Brevo for sign-in emails. They process information only to provide those services. Some providers may process information outside Australia; before production launch we will publish the relevant provider and country details here and assess cross-border disclosure under Australian privacy law. Optional SMS verification may use Twilio if configured; it is not enabled merely by this code change and requires a separate supplier and cross-border review.</p>
 <p>We may disclose information if required by law, or to protect the security of users and the service.</p>
 <h2>How long we keep things</h2>
-<ul><li>Investigation results: expire four hours after processing.
-Identity profiles: retained for up to 365 days, unless you delete them earlier. We may require a fresh one-time code before displaying incident-category details.
-Declared services and domains: retained until you remove them or delete your account.
-Synthetic HMAC-index fixtures: expire after 30 days.</li><li>Login codes: single-use and expire after 10 minutes.</li><li>Sessions: about 30 minutes idle, maximum 8 hours.</li><li>Account, security and audit records: kept only as long as needed for the account, security and legal obligations, then deleted or de-identified.</li></ul>
+<ul><li>Ephemeral investigation results: expire four hours after processing.</li><li>Customer incident re-check snapshots: retained for up to 90 days (maximum 30 snapshots).</li><li>Customer fix-list items: retained for up to 90 days.</li><li>Identity profiles: retained for up to 365 days, unless you delete them earlier. A fresh one-time code may be required before displaying incident-category details.</li><li>Declared services and domains: retained until you remove them or delete your account.</li><li>Synthetic HMAC-index fixtures: expire after 30 days.</li><li>Login codes: single-use and expire after 10 minutes.</li><li>Sessions: about 30 minutes idle, maximum 8 hours.</li><li>Account, security and audit records: kept only as long as needed for the account, security and legal obligations, then deleted or de-identified.</li></ul>
 <h2>Your choices and rights</h2>
 <p>You can log out at any time. You may ask to access, correct or delete personal information we hold about you, and you may complain about how we handle it. Because raw checked details are not stored, we may not be able to retrieve them for you. Contact: <strong>support email to be confirmed</strong>. We will update this page with a working contact before production launch.</p>
 <p>We aim to handle personal information consistently with the Australian Privacy Act 1988 (Cth) and the Australian Privacy Principles. This page is general information about our practices, not legal advice and not a claim of certification or regulator approval. If you are unhappy with our response, you may contact the Office of the Australian Information Commissioner.</p>
@@ -57,7 +54,7 @@ Synthetic HMAC-index fixtures: expire after 30 days.</li><li>Login codes: single
 <nav aria-label="Footer"><ul class="footer-links"><li><a href="/faq.html">Help &amp; FAQ</a></li><li><a href="/privacy.html">Privacy policy</a></li><li><a href="/terms.html">Terms &amp; conditions</a></li></ul></nav>
 <div><strong>Honest status</strong><p>Free Australian breach exposure service, currently in development. Standard investigations use fictional fixtures; production monitoring is not enabled yet.</p><p>Contact: support email to be confirmed.</p></div>
 </div>
-<p class="footer-legal">© 2026 Aussie Breach Watch. Raw identifiers are not retained in identity profiles; investigation results expire after four hours.</p>
+<p class="footer-legal">© 2026 Aussie Breach Watch. Raw identifiers are not retained in identity profiles. Ephemeral investigation results expire after four hours; customer re-check snapshots and fix-list items are retained for up to 90 days.</p>
 </footer>
 </main>
 </body>
