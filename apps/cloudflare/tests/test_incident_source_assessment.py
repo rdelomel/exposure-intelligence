@@ -91,6 +91,8 @@ def test_human_approval_records_decision_without_activation(worker):
     assert result["enabled"] is False
     assert worker.db.scalar("SELECT enabled FROM source_registry WHERE source_id=?", source_id) == 0
     assert worker.db.scalar("SELECT permission_status FROM source_registry WHERE source_id=?", source_id) == "approved"
+    assert "Administrator attestation" in worker.db.scalar("SELECT permission_basis FROM source_registry WHERE source_id=?", source_id)
+    assert worker.db.scalar("SELECT permission_collection FROM source_assessments") == 1
     assert worker.db.scalar(
         "SELECT assessment_status FROM incident_source_ai_assessments WHERE assessment_id=?",
         assessment_id,
