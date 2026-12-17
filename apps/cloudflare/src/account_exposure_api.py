@@ -280,7 +280,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
             categories = sorted(item["data_categories"] or {"unknown"})
             incident_date = item["claimed_incident_date"]
             joined_before = service["joined_before"]
-            reports.append({
+            report = {
                 "service": service["service_name"],
                 "service_domain": service["service_domain"],
                 "account_relationship": "customer_declared",
@@ -309,7 +309,9 @@ async def list_exposure_reports(session=Depends(_current_session)):
                     "associated with the organisation and domain. This does not establish whether "
                     "your individual record was included."
                 ),
-            })
+            }
+            report["claim_actions"] = interpret_claims([report])["actions"]
+            reports.append(report)
     reports.sort(key=lambda item: item["last_observed_at"] or "", reverse=True)
     return {
         "reports": reports[:200],
