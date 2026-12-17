@@ -18,8 +18,8 @@ TOPICS = {
     "privacy_risk", "retention", "security", "jurisdiction", "attribution",
 }
 STATUSES = {"verified", "inferred", "unknown", "contradicted"}
-_EMAIL_PATTERN = re.compile(r"\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", re.IGNORECASE)
-_PHONE_PATTERN = re.compile(r"(?<!\\w)(?:\\+?61|0)4\\d{8}(?!\\w)|(?<!\\d)\\d{10,15}(?!\\d)")
+_EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+_PHONE_PATTERN = re.compile(r"(?<!\w)(?:\+?61|0)4\d{8}(?!\w)|(?<!\d)\d{10,15}(?!\d)")
 
 
 def _contains_personal_identifier(value: str) -> bool:
