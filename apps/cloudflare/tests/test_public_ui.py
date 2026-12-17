@@ -82,9 +82,9 @@ def test_legal_pages_plain_english_and_accurate():
         assert "Last updated: 17 December 2026" in page
         assert "/assets/site.css" in page
         assert "fictional" in page.lower()
-    for phrase in ("never store the raw", "HMAC fingerprints", "metadata only",
-                   "four hours", "Brevo", "Australian Privacy Act",
-                   "not legal advice", "do not sell"):
+    for phrase in ("used transiently", "not stored in the profile",
+                   "HMAC fingerprints", "metadata only", "four hours", "Brevo",
+                   "Australian Privacy Act", "not legal advice", "do not sell"):
         assert phrase.lower() in PRIVACY.lower(), phrase
     for phrase in ("no match", "not</strong> a guarantee", "clear permission",
                    "Australian Consumer Law"):
