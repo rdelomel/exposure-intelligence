@@ -14,7 +14,7 @@
 
 | Step | State | Where |
 |---|---|---|
-| 0 Webz gate + cross-account tests | Code done (#66, #67). **Workers Builds check still failing on main**; needs the Dashboard log (human) | - |
+| 0 Webz gate + cross-account tests | Code done (#66, #67). Deployment itself succeeded; the GitHub Workers Builds check reports failed and is investigated separately (decision 9) | - |
 | 1 Tiers, claim interpretation, independence | Done (#68-#75) | `claim_interpretation.py`, `account_exposure_api.py`, migration 0038 |
 | 2 Fix list, progress, re-check history | Done (#74, #76) | migrations 0039, 0042; `customer_incident_history_api.py`. Deviation accepted: history tracks claim changes (new / changed / continuing / not_currently_observed), not "risk improved". Absence is never "resolved". |
 | 2 Scan flow and coverage wording | Copy audit in #81; verify in Task 7 | - |
@@ -22,6 +22,18 @@
 | 4 `org_claim_code` | Admin-mediated pilot (#73) | `org_claim_code_api.py`, migration 0041 |
 | 5 Ingestion skeleton | Not started | - |
 | Research-worker guards | Done (#78-#80); PR #8 closed | `incident_source_runtime_controls.py`, migration 0043 |
+
+## Approval decisions (Remi, 2026-12-18) - binding on all tasks
+
+1. **Snapshots (Task 3):** remove service names and domains from stored snapshots. Keep only opaque identifiers, incident references, comparison states and minimal counts. Retention stays 90 days. Resolve display names at read time; a deleted service shows a neutral label and its information is never restored.
+2. **Org registration retention (Task 7):** default 12 months after the registration decision. Active registrations are reviewed periodically and never auto-expire solely on age. Representative email is minimised separately, encrypted while operationally necessary, and deleted when no longer required.
+3. **Claim codes (Task 4):** admin-issued issuance is disabled (off by default, unreachable in production) until organisation-authenticated issuance ships. No administrator-entered recipient identifiers and no customer lookup oracle.
+4. **org_query (Task 5):** live organisation checks stay disabled until the signed, consent-based, replay-protected protocol is complete.
+5. **T3 (Task 6):** preserve the T1/T2/T3 distinction. Only T3 may be eligible for high/critical assessment, never automatically.
+6. **Hardening (Tasks 1, 2, 7):** atomic redemption and daily re-check limits, constant-time digest comparison, one shared auth helper module, representative-email retention.
+7. **Crawler and source expansion stays paused** until this plan is implemented and reviewed.
+8. **No automatic merge or deploy.** Tasks run in order, one reviewable draft PR per bounded milestone, migrations from 0044.
+9. **CI:** the earlier Cloudflare deployment log showed a successful deployment while the GitHub Workers Builds check showed failed. Investigate the integration check separately; do not treat it as a deployment failure or as blocking.
 
 ## Global Constraints
 
