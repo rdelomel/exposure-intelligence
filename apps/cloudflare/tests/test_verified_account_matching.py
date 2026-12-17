@@ -13,6 +13,17 @@ def _all_json_keys(value):
         for child in value:
             yield from _all_json_keys(child)
 
+
+def _all_json_strings(value):
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from _all_json_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _all_json_strings(child)
+    elif isinstance(value, str):
+        yield value
+
 def _profile(worker, email=EMAIL, phone=PHONE):
     login(worker, email)
     identifiers = [{"kind": "email", "value": email}]
@@ -213,10 +224,13 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
                for item in response.json()["interpretation"]["actions"])
     assert "confidence" not in set(_all_json_keys(response.json()))
     assert all(item["id"].startswith("claim_") for item in report["claim_actions"])
-    password_steps = [step for action in report["claim_actions"] for step in action["steps"]
-                      if "change your password" in step.lower()]
-    assert all(step.startswith("If the organisation confirms customer credentials were affected:")
-               for step in password_steps)
+    conditional_prefix = "If the organisation confirms customer credentials were affected:"
+    sensitive_strings = [
+        value for value in _all_json_strings(response.json())
+        if any(term in value.casefold() for term in ("password", "passcode", "credential", "login"))
+    ]
+    assert sensitive_strings
+    assert all(value.startswith(conditional_prefix) for value in sensitive_strings)
 
 def test_existing_brevo_setting_selects_channel_specific_email_and_sms(worker):
     worker.env.ENVIRONMENT = "production"
