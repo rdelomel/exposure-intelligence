@@ -303,7 +303,8 @@ async def list_exposure_reports(session=Depends(_current_session)):
             incident_date = item["claimed_incident_date"]
             joined_before = service["joined_before"]
             report = {
-                "report_id": key,\n                "service": service["service_name"],
+                "report_id": key,
+                "service": service["service_name"],
                 "service_domain": service["service_domain"],
                 "account_relationship": "customer_declared",
                 "joined_before": joined_before,
