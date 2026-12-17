@@ -172,12 +172,16 @@ try{const r=await api("/v1/admin/discovery-candidates/"+v("candidate-id")+"/asse
 $("#sources").addEventListener("click",async e=>{const b=e.target.closest("[data-activate]");if(!b)return;const note=$("#activation-"+b.dataset.activate).value;if(note.trim().length<10){notice("Provide an activation rationale of at least 10 characters.","error");return}b.disabled=true;try{await api("/v1/admin/sources/"+b.dataset.activate+"/activate",{method:"POST",body:JSON.stringify({reviewer_note:note})});notice("Channel activated. Scheduled collection still requires the global polling switch.");await refresh()}catch(x){notice(x.message,"error")}});
 
 $("#telegram-source-form").onsubmit=async e=>{
- e.preventDefault();const v=id=>$("#tg-"+id).value,c=id=>$("#tg-"+id).checked;
+ e.preventDefault();const v=id=>$("#tg-"+id).value;
  const due=new Date(v("due"));if(!Number.isFinite(due.getTime())){notice("Set a valid review due date.","error");return}
  const body={display_name:v("display"),channel_name:v("channel"),source_url:v("url"),terms_url:v("terms-url"),review_due_at:due.toISOString()};
  const submit=e.submitter||$("#telegram-source-form button[type=submit]");if(submit)submit.disabled=true;
- try{await api("/v1/admin/incident-research-sources",{method:"POST",body:JSON.stringify(body)});notice("Telegram source registered for AI assessment. Human approval and activation are separate; collection remains disabled.");await refresh();showTab("research");}
- catch(x){notice(x.message,"error")}
+ try{
+  const registered=await api("/v1/admin/incident-research-sources",{method:"POST",body:JSON.stringify(body)});
+  try{await api("/v1/admin/incident-research-sources/"+registered.source_id+"/ai-assessment",{method:"POST",body:"{}"});notice("Source registered and AI dossier generated. Review the tile and approve or reject; collection remains off.","ok")}
+  catch(aiError){notice("Source registered, but AI research could not complete: "+aiError.message+". Use Generate AI assessment on its tile to retry.","error")}
+  await refresh();showTab("research");
+ }catch(x){notice(x.message,"error")}
  finally{if(submit)submit.disabled=false;}
 };
 $("#research-sources").addEventListener("click",async e=>{
