@@ -2,14 +2,14 @@
 
 Privacy-first exposure investigation and monitoring platform, initially focused on Australian users.
 
-> **Status: private Cloudflare development MVP.** The application uses synthetic fixtures only. No live breach, dark-web or commercial intelligence sources are connected, and real email/SMS delivery is not configured.
+> **Status: private Cloudflare development MVP.** Customer-facing exposure checks remain on synthetic fixtures; production incident monitoring is not enabled. Source discovery and research integrations are governed separately and do not imply that a source is approved, active or used for customer matching. Email-code sign-in uses the configured Brevo delivery integration; SMS verification is not enabled.
 
 ## Current architecture
 
 - **Runtime/API:** Python 3.13 Worker using FastAPI and Cloudflare's ASGI adapter.
 - **Database:** Cloudflare D1 (SQLite-compatible).
 - **Frontend:** Cloudflare Workers Static Assets.
-- **Retention:** four-hour expiry for ephemeral investigations and identity profiles; a five-minute Cron Trigger performs physical cleanup.
+- **Retention:** ephemeral investigation results expire after four hours; customer incident re-check snapshots and fix-list items are retained for up to 90 days; identity profiles are retained for up to 365 days; declared services remain until removed or account deletion. A five-minute Cron Trigger performs eligible physical cleanup.
 - **Access:** Cloudflare Access protects the private development hostname; application passwordless sessions and account-level object authorisation are also implemented.
 - **Source control/deployment:** GitHub and Cloudflare Workers Builds.
 
