@@ -46,7 +46,7 @@ def _citations(data: object) -> list[dict]:
                 citation = annotation.get("url_citation") if isinstance(annotation.get("url_citation"), dict) else annotation
                 url = citation.get("url")
                 title = citation.get("title")
-                if isinstance(url, str) and _safe_public_https_url(url):
+                if isinstance(url, str) and _safe_public_https_url(url) and not _contains_personal_identifier(url):
                     found[url] = title[:200] if isinstance(title, str) and not _contains_personal_identifier(title) else url
     return [{"url": url, "title": title} for url, title in list(found.items())[:20]]
 
