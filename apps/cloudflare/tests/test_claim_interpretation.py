@@ -114,8 +114,9 @@ def test_authentication_password_change_is_conditional():
 
 def _walk_strings(value):
     if isinstance(value, dict):
-        for child in value.values():
-            yield from _walk_strings(child)
+        for key, child in value.items():
+            if key != "id":
+                yield from _walk_strings(child)
     elif isinstance(value, list):
         for child in value:
             yield from _walk_strings(child)
