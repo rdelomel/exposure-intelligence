@@ -98,6 +98,7 @@ def worker(monkeypatch):
     sys.modules.pop("source_discovery_campaign_api", None)
     sys.modules.pop("public_advisory_api", None)
     sys.modules.pop("source_governance_api", None)
+    sys.modules.pop("incident_source_assessment", None)
     sys.modules.pop("public_breach_report_api", None)
     sys.modules.pop("incident_investigation_api", None)
     sys.modules.pop("account_exposure_api", None)
@@ -111,6 +112,7 @@ def worker(monkeypatch):
     sys.modules.pop("source_discovery_api", None)
     sys.modules.pop("source_discovery_campaign_api", None)
     sys.modules.pop("main", None)
+    sys.modules.pop("incident_source_assessment", None)
     import main  # noqa: WPS433
 
     from fastapi.testclient import TestClient

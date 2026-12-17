@@ -31,6 +31,7 @@ from org_claim_code_api import router as org_claim_code_router
 from customer_incident_history_api import router as customer_incident_history_router
 import source_discovery_api as source_discovery_module
 import source_governance_api as source_governance_module
+import incident_source_assessment as incident_source_assessment_module
 import public_breach_report_api as public_breach_report_module
 
 app = FastAPI(title="Exposure Intelligence", version="0.8.0")
@@ -1009,9 +1010,19 @@ async def admin_source_intelligence(session=Depends(require_admin)):
     research_sources = (await db.prepare(
         """SELECT source_id,display_name,channel_name,operator_name,source_type,source_url,
                   permission_status,enabled,permitted_purposes_json,permission_basis,terms_url,
-                  retention_policy,last_reviewed_at,review_due_at,created_at
-           FROM source_registry WHERE channel_name LIKE '%Telegram%' OR source_url LIKE 'https://t.me/%'
+                  retention_policy,attribution_template,collection_method,last_reviewed_at,review_due_at,created_at
+           FROM source_registry
+           WHERE source_type='community' AND permitted_purposes_json LIKE '%incident_research%'
            ORDER BY enabled DESC,display_name LIMIT 100"""
+    ).all()).results
+    research_assessments = (await db.prepare(
+        """SELECT a.assessment_id,a.source_id,a.generated_at,a.model,a.assessment_status,
+                  a.recommendation,a.risk_level,a.summary,a.findings_json,a.proposed_scope_json,
+                  a.excluded_data_json,a.unknowns_json,a.citations_json,a.reviewed_by,a.reviewed_at
+           FROM incident_source_ai_assessments a
+           WHERE a.generated_at=(SELECT MAX(x.generated_at) FROM incident_source_ai_assessments x
+                                 WHERE x.source_id=a.source_id)
+           ORDER BY a.generated_at DESC LIMIT 100"""
     ).all()).results
     reports = (await db.prepare(
         """SELECT observation_id,source_id,source_reference,feed_url,report_url,publisher,title,
@@ -1036,6 +1047,7 @@ async def admin_source_intelligence(session=Depends(require_admin)):
         "candidates": [dict(row) for row in candidates],
         "sources": [dict(row) for row in sources],
         "research_sources": [dict(row) for row in research_sources],
+        "research_assessments": [dict(row) for row in research_assessments],
         "pending_reports": [dict(row) for row in reports],
         "discovery_runs": [dict(row) for row in runs],
     }
@@ -1123,6 +1135,22 @@ async def admin_activate_incident_research_source(source_id: str, payload: dict,
     token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
     return await source_governance_module.activate_incident_research_source(
         source_id, payload, authorization="Bearer " + token
+    )
+
+
+@app.post("/v1/admin/incident-research-sources/{source_id}/ai-assessment")
+async def admin_generate_incident_source_assessment(source_id: str, request: Request,
+        session=Depends(require_admin)):
+    require_same_origin(request)
+    return await incident_source_assessment_module.generate_assessment(source_id)
+
+
+@app.post("/v1/admin/incident-research-sources/{source_id}/ai-decision")
+async def admin_decide_incident_source_assessment(source_id: str, payload: dict,
+        request: Request, session=Depends(require_admin)):
+    require_same_origin(request)
+    return await incident_source_assessment_module.decide_assessment(
+        source_id, payload, reviewer_id="account:" + session["account_id"]
     )
 
 

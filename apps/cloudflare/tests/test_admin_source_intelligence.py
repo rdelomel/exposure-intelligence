@@ -81,3 +81,15 @@ def test_source_assessment_schema_accepts_explicit_channel_name(worker):
         jurisdiction_reviewed=False,
     )
     assert payload.channel_name == "Ransomware victim announcements"
+
+def test_ai_source_assessment_admin_actions_require_admin_and_same_origin(worker):
+    path = "/v1/admin/incident-research-sources/telegram-aussiebreachwatch/ai-assessment"
+    assert worker.client.post(path, json={}).status_code == 401
+    account_id = login(worker)
+    worker.env.EI_ADMIN_ACCOUNT_IDS = account_id
+    response = worker.client.post(
+        path, json={}, headers={"Origin": "https://evil.example"},
+    )
+    assert response.status_code == 403
+    assert worker.db.scalar("SELECT COUNT(*) FROM incident_source_ai_assessments") == 0
+
