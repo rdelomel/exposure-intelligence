@@ -71,13 +71,18 @@ def test_ai_assessment_accepts_only_provider_search_citations(worker):
     assert result["findings"][0]["status"] == "verified"
 
 
-def test_ai_assessment_rejects_model_invented_evidence_urls(worker):
+def test_ai_assessment_downgrades_unmatched_evidence_urls_without_persisting_them(worker):
     from incident_source_assessment import validate_assessment
-    with pytest.raises(ValueError, match="not returned by web search"):
-        validate_assessment(
-            json.dumps(_valid_assessment("https://example.com/fabricated")),
-            {"https://telegram.org/tos"},
-        )
+
+    assessment = _valid_assessment("https://example.com/fabricated")
+    assessment["findings"][0]["evidence_urls"].append("https://telegram.org/tos")
+    result = validate_assessment(json.dumps(assessment), {"https://telegram.org/tos"})
+
+    finding = result["findings"][0]
+    assert finding["status"] == "unknown"
+    assert finding["evidence_urls"] == ["https://telegram.org/tos"]
+    assert "could not be matched" in finding["caveat"]
+    assert "example.com" not in json.dumps(result)
 
 
 def test_ai_assessment_rejects_persisted_personal_identifiers(worker):
