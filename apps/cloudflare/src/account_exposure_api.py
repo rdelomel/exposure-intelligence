@@ -230,7 +230,27 @@ async def list_exposure_reports(session=Depends(_current_session)):
                          AND s2.permission_basis IS NOT NULL AND s2.terms_url IS NOT NULL
                          AND s2.last_reviewed_at IS NOT NULL AND s2.review_due_at>?
                          AND EXISTS (SELECT 1 FROM json_each(s2.permitted_purposes_json) p
-                                     WHERE p.value='exposure_claim_monitoring')) AS distinct_source_count
+                                     WHERE p.value='exposure_claim_monitoring')) AS distinct_source_count,
+                      (SELECT COUNT(DISTINCT COALESCE(s2.independence_group,c2.source_id))
+                       FROM exposure_claims c2 JOIN source_registry s2 ON s2.source_id=c2.source_id
+                       WHERE c2.correlation_key=c.correlation_key
+                         AND c2.claim_status IN ('new','updated')
+                         AND s2.permission_status='approved' AND s2.enabled=1
+                         AND s2.permission_basis IS NOT NULL AND s2.terms_url IS NOT NULL
+                         AND s2.last_reviewed_at IS NOT NULL AND s2.review_due_at>?
+                         AND EXISTS (SELECT 1 FROM json_each(s2.permitted_purposes_json) p
+                                     WHERE p.value='exposure_claim_monitoring')) AS distinct_group_count,
+                      (NOT EXISTS (
+                         SELECT 1 FROM exposure_claims c3 JOIN source_registry s3 ON s3.source_id=c3.source_id
+                         WHERE c3.correlation_key=c.correlation_key
+                           AND c3.claim_status IN ('new','updated')
+                           AND s3.permission_status='approved' AND s3.enabled=1
+                           AND s3.permission_basis IS NOT NULL AND s3.terms_url IS NOT NULL
+                           AND s3.last_reviewed_at IS NOT NULL AND s3.review_due_at>?
+                           AND EXISTS (SELECT 1 FROM json_each(s3.permitted_purposes_json) p
+                                       WHERE p.value='exposure_claim_monitoring')
+                           AND (s3.independence_reviewed_at IS NULL OR s3.independence_reviewed_by IS NULL)
+                      )) AS all_contributors_reviewed
                FROM exposure_claims c
                JOIN exposure_claim_domains d ON d.claim_id=c.claim_id
                JOIN source_registry s ON s.source_id=c.source_id
@@ -241,7 +261,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
                              WHERE p.value='exposure_claim_monitoring')
                WHERE d.domain=? AND c.claim_status IN ('new','updated')
                ORDER BY c.last_observed_at DESC LIMIT 100"""
-        ).bind(_now_iso(), _now_iso(), service["service_domain"]).all()).results
+        ).bind(_now_iso(), _now_iso(), _now_iso(), _now_iso(), service["service_domain"]).all()).results
         grouped: dict[str, dict] = {}
         for row in rows:
             key = row["correlation_key"]
@@ -253,6 +273,8 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "data_categories": set(),
                 "sources": [],
                 "distinct_source_count": int(row["distinct_source_count"] or 0),
+                "distinct_group_count": int(row["distinct_group_count"] or 0),
+                "all_contributors_reviewed": bool(row["all_contributors_reviewed"]),
                 "source_confidence": [],
             })
             try:
@@ -293,6 +315,16 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "incident_assessment": "public_incident_claim",
                 "distinct_source_count": item["distinct_source_count"],
                 "multiple_source_ids_observed": item["distinct_source_count"] >= 2,
+                "corroboration": {
+                    "status": (
+                        "single_source" if item["distinct_source_count"] <= 1
+                        else "independent_publishers" if item["distinct_group_count"] >= 2 and item["all_contributors_reviewed"]
+                        else "multiple_sources"
+                    ),
+                    "distinct_source_count": item["distinct_source_count"],
+                    "distinct_group_count": item["distinct_group_count"],
+                    "all_contributors_reviewed": item["all_contributors_reviewed"],
+                },
                 "data_categories": categories,
                 "sources": item["sources"],
                 "source_confidence": item["source_confidence"],

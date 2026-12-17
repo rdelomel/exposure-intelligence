@@ -440,3 +440,64 @@ async def activate_incident_research_source_route(
         source_id: str, payload: dict,
         authorization: str | None = Header(default=None)):
     return await activate_incident_research_source(source_id, payload, authorization=authorization)
+
+
+class SourceIndependenceReview(BaseModel):
+    """Human review of whether a source belongs to an independently operated publisher group."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    independence_group: str = Field(min_length=2, max_length=80, pattern=r"^[a-z0-9][a-z0-9._:-]{1,79}$")
+    reviewed: StrictBool
+
+
+async def review_source_independence(source_id: str, payload: SourceIndependenceReview,
+                                     reviewer_id: str):
+    """Record publisher-independence review without changing source approval or activation."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._:-]{1,79}", source_id):
+        raise HTTPException(status_code=422, detail="Invalid source ID")
+    if not isinstance(reviewer_id, str) or not reviewer_id.startswith("account:") or len(reviewer_id) > 140:
+        raise HTTPException(status_code=403, detail="Administrator identity is required")
+    db = worker_env.DB
+    source = await db.prepare(
+        "SELECT source_id,independence_group,independence_reviewed_at,independence_reviewed_by,enabled FROM source_registry WHERE source_id=?"
+    ).bind(source_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Source not found")
+    old_group = source["independence_group"] or source_id
+    new_group = payload.independence_group
+    changed = old_group != new_group
+    now = _now()
+    if changed:
+        await db.prepare(
+            """UPDATE source_registry
+               SET independence_group=?, independence_reviewed_at=?, independence_reviewed_by=?, updated_at=?
+               WHERE source_id=?"""
+        ).bind(new_group, now if payload.reviewed else None,
+               reviewer_id if payload.reviewed else None, now, source_id).run()
+    elif payload.reviewed:
+        await db.prepare(
+            """UPDATE source_registry
+               SET independence_group=?, independence_reviewed_at=?, independence_reviewed_by=?, updated_at=?
+               WHERE source_id=?"""
+        ).bind(new_group, now, reviewer_id, now, source_id).run()
+    else:
+        return {
+            "source_id": source_id, "independence_group": old_group,
+            "reviewed": bool(source["independence_reviewed_at"] and source["independence_reviewed_by"]),
+            "changed": False, "enabled": bool(source["enabled"]),
+        }
+    if changed or payload.reviewed:
+        detail = json.dumps({
+            "old_group": old_group, "new_group": new_group,
+            "reviewed": payload.reviewed, "reviewed_at": now if payload.reviewed else None,
+        }, separators=(",", ":"), sort_keys=True)
+        await db.prepare(
+            """INSERT INTO audit_events
+               (id,event_type,account_id,object_type,object_id,detail,created_at)
+               VALUES (?,?,?,?,?,?,?)"""
+        ).bind(str(uuid4()), "source_independence_reviewed",
+               reviewer_id.removeprefix("account:"), "source", source_id, detail, now).run()
+    return {
+        "source_id": source_id, "independence_group": new_group,
+        "reviewed": payload.reviewed, "reviewed_at": now if payload.reviewed else None,
+        "changed": changed, "enabled": bool(source["enabled"]),
+    }
