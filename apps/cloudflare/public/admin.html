@@ -52,21 +52,21 @@ a{color:var(--accent)}.empty{padding:26px;text-align:center;color:var(--muted)}.
 <section id="view-sources" class="hidden"><h2>Approved channels</h2><div id="sources" class="grid"></div></section>
 <section id="view-research" class="hidden">
 <div class="row"><div><h2>Incident research sources</h2><div class="muted">Each source is presented as an AI evidence tile. Registration does not approve or activate collection; you review the dossier and choose approve or reject.</div></div></div>
-<div class="panel">
-<h3>Register a public Telegram channel for AI review</h3>
+<div id="research-sources" class="grid"></div>
+<details class="panel"><summary>Register another Telegram channel for AI assessment</summary>
+
 <p class="muted">Enter only the source identity and official terms reference. AI will research public evidence and prepare the permission, privacy, scope, retention and risk dossier. No channel posts or history are read during assessment.</p>
 <form id="telegram-source-form">
 <div class="form-grid">
-<div><label for="tg-display">Source display name</label><input id="tg-display" required value="Aussie Breach Watch" maxlength="120"></div>
-<div><label for="tg-channel">Channel name</label><input id="tg-channel" required value="Telegram · Aussie Breach Watch" maxlength="120"></div>
-<div><label for="tg-url">Public channel URL</label><input id="tg-url" type="url" required value="https://t.me/AussieBreachWatch"></div>
-<div><label for="tg-terms-url">Platform terms reference URL</label><input id="tg-terms-url" type="url" required value="https://telegram.org/tos"></div>
+<div><label for="tg-display">Source display name</label><input id="tg-display" required maxlength="120" placeholder="e.g. Aussie Breach Watch"></div>
+<div><label for="tg-channel">Channel name</label><input id="tg-channel" required maxlength="120" placeholder="e.g. Telegram · Channel name"></div>
+<div><label for="tg-url">Public channel URL</label><input id="tg-url" type="url" required placeholder="https://t.me/ChannelName"></div>
+<div><label for="tg-terms-url">Platform terms reference URL</label><input id="tg-terms-url" type="url" required placeholder="Official platform terms URL"></div>
 <div><label for="tg-due">Next review due</label><input id="tg-due" type="datetime-local" required></div>
 </div>
 <div class="form-actions"><button class="primary" type="submit">Register for AI assessment</button></div>
-</form>
-</div>
-<div id="research-sources" class="grid"></div>
+</form></details>
+
 </section>
 <section id="view-reports" class="hidden"><h2>Public breach report review</h2><div id="reports" class="grid"></div></section>
 <section id="view-runs" class="hidden"><h2>Discovery history</h2><div id="runs"></div></section>
