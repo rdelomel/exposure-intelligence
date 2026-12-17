@@ -249,3 +249,63 @@ def test_report_step_up_rejects_mismatched_identifier(worker):
         "identifier_value": "other@example.test",
     })
     assert response.status_code == 403
+
+def _step_up(worker, profile, identifier, value):
+    challenge = worker.client.post("/v1/exposure-reports/reauth-challenges", json={
+        "profile_id": profile["id"],
+        "identifier_id": identifier["id"],
+        "identifier_value": value,
+    })
+    assert challenge.status_code == 200, challenge.text
+    verified = worker.client.post(
+        f"/v1/exposure-reports/reauth-challenges/{challenge.json()['challenge_id']}/verify",
+        json={"code": challenge.json()["development_code"]},
+    )
+    assert verified.status_code == 200, verified.text
+
+
+def test_webz_rejects_email_verified_on_another_account(worker, monkeypatch):
+    worker.env.WEBZ_API_KEY = "test-provider-key"
+    first_account = _profile(worker, email=EMAIL, phone=None)
+    _verify(worker, first_account, first_account["identifiers"][0], EMAIL)
+
+    worker.client.cookies.clear()
+    second_account = _profile(worker, email="bob@example.test", phone=None)
+    _verify(worker, second_account, second_account["identifiers"][0], "bob@example.test")
+    _step_up(worker, second_account, second_account["identifiers"][0], "bob@example.test")
+
+    provider_calls = []
+
+    async def fake_fetch(*args, **kwargs):
+        provider_calls.append((args, kwargs))
+        raise AssertionError("Webz must not be called for another account's identifier")
+
+    monkeypatch.setattr(worker.main, "fetch", fake_fetch)
+    response = worker.client.post(
+        "/v1/sources/webz/test",
+        json={"kind": "email", "value": EMAIL},
+    )
+    assert response.status_code == 403
+    assert provider_calls == []
+
+
+def test_webz_rejects_unrelated_email_even_when_account_has_another_verified_email(worker, monkeypatch):
+    worker.env.WEBZ_API_KEY = "test-provider-key"
+    profile = _profile(worker, email="bob@example.test", phone=None)
+    _verify(worker, profile, profile["identifiers"][0], "bob@example.test")
+    _step_up(worker, profile, profile["identifiers"][0], "bob@example.test")
+
+    provider_calls = []
+
+    async def fake_fetch(*args, **kwargs):
+        provider_calls.append((args, kwargs))
+        raise AssertionError("Webz must not be called for an unverified identifier")
+
+    monkeypatch.setattr(worker.main, "fetch", fake_fetch)
+    response = worker.client.post(
+        "/v1/sources/webz/test",
+        json={"kind": "email", "value": "victim@example.test"},
+    )
+    assert response.status_code == 403
+    assert provider_calls == []
+
