@@ -1,3 +1,5 @@
+import pytest
+
 from test_auth import login
 
 EMAIL = "alice@example.test"
