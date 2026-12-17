@@ -51,10 +51,10 @@ a{color:var(--accent)}.empty{padding:26px;text-align:center;color:var(--muted)}.
 <section id="view-candidates"><div class="row"><h2>Candidate assessment queue</h2><button id="refresh">Refresh</button></div><div id="candidates" class="grid"></div></section>
 <section id="view-sources" class="hidden"><h2>Approved channels</h2><div id="sources" class="grid"></div></section>
 <section id="view-research" class="hidden">
-<div class="row"><div><h2>Incident research sources</h2><div class="muted">Separate permission for incident-triggered research. Approval and activation are distinct; no channel history or backfill.</div></div></div>
+<div class="row"><div><h2>Incident research sources</h2><div class="muted">Each source is presented as an AI evidence tile. Registration does not approve or activate collection; you review the dossier and choose approve or reject.</div></div></div>
 <div class="panel">
-<h3>Assess and approve a public Telegram channel</h3>
-<p class="muted">Record evidence for this exact channel and incident-research use. Public visibility or Telegram terms alone do not establish channel-owner permission. Approval leaves collection disabled; activation is separate.</p>
+<h3>Register a public Telegram channel for AI review</h3>
+<p class="muted">Enter only the source identity and official terms reference. AI will research public evidence and prepare the permission, privacy, scope, retention and risk dossier. No channel posts or history are read during assessment.</p>
 <form id="telegram-source-form">
 <div class="form-grid">
 <div><label for="tg-display">Source display name</label><input id="tg-display" required value="Aussie Breach Watch" maxlength="120"></div>
@@ -63,24 +63,7 @@ a{color:var(--accent)}.empty{padding:26px;text-align:center;color:var(--muted)}.
 <div><label for="tg-terms-url">Platform terms reference URL</label><input id="tg-terms-url" type="url" required value="https://telegram.org/tos"></div>
 <div><label for="tg-due">Next review due</label><input id="tg-due" type="datetime-local" required></div>
 </div>
-<label for="tg-basis">Permission evidence and legal / contractual basis</label>
-<textarea id="tg-basis" minlength="20" required placeholder="Identify the channel owner/operator; explain how administrator authorisation was obtained and evidenced; cite applicable terms; specify the exact metadata, purpose, restrictions and unresolved questions. Public visibility alone is not permission."></textarea>
-<label for="tg-retention">Retention policy</label><textarea id="tg-retention" required>Metadata only. Do not store post bodies, attachments, credentials or personal data. Store title/reference and permitted metadata only; apply the approved retention schedule.</textarea>
-<label for="tg-attribution">Attribution template</label><input id="tg-attribution" required value="{publisher} · {title} · {source_reference}">
-<div class="checks">
-<label><input type="checkbox" id="tg-access" required> Public access and bot access are authorised</label>
-<label><input type="checkbox" id="tg-collection" required> Metadata collection is authorised</label>
-<label><input type="checkbox" id="tg-processing" required> Incident-research processing is authorised</label>
-<label><input type="checkbox" id="tg-retention-ok" required> Metadata retention is authorised</label>
-<label><input type="checkbox" id="tg-terms-reviewed" required> Applicable platform terms and bot/API restrictions reviewed</label>
-<label><input type="checkbox" id="tg-privacy" required> Privacy reviewed</label>
-<label><input type="checkbox" id="tg-provenance" required> Provenance reviewed</label>
-<label><input type="checkbox" id="tg-retention-review" required> Retention reviewed</label>
-<label><input type="checkbox" id="tg-security" required> Security reviewed</label>
-<label><input type="checkbox" id="tg-jurisdiction" required> Jurisdiction reviewed</label>
-</div>
-<label for="tg-note">Human approval rationale</label><textarea id="tg-note" minlength="10" required placeholder="Explain why evidence supports this exact collection purpose, what remains excluded, any limitations, and why approval is appropriate. Do not approve if permission is not established."></textarea>
-<div class="form-actions"><button class="primary" type="submit">Record incident-research approval (collection off)</button></div>
+<div class="form-actions"><button class="primary" type="submit">Register for AI assessment</button></div>
 </form>
 </div>
 <div id="research-sources" class="grid"></div>
@@ -191,7 +174,7 @@ $("#sources").addEventListener("click",async e=>{const b=e.target.closest("[data
 $("#telegram-source-form").onsubmit=async e=>{
  e.preventDefault();const v=id=>$("#tg-"+id).value,c=id=>$("#tg-"+id).checked;
  const due=new Date(v("due"));if(!Number.isFinite(due.getTime())){notice("Set a valid review due date.","error");return}
- const body={display_name:v("display"),channel_name:v("channel"),source_url:v("url"),terms_url:v("terms-url"),permission_basis:v("basis"),retention_policy:v("retention"),attribution_template:v("attribution"),review_due_at:due.toISOString(),reviewer_note:v("note"),permission_access:c("access"),permission_collection:c("collection"),permission_processing:c("processing"),permission_retention:c("retention-ok"),terms_reviewed:c("terms-reviewed"),privacy_reviewed:c("privacy"),provenance_reviewed:c("provenance"),retention_reviewed:c("retention-review"),security_reviewed:c("security"),jurisdiction_reviewed:c("jurisdiction")};
+ const body={display_name:v("display"),channel_name:v("channel"),source_url:v("url"),terms_url:v("terms-url"),review_due_at:due.toISOString()};
  const submit=e.submitter||$("#telegram-source-form button[type=submit]");if(submit)submit.disabled=true;
  try{await api("/v1/admin/incident-research-sources",{method:"POST",body:JSON.stringify(body)});notice("Telegram source registered for AI assessment. Human approval and activation are separate; collection remains disabled.");await refresh();showTab("research");}
  catch(x){notice(x.message,"error")}
