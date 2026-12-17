@@ -4,10 +4,10 @@ The admin Incident Research Sources view presents each registered community sour
 
 ## Workflow
 
-1. Register a source. New registrations remain `pending_review`, disabled, and are not eligible for activation.
+1. Register a source using its public channel URL and official terms URL. New registrations remain `pending_review`, disabled, and are not eligible for activation. The intake form does not ask the operator to pre-fill a permission dossier.
 2. Generate an AI assessment. The Worker uses OpenRouter public web search to research the source operator, platform terms, API documentation, permission statements, privacy, retention, security, jurisdiction and attribution.
 3. Review the dossier. Findings are labelled `verified`, `inferred`, `unknown` or `contradicted`; provider-returned search citations are retained. The model recommendation is advisory only.
-4. An administrator chooses **Approve source** or **Reject source**. Approval records the human decision and leaves `enabled=0`. Rejection sets `permission_status=rejected` and leaves collection off.
+4. An administrator chooses **Approve source** or **Reject source**. Approval is an explicit human attestation that source-owner permission and applicable platform terms have been independently verified for the stated purpose; the system records that attestation and leaves `enabled=0`. Rejection sets `permission_status=rejected` and leaves collection off. The AI recommendation is never the permission basis.
 5. Activation remains a separate action with its own rationale and audit event. The activation API refuses to proceed unless the latest AI assessment has been explicitly approved by an administrator. The global `EI_INCIDENT_RESEARCH_ENABLED` dispatch gate still applies.
 
 ## Research boundaries
