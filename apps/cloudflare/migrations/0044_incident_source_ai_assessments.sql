@@ -20,4 +20,4 @@ CREATE TABLE incident_source_ai_assessments (
     reviewed_at TEXT
 );
 CREATE UNIQUE INDEX idx_incident_source_ai_assessments_source
-    ON incident_source_ai_assessments(source_id, generated_at DESC);
+    ON incident_source_ai_assessments(source_id);
