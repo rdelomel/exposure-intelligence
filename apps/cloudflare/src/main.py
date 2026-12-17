@@ -28,6 +28,7 @@ from account_exposure_api import router as account_exposure_router
 from identity_index_api import router as identity_index_router
 from org_query_api import router as org_query_router
 from org_claim_code_api import router as org_claim_code_router
+from customer_incident_history_api import router as customer_incident_history_router
 import source_discovery_api as source_discovery_module
 import source_governance_api as source_governance_module
 import public_breach_report_api as public_breach_report_module
@@ -47,6 +48,7 @@ app.include_router(account_exposure_router)
 app.include_router(identity_index_router)
 app.include_router(org_query_router)
 app.include_router(org_claim_code_router)
+app.include_router(customer_incident_history_router)
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = timedelta(days=365)
 STALE_JOB_AFTER = timedelta(hours=1)
@@ -2261,6 +2263,10 @@ async def expire_results(db):
     # 2e. Audit events past retention (no identifiers stored; still time-bound).
     await db.prepare(
         "DELETE FROM source_test_evidence WHERE expires_at <= ?"
+    ).bind(now_s).run()
+
+    await db.prepare(
+        "DELETE FROM customer_incident_snapshots WHERE expires_at <= ?"
     ).bind(now_s).run()
 
     await db.prepare(
