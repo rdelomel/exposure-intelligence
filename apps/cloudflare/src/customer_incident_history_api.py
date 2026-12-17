@@ -166,7 +166,12 @@ async def create_incident_recheck(request: Request, session=Depends(account_expo
     ).run()
     return {
         "snapshot_id": snapshot_id, "captured_at": now_s,
-        **summary, **change_counts, "changes": changes,
+        **summary,
+        "new_count": change_counts["new"],
+        "changed_count": change_counts["changed"],
+        "continuing_count": change_counts["continuing"],
+        "not_currently_observed_count": change_counts["not_currently_observed"],
+        "changes": changes,
         "retention_days": RETENTION.days,
         "scope_note": "This re-check evaluates currently available approved public incident claims. It does not initiate source polling or confirm individual record inclusion.",
     }
