@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import base64
 import hmac
 import json
 import re
@@ -23,6 +24,8 @@ from public_advisory_api import router as public_advisory_router
 from source_governance_api import router as source_governance_router
 from public_breach_report_api import router as public_breach_report_router
 from incident_investigation_api import router as incident_investigation_router
+from account_exposure_api import router as account_exposure_router
+from identity_index_api import router as identity_index_router
 import source_discovery_api as source_discovery_module
 import source_governance_api as source_governance_module
 import public_breach_report_api as public_breach_report_module
@@ -38,8 +41,10 @@ app.include_router(public_advisory_router)
 app.include_router(source_governance_router)
 app.include_router(public_breach_report_router)
 app.include_router(incident_investigation_router)
+app.include_router(account_exposure_router)
+app.include_router(identity_index_router)
 RESULT_TTL = timedelta(hours=4)
-PROFILE_TTL = RESULT_TTL
+PROFILE_TTL = timedelta(days=365)
 STALE_JOB_AFTER = timedelta(hours=1)
 TOMBSTONE_TTL = timedelta(hours=24)
 MAX_CODE_ATTEMPTS = 5
@@ -48,6 +53,12 @@ LOGIN_CHALLENGES_PER_HOUR = 3
 LOGIN_CHALLENGES_PER_IP_HOUR = 20
 OWNERSHIP_CHALLENGES_PER_HOUR = 3
 OWNERSHIP_CHALLENGES_PER_ACCOUNT_HOUR = 20
+IDENTIFIER_OWNERSHIP_CHALLENGES_PER_HOUR = 3
+IDENTIFIER_INVESTIGATIONS_PER_HOUR = 10
+REPORT_REAUTH_PER_IDENTIFIER_HOUR = 3
+REPORT_REAUTH_PER_ACCOUNT_HOUR = 10
+REPORT_REAUTH_PER_IP_HOUR = 20
+REPORT_REAUTH_VALIDITY = timedelta(minutes=5)
 INVESTIGATIONS_PER_ACCOUNT_HOUR = 20
 INVESTIGATIONS_PER_IP_HOUR = 40
 PROFILES_PER_ACCOUNT_HOUR = 20
@@ -124,6 +135,13 @@ class VerificationCodeRequest(BaseModel):
     code: str = Field(pattern="^[0-9]{6}$")
 
 
+class ExposureReportReauthRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    profile_id: str = Field(min_length=1, max_length=80)
+    identifier_id: str = Field(min_length=1, max_length=80)
+    identifier_value: str = Field(min_length=1, max_length=320)
+
+
 class LoginChallengeRequest(BaseModel):
     email: str = Field(min_length=3, max_length=320)
 
@@ -169,9 +187,13 @@ def normalise_identifier(kind: str, value: str) -> str:
             raise HTTPException(status_code=422, detail="Enter a valid email address")
     elif kind == "phone":
         digits = re.sub(r"\D", "", value)
-        if not 7 <= len(digits) <= 15:
+        if len(digits) == 10 and digits.startswith("0"):
+            digits = "61" + digits[1:]
+        elif len(digits) == 11 and digits.startswith("61"):
+            pass
+        elif not 7 <= len(digits) <= 15:
             raise HTTPException(status_code=422, detail="Enter a phone number with 7 to 15 digits")
-        value = ("+" if value.startswith("+") else "") + digits
+        value = "+" + digits
     elif kind == "username":
         value = value.casefold()
         if not re.fullmatch(r"[a-z0-9_.-]{1,64}", value):
@@ -186,6 +208,31 @@ def normalise_identifier(kind: str, value: str) -> str:
 def fingerprint(kind: str, value: str, secret: str) -> str:
     message = f"exposure-intelligence:v1:{kind}:{value}".encode()
     return hmac.new(secret.encode(), message, sha256).hexdigest()
+
+
+def identity_key_version(kind: str) -> str:
+    """Choose a per-channel key version; retain legacy-v1 compatibility until migrated."""
+    kind_name = kind.upper()
+    version = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_VERSION_{kind_name}", "v2") or "v2")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}", version):
+        raise HTTPException(status_code=503, detail="Identifier key version configuration is invalid")
+    version_name = version.upper().replace("-", "_")
+    versioned_key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}_{version_name}", "") or "")
+    channel_key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}", "") or "")
+    return version if versioned_key or channel_key else "legacy-v1"
+
+
+def identity_fingerprint(kind: str, value: str, key_version: str) -> str:
+    if key_version == "legacy-v1":
+        return fingerprint(kind, value, _secret())
+    kind_name, version_name = kind.upper(), key_version.upper().replace("-", "_")
+    key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}_{version_name}", "") or "")
+    if not key:
+        key = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind_name}", "") or "")
+    if len(key) < 32:
+        raise HTTPException(status_code=503, detail="Versioned identifier key is unavailable")
+    message = f"exposure-intelligence:identity-index:{key_version}:{kind}:{value}".encode()
+    return hmac.new(key.encode(), message, sha256).hexdigest()
 
 
 class SyntheticFixtureAdapter:
@@ -335,6 +382,72 @@ class BrevoDeliveryProvider:
             raise HTTPException(status_code=503, detail="Verification email could not be delivered")
         return {"provider": self.name, "channel": "email", "expose_code": False}
 
+class TwilioDeliveryProvider:
+    """Optional SMS delivery through Twilio's fixed HTTPS Messages endpoint."""
+    name = "twilio"
+    endpoint = "https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+
+    def __init__(self):
+        self.account_sid = str(getattr(worker_env, "TWILIO_ACCOUNT_SID", "") or "").strip()
+        self.auth_token = str(getattr(worker_env, "TWILIO_AUTH_TOKEN", "") or "").strip()
+        self.from_number = str(getattr(worker_env, "TWILIO_FROM_NUMBER", "") or "").strip()
+
+    def can_deliver(self, channel: str, address: str) -> bool:
+        return bool(
+            channel == "phone" and self.account_sid and self.auth_token and self.from_number
+            and re.fullmatch(r"AC[a-fA-F0-9]{32}", self.account_sid)
+            and re.fullmatch(r"\+[1-9][0-9]{7,14}", self.from_number)
+            and re.fullmatch(r"\+[1-9][0-9]{7,14}", address)
+        )
+
+    async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
+        if not self.can_deliver(channel, address):
+            raise HTTPException(status_code=503, detail="SMS verification delivery is not configured")
+        from urllib.parse import urlencode
+        auth = base64.b64encode(f"{self.account_sid}:{self.auth_token}".encode()).decode()
+        body = urlencode({
+            "From": self.from_number,
+            "To": address,
+            "Body": f"Your Exposure Intelligence verification code is {code}. It expires in 10 minutes. Do not share this code.",
+        })
+        try:
+            response = await fetch(
+                self.endpoint.format(sid=self.account_sid), method="POST",
+                headers={"Authorization": f"Basic {auth}", "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+                body=body, cache="no-store", redirect="manual",
+            )
+        except Exception:
+            raise HTTPException(status_code=503, detail="Verification SMS could not be delivered") from None
+        if int(response.status) < 200 or int(response.status) >= 300:
+            raise HTTPException(status_code=503, detail="Verification SMS could not be delivered")
+        return {"provider": self.name, "channel": "phone", "expose_code": False}
+
+
+class MultiChannelDeliveryProvider:
+    """Select email and SMS delivery independently; unavailable channels fail closed."""
+    name = "multi"
+
+    def __init__(self):
+        self.dev = DevDeliveryProvider()
+        self.email = BrevoDeliveryProvider()
+        self.sms = TwilioDeliveryProvider()
+
+    def _for(self, channel: str):
+        if dev_codes_allowed():
+            return self.dev
+        if channel == "email":
+            return self.email
+        if channel == "phone":
+            return self.sms
+        return NullDeliveryProvider()
+
+    def can_deliver(self, channel: str, address: str) -> bool:
+        return self._for(channel).can_deliver(channel, address)
+
+    async def send_code(self, channel: str, address: str, code: str, purpose: str) -> dict:
+        return await self._for(channel).send_code(channel, address, code, purpose)
+
+
 class NullDeliveryProvider:
     """Fail-closed provider: never delivers. Used when no real provider is configured
     outside development, or when DELIVERY_PROVIDER is unset/unknown in production."""
@@ -362,8 +475,8 @@ def get_delivery_provider() -> DeliveryProvider:
         choice = "dev" if dev_codes_allowed() else "null"
     if choice == "dev":
         return DevDeliveryProvider()
-    if choice == "brevo":
-        return BrevoDeliveryProvider()
+    if choice in {"brevo", "twilio", "multi", ""}:
+        return MultiChannelDeliveryProvider()
     return NullDeliveryProvider()
 
 
@@ -570,7 +683,7 @@ async def current_session(request: Request):
         raise unauthenticated
     db, now = d1(), datetime.now(timezone.utc)
     row = await db.prepare(
-        """SELECT s.id, s.account_id, s.absolute_expires_at FROM sessions s JOIN accounts a ON a.id = s.account_id
+        """SELECT s.id, s.account_id, s.absolute_expires_at, s.reauthenticated_at FROM sessions s JOIN accounts a ON a.id = s.account_id
            WHERE s.token_digest = ? AND s.revoked_at IS NULL AND a.status = 'active'
              AND s.idle_expires_at > ? AND s.absolute_expires_at > ?"""
     ).bind(session_digest(_secret(), token), now.isoformat(), now.isoformat()).first()
@@ -580,7 +693,25 @@ async def current_session(request: Request):
     await db.prepare(
         "UPDATE sessions SET last_seen_at = ?, idle_expires_at = ? WHERE id = ?"
     ).bind(now.isoformat(), idle.isoformat(), row["id"]).run()
-    return {"session_id": row["id"], "account_id": row["account_id"]}
+    return {"session_id": row["id"], "account_id": row["account_id"], "reauthenticated_at": row["reauthenticated_at"]}
+
+
+def require_recent_reauthentication(session: dict) -> None:
+    try:
+        verified_at = datetime.fromisoformat(session["reauthenticated_at"]) if session.get("reauthenticated_at") else None
+        now = datetime.now(timezone.utc)
+        recent = bool(
+            verified_at
+            and verified_at <= now + timedelta(minutes=1)
+            and now - verified_at <= REPORT_REAUTH_VALIDITY
+        )
+    except (TypeError, ValueError):
+        recent = False
+    if not recent:
+        raise HTTPException(
+            status_code=428,
+            detail="Fresh email or phone verification is required before viewing exposure details",
+        )
 
 
 async def get_owned_profile(db, profile_id: str, account_id: str):
@@ -692,10 +823,10 @@ async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest,
         db.prepare("UPDATE accounts SET last_login_at = ? WHERE id = ?").bind(now.isoformat(), account["id"]),
         db.prepare(
             """INSERT INTO sessions (id, account_id, token_digest, created_at, last_seen_at,
-                                     idle_expires_at, absolute_expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)"""
+                                     idle_expires_at, absolute_expires_at, reauthenticated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
         ).bind(str(uuid4()), account["id"], session_digest(secret, token), now.isoformat(),
-               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat()),
+               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat(), now.isoformat()),
     ])
     await audit(db, "login_success", account_id=account["id"], object_type="session", detail="passwordless")
     response = JSONResponse({"status": "authenticated", "account_id": account["id"],
@@ -705,6 +836,122 @@ async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest,
         path="/", secure=True, httponly=True, samesite="strict",
     )
     return response
+
+
+@app.post("/v1/exposure-reports/reauth-challenges")
+async def create_exposure_report_reauth_challenge(
+    payload: ExposureReportReauthRequest,
+    request: Request,
+    session=Depends(current_session),
+):
+    require_same_origin(request)
+    db = d1()
+    profile = await get_owned_profile(db, payload.profile_id, session["account_id"])
+    identifier = await db.prepare(
+        """SELECT id,identifier_kind,identifier_fingerprint,fingerprint_key_version,ownership_status
+           FROM identity_identifiers WHERE id=? AND profile_id=?"""
+    ).bind(payload.identifier_id, profile["id"]).first()
+    if not identifier or identifier["ownership_status"] != "verified":
+        raise HTTPException(status_code=403, detail="Choose an identifier already verified on your own profile")
+    kind = identifier["identifier_kind"]
+    value = normalise_identifier(kind, payload.identifier_value)
+    candidate = identity_fingerprint(kind, value, identifier["fingerprint_key_version"])
+    if not hmac.compare_digest(candidate, identifier["identifier_fingerprint"]):
+        raise HTTPException(status_code=403, detail="The supplied value does not match your verified identifier")
+
+    secret = _secret()
+    provider = get_delivery_provider()
+    if not provider.can_deliver(kind, value):
+        raise HTTPException(status_code=503, detail="A verification delivery provider is not configured for this channel")
+    identifier_bucket = _keyed(
+        secret, "exposure-intelligence:ratelimit-identifier:report-reauth:v1",
+        f"{kind}:{fingerprint(kind, value, secret)}",
+    )
+    account_bucket = _keyed(
+        secret, "exposure-intelligence:ratelimit-account:report-reauth:v1",
+        session["account_id"],
+    )
+    client_ip = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "unknown")
+    ip_bucket = _keyed(secret, "exposure-intelligence:ratelimit-ip:report-reauth:v1", client_ip)
+    if not await consume_rate_limit(db, identifier_bucket, REPORT_REAUTH_PER_IDENTIFIER_HOUR):
+        raise HTTPException(status_code=429, detail="Fresh verification limit reached for this identifier")
+    if not await consume_rate_limit(db, account_bucket, REPORT_REAUTH_PER_ACCOUNT_HOUR):
+        raise HTTPException(status_code=429, detail="Fresh verification limit reached for this account")
+    if not await consume_rate_limit(db, ip_bucket, REPORT_REAUTH_PER_IP_HOUR):
+        raise HTTPException(status_code=429, detail="Fresh verification limit reached for this connection")
+
+    challenge_id = str(uuid4())
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    code_digest = _keyed(secret, "exposure-intelligence:report-reauth-code:v1", f"{challenge_id}:{code}")
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(minutes=10)
+    await db.prepare(
+        """INSERT INTO exposure_report_reauth_challenges
+           (id,account_id,session_id,identifier_id,code_digest,attempts,expires_at,created_at)
+           VALUES (?,?,?,?,?,0,?,?)"""
+    ).bind(challenge_id, session["account_id"], session["session_id"], identifier["id"],
+           code_digest, expires.isoformat(), now.isoformat()).run()
+    try:
+        delivery = await provider.send_code(kind, value, code, "exposure_report_reauthentication")
+    except HTTPException:
+        await db.prepare(
+            "UPDATE exposure_report_reauth_challenges SET consumed_at=? WHERE id=?"
+        ).bind(now.isoformat(), challenge_id).run()
+        await release_rate_limit(db, identifier_bucket)
+        await release_rate_limit(db, account_bucket)
+        await release_rate_limit(db, ip_bucket)
+        raise
+    await audit(db, "exposure_report_reauth_challenge_created",
+                account_id=session["account_id"], object_type="session",
+                object_id=session["session_id"], detail=kind)
+    return {
+        "challenge_id": challenge_id,
+        "channel": kind,
+        "expires_at": expires.isoformat(),
+        "delivery": delivery,
+        "development_code": code if dev_codes_allowed() else None,
+    }
+
+
+@app.post("/v1/exposure-reports/reauth-challenges/{challenge_id}/verify")
+async def verify_exposure_report_reauth_challenge(
+    challenge_id: str,
+    payload: VerificationCodeRequest,
+    request: Request,
+    session=Depends(current_session),
+):
+    require_same_origin(request)
+    db = d1()
+    now = datetime.now(timezone.utc)
+    challenge = await db.prepare(
+        """SELECT id,code_digest,attempts,expires_at FROM exposure_report_reauth_challenges
+           WHERE id=? AND account_id=? AND session_id=? AND consumed_at IS NULL"""
+    ).bind(challenge_id, session["account_id"], session["session_id"]).first()
+    if not challenge:
+        raise HTTPException(status_code=404, detail="Verification challenge not found or already used")
+    if datetime.fromisoformat(challenge["expires_at"]) <= now:
+        raise HTTPException(status_code=410, detail="Verification challenge expired")
+    if int(challenge["attempts"]) >= 5:
+        raise HTTPException(status_code=429, detail="Too many incorrect verification attempts")
+    expected = _keyed(_secret(), "exposure-intelligence:report-reauth-code:v1",
+                      f"{challenge_id}:{payload.code}")
+    if not hmac.compare_digest(expected, challenge["code_digest"]):
+        await db.prepare(
+            "UPDATE exposure_report_reauth_challenges SET attempts=attempts+1 WHERE id=?"
+        ).bind(challenge_id).run()
+        raise HTTPException(status_code=400, detail="Verification code is incorrect")
+    now_s = now.isoformat()
+    await db.batch([
+        db.prepare(
+            "UPDATE exposure_report_reauth_challenges SET consumed_at=? WHERE id=? AND consumed_at IS NULL"
+        ).bind(now_s, challenge_id),
+        db.prepare(
+            "UPDATE sessions SET reauthenticated_at=? WHERE id=? AND account_id=? AND revoked_at IS NULL"
+        ).bind(now_s, session["session_id"], session["account_id"]),
+    ])
+    await audit(db, "exposure_report_reauthenticated", account_id=session["account_id"],
+                object_type="session", object_id=session["session_id"], detail="one_time_code")
+    return {"status": "reauthenticated", "valid_for_seconds": int(REPORT_REAUTH_VALIDITY.total_seconds())}
 
 
 @app.get("/v1/auth/session")
@@ -950,6 +1197,7 @@ async def test_webz_connector(
 ):
     """One-shot Webz.io diagnostic. Results are returned minimally and never persisted."""
     require_same_origin(request)
+    require_recent_reauthentication(session)
     secret = getattr(worker_env, "WEBZ_API_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Webz.io API secret is not configured")
@@ -959,11 +1207,31 @@ async def test_webz_connector(
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
 
     db = d1()
+    owned_rows = await db.prepare(
+        """SELECT i.identifier_fingerprint, i.fingerprint_key_version FROM identity_identifiers i
+           JOIN identity_profiles p ON p.id = i.profile_id
+           WHERE p.account_id = ? AND p.status = 'active'
+             AND i.identifier_kind = 'email' AND i.ownership_status = 'verified'
+             AND (p.expires_at IS NULL OR p.expires_at > ?)"""
+    ).bind(session["account_id"], now_iso()).all()
+    owned = any(
+        hmac.compare_digest(identity_fingerprint("email", value, row["fingerprint_key_version"]), row["identifier_fingerprint"])
+        for row in owned_rows.results
+    )
+    if not owned:
+        raise HTTPException(status_code=403, detail="Verify control of this email on your own identity profile before running a provider diagnostic")
+
     account_key = _keyed(
         hmac_secret, "exposure-intelligence:ratelimit-account:webz-test:v1",
         session["account_id"]
     )
+    identifier_bucket = _keyed(
+        hmac_secret, "exposure-intelligence:ratelimit-identifier:webz-test:v1",
+        f"email:{fingerprint('email', value, hmac_secret)}"
+    )
     diagnostic_limit = 3
+    if not await consume_rate_limit(db, identifier_bucket, diagnostic_limit):
+        raise HTTPException(status_code=429, detail="Provider diagnostic limit reached for this verified identifier; try again later")
     if not await consume_rate_limit(db, account_key, diagnostic_limit):
         limit_status = await rate_limit_status(db, account_key, diagnostic_limit)
         raise HTTPException(status_code=429, detail={
@@ -1031,6 +1299,7 @@ async def test_webz_connector(
         # No HTTP response means the request did not demonstrably reach Webz.io.
         # Refund the local diagnostic slot so runtime/transport failures do not exhaust it.
         await release_rate_limit(db, account_key)
+        await release_rate_limit(db, identifier_bucket)
         # Do not expose exception text: it may contain the URL and API token.
         await audit(
             db, "webz_test_completed", account_id=session["account_id"],
@@ -1277,6 +1546,7 @@ async def create_investigation(
     payload: InvestigationRequest, request: Request, session=Depends(current_session)
 ):
     require_same_origin(request)
+    require_recent_reauthentication(session)
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
@@ -1303,6 +1573,41 @@ async def create_investigation(
         normalised.append({"kind": item.kind, "value": value})
     if not normalised:
         raise HTTPException(status_code=422, detail="At least one unique identifier is required")
+
+    synthetic_only = (
+        str(getattr(worker_env, "ENVIRONMENT", "")).lower() == "development"
+        and str(getattr(worker_env, "ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS", "")).lower() == "true"
+        and all(
+            (item["kind"] == "email" and item["value"].endswith(".test"))
+            or (item["kind"] == "phone" and re.sub(r"\\D", "", item["value"]) == "61400000000")
+            or (item["kind"] == "username" and item["value"] == "alice-demo")
+            for item in normalised
+        )
+    )
+    if not synthetic_only:
+        for item in normalised:
+            if item["kind"] not in {"email", "phone"}:
+                raise HTTPException(status_code=422, detail="Only verified email and phone identifiers can be checked")
+            verified_rows = await db.prepare(
+                """SELECT i.identifier_fingerprint, i.fingerprint_key_version FROM identity_identifiers i
+                   JOIN identity_profiles p ON p.id = i.profile_id
+                   WHERE p.account_id = ? AND p.status = 'active'
+                     AND i.identifier_kind = ? AND i.ownership_status = 'verified'
+                     AND (p.expires_at IS NULL OR p.expires_at > ?)"""
+            ).bind(session["account_id"], item["kind"], now_iso()).all()
+            verified = any(
+                hmac.compare_digest(identity_fingerprint(item["kind"], item["value"], row["fingerprint_key_version"]), row["identifier_fingerprint"])
+                for row in verified_rows.results
+            )
+            if not verified:
+                raise HTTPException(status_code=403, detail="Only identifiers verified on your own identity profile can be checked")
+            identifier_bucket = _keyed(
+                secret, "exposure-intelligence:ratelimit-identifier:investigation:v1",
+                f"{item['kind']}:{fingerprint(item['kind'], item['value'], secret)}"
+            )
+            if not await consume_rate_limit(db, identifier_bucket, IDENTIFIER_INVESTIGATIONS_PER_HOUR):
+                await audit(db, "investigation_rate_limited", account_id=session["account_id"], detail="identifier")
+                raise HTTPException(status_code=429, detail="Investigation limit reached for this identifier; try again later")
 
     investigation_id = str(uuid4())
     created_at = now_iso()
@@ -1480,29 +1785,36 @@ async def create_identity_profile(
         raise HTTPException(status_code=429, detail="Profile creation limit reached; try again later")
     normalised, seen = [], set()
     for item in payload.identifiers:
+        if item.kind not in {"email", "phone"}:
+            raise HTTPException(status_code=422, detail="Only email and phone identifiers can be added to a verified identity profile")
         value = normalise_identifier(item.kind, item.value)
         key = (item.kind, value)
         if key in seen:
             continue
         seen.add(key)
-        normalised.append({"kind": item.kind, "fingerprint": fingerprint(item.kind, value, secret)})
+        key_version = identity_key_version(item.kind)
+        normalised.append({
+            "kind": item.kind,
+            "fingerprint": identity_fingerprint(item.kind, value, key_version),
+            "key_version": key_version,
+        })
     if not normalised:
         raise HTTPException(status_code=422, detail="At least one unique identifier is required")
     profile_id, created_at = str(uuid4()), now_iso()
     profile_expires = (datetime.now(timezone.utc) + PROFILE_TTL).isoformat()
     statements = [db.prepare(
         """INSERT INTO identity_profiles (id, status, created_at, expires_at, retention_class, account_id)
-           VALUES (?, 'active', ?, ?, 'ephemeral', ?)"""
+           VALUES (?, 'active', ?, ?, 'account_scoped', ?)"""
     ).bind(profile_id, created_at, profile_expires, session["account_id"])]
     response_identifiers = []
     for item in normalised:
         identifier_id = str(uuid4())
         statements.append(db.prepare(
             """INSERT INTO identity_identifiers
-               (id, profile_id, identifier_kind, identifier_fingerprint,
+               (id, profile_id, identifier_kind, identifier_fingerprint, fingerprint_key_version,
                 ownership_status, association_basis, created_at)
-               VALUES (?, ?, ?, ?, 'unverified', 'user_asserted_grouping', ?)"""
-        ).bind(identifier_id, profile_id, item["kind"], item["fingerprint"], created_at))
+               VALUES (?, ?, ?, ?, ?, 'unverified', 'user_asserted_grouping', ?)"""
+        ).bind(identifier_id, profile_id, item["kind"], item["fingerprint"], item["key_version"], created_at))
         response_identifiers.append({
             "id": identifier_id, "kind": item["kind"],
             "ownership_status": "unverified",
@@ -1605,7 +1917,7 @@ async def create_verification_challenge(
     request: Request,
     session=Depends(current_session),
 ):
-    """Issue a short-lived development challenge for synthetic email/phone fixtures only."""
+    """Issue a short-lived one-time code through the configured email or SMS provider."""
     require_same_origin(request)
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
@@ -1613,7 +1925,7 @@ async def create_verification_challenge(
     db = d1()
     await get_owned_profile(db, profile_id, session["account_id"])
     identifier = await db.prepare(
-        """SELECT id, identifier_kind, identifier_fingerprint, ownership_status
+        """SELECT id, identifier_kind, identifier_fingerprint, fingerprint_key_version, ownership_status
            FROM identity_identifiers WHERE id = ? AND profile_id = ?"""
     ).bind(identifier_id, profile_id).first()
     if not identifier:
@@ -1624,7 +1936,7 @@ async def create_verification_challenge(
     if kind not in {"email", "phone"}:
         raise HTTPException(status_code=422, detail="Only email and phone identifiers support ownership challenges")
     value = normalise_identifier(kind, payload.identifier_value)
-    expected = fingerprint(kind, value, secret)
+    expected = identity_fingerprint(kind, value, identifier["fingerprint_key_version"])
     if not hmac.compare_digest(expected, identifier["identifier_fingerprint"]):
         raise HTTPException(status_code=422, detail="Supplied value does not match this profile identifier")
 
@@ -1640,6 +1952,15 @@ async def create_verification_challenge(
         await audit(db, "ownership_challenge_rate_limited", account_id=session["account_id"],
                     object_type="profile", object_id=profile_id, detail="account")
         raise HTTPException(status_code=429, detail="Challenge limit reached; try again later")
+
+    identifier_bucket = _keyed(
+        secret, "exposure-intelligence:ratelimit-identifier:ownership:v1",
+        f"{kind}:{fingerprint(kind, value, secret)}"
+    )
+    if not await consume_rate_limit(db, identifier_bucket, IDENTIFIER_OWNERSHIP_CHALLENGES_PER_HOUR):
+        await audit(db, "ownership_challenge_rate_limited", account_id=session["account_id"],
+                    object_type="identifier", object_id=identifier_id, detail="identifier")
+        raise HTTPException(status_code=429, detail="Challenge limit reached for this identifier; try again later")
 
     recent = await db.prepare(
         """SELECT COUNT(*) AS count FROM identity_verification_challenges
@@ -1701,7 +2022,7 @@ async def verify_identifier_challenge(
 
     # Ownership: challenge must belong to an identifier on a profile owned by this account.
     owned = await db.prepare(
-        """SELECT c.identifier_id FROM identity_verification_challenges c
+        """SELECT c.identifier_id, i.identifier_kind FROM identity_verification_challenges c
            JOIN identity_identifiers i ON i.id = c.identifier_id
            JOIN identity_profiles p ON p.id = i.profile_id
            WHERE c.id = ? AND p.account_id = ?"""
@@ -1764,9 +2085,9 @@ async def verify_identifier_challenge(
     await db.prepare(
         """UPDATE identity_identifiers
            SET ownership_status = 'verified', association_basis = 'verified_ownership',
-               verified_at = ?, verification_method = 'synthetic_email_or_phone_challenge'
+               verified_at = ?, verification_method = ?
            WHERE id = ?"""
-    ).bind(verified_at, claimed["identifier_id"]).run()
+    ).bind(verified_at, f"{owned['identifier_kind']}_otp", claimed["identifier_id"]).run()
     owner = await db.prepare(
         "SELECT profile_id FROM identity_identifiers WHERE id = ?"
     ).bind(claimed["identifier_id"]).first()
@@ -1778,8 +2099,21 @@ async def verify_identifier_challenge(
         "status": "verified",
         "ownership_status": "verified",
         "verified_at": verified_at,
-        "message": "Control of this synthetic email/phone identifier was demonstrated. This does not prove that other identifiers in the profile belong to the same person.",
+        "message": "Control of this email or phone was demonstrated through a one-time code. This does not establish legal identity or exclusive ownership, and does not prove that other identifiers in the profile belong to the same person.",
     }
+
+
+@app.delete("/v1/identity-profiles/{profile_id}")
+async def delete_identity_profile(
+    profile_id: str, request: Request, session=Depends(current_session)
+):
+    require_same_origin(request)
+    db = d1()
+    await get_owned_profile(db, profile_id, session["account_id"])
+    await delete_profile(db, profile_id)
+    await audit(db, "identity_profile_deleted", account_id=session["account_id"],
+                object_type="profile", object_id=profile_id, detail="user_requested")
+    return {"status": "deleted", "profile_id": profile_id}
 
 
 @app.get("/v1/identity-profiles/{profile_id}")
@@ -1823,6 +2157,7 @@ async def read_identity_profile(profile_id: str, session=Depends(current_session
 async def read_investigation(
     investigation_id: str, request: Request, session=Depends(current_session)
 ):
+    require_recent_reauthentication(session)
     db = d1()
     row = await get_owned_investigation(db, investigation_id, session["account_id"])
     if row["expires_at"] and row["expires_at"] <= now_iso():
@@ -1889,7 +2224,15 @@ async def expire_results(db):
     await db.prepare(
         "DELETE FROM rate_limit_buckets WHERE window_start <= ?"
     ).bind((now - RATE_LIMIT_WINDOW).isoformat()).run()
-    # 2d. Audit events past retention (no identifiers stored; still time-bound).
+    # 2d. Synthetic HMAC index entries have a separate short retention period.
+    await db.prepare(
+        "DELETE FROM identity_exposure_index WHERE expires_at <= ?"
+    ).bind(now_s).run()
+    await db.prepare(
+        "DELETE FROM exposure_report_reauth_challenges WHERE expires_at <= ? OR consumed_at <= ?"
+    ).bind(now_s, (now - timedelta(days=1)).isoformat()).run()
+
+    # 2e. Audit events past retention (no identifiers stored; still time-bound).
     await db.prepare(
         "DELETE FROM source_test_evidence WHERE expires_at <= ?"
     ).bind(now_s).run()

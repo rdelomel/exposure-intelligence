@@ -13,6 +13,7 @@ ADMIN = (PUBLIC / "admin.html").read_text(encoding="utf-8")
 PRIVACY = (PUBLIC / "privacy.html").read_text(encoding="utf-8")
 TERMS = (PUBLIC / "terms.html").read_text(encoding="utf-8")
 FAQ = (PUBLIC / "faq.html").read_text(encoding="utf-8")
+ACCOUNT = (PUBLIC / "account.html").read_text(encoding="utf-8")
 
 
 def test_brand_and_logo_present():
@@ -114,3 +115,21 @@ def test_grandma_friendly_auth_and_targets():
     ):
         assert phrase in INDEX, phrase
     assert 'value="alice@example.test"' not in INDEX
+
+def test_verified_exposure_dashboard_is_linked_and_uses_private_account_routes():
+    assert 'href="/account.html"' in INDEX
+    for phrase in (
+        "My exposure dashboard",
+        "Only email and mobile numbers can be matching identifiers",
+        "This is your declaration",
+        "individual record was included",
+        "/v1/identity-profiles",
+        "/v1/identity-verification/",
+        "/v1/account-services",
+        "/v1/exposure-reports",
+        "/v1/exposure-reports/reauth-challenges",
+        "fresh verification required",
+        "not confirmed",
+    ):
+        assert phrase.lower() in ACCOUNT.lower(), phrase
+    assert "localStorage" not in ACCOUNT

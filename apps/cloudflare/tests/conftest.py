@@ -80,6 +80,7 @@ def worker(monkeypatch):
         IDENTIFIER_HMAC_KEY="test-secret-test-secret-test-secret-00",
         ENVIRONMENT="development",
         ENABLE_DEV_VERIFICATION_CODES="true",
+        ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS="true",
     )
     stub = types.ModuleType("workers")
     stub.env = env
@@ -99,6 +100,8 @@ def worker(monkeypatch):
     sys.modules.pop("source_governance_api", None)
     sys.modules.pop("public_breach_report_api", None)
     sys.modules.pop("incident_investigation_api", None)
+    sys.modules.pop("account_exposure_api", None)
+    sys.modules.pop("identity_index_api", None)
     sys.modules.pop("public_breach_report_poller", None)
     sys.modules.pop("exposure_review_api", None)
     sys.modules.pop("exposure_source_health_api", None)

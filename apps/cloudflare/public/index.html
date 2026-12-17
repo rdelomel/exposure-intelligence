@@ -234,7 +234,7 @@
       <img src="/assets/aussie-data-watch-logo.svg" alt="" width="52" height="52">
       <span><span class="brand-name">Aussie Breach Watch</span><span class="brand-tag">Know where your data surfaced</span></span>
     </a>
-    <nav class="topnav" aria-label="Help and legal"><a href="/faq.html">Help &amp; FAQ</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
+    <nav class="topnav" aria-label="Account, help and legal"><a href="/account.html">My exposure dashboard</a><a href="/faq.html">Help &amp; FAQ</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
     <span class="environment">Development build</span>
   </header>
   <main>
@@ -242,13 +242,13 @@
       <div>
         <p class="eyebrow">Australian breach exposure checks</p>
         <h1>Has your data surfaced somewhere it <span class="accent">shouldn’t</span>?</h1>
-        <p class="hero-copy">Aussie Breach Watch checks whether details like your email, phone or username have appeared in known data breaches — then explains, in plain English, what it means and what to do next.</p>
+        <p class="hero-copy">Verify control of your email and mobile, tell us which services you use, and see carefully qualified incident intelligence with practical steps to protect yourself.</p>
         <ul class="hero-promises">
           <li>Free for Australians</li>
           <li>Raw identifiers never stored</li>
           <li>Metadata only, never stolen values</li>
         </ul>
-        <a class="hero-cta" href="#session">Start my free check</a>
+        <a class="hero-cta" href="/account.html">Set up my private exposure dashboard</a>
         <p class="field-help">No password to invent or remember. We email you a short code instead.</p>
       </div>
       <div class="hero-logo">
@@ -257,10 +257,11 @@
     </section>
 
     <p class="dev-banner" role="note"><span aria-hidden="true">🦘</span><span><strong>Honest heads-up:</strong> this is a development build. Standard investigations search <strong>fictional test fixtures only</strong> — no production exposure monitoring is enabled yet, so please don’t enter real personal details expecting a real result.</span></p>
+    <p class="honest-note">Personal matching now requires verified ownership of your email or mobile. <a href="/account.html">Open your exposure dashboard</a> to verify identifiers and declare the services you use.</p>
 
     <ol class="stepper" aria-label="How it works">
       <li id="step-1" class="current"><span class="num" aria-hidden="true">1</span><span><strong>Sign in</strong><span>Prove you control your email with a 6-digit code.</span></span></li>
-      <li id="step-2"><span class="num" aria-hidden="true">2</span><span><strong>Add details to check</strong><span>Email, phone, username or name — up to 10.</span></span></li>
+      <li id="step-2"><span class="num" aria-hidden="true">2</span><span><strong>Add details to check</strong><span>Verified email and mobile only; names are not matching keys.</span></span></li>
       <li id="step-3"><span class="num" aria-hidden="true">3</span><span><strong>Review your results</strong><span>Plain-English findings and an action plan.</span></span></li>
     </ol>
 
@@ -324,8 +325,6 @@
               <select class="kind" id="kind-1">
                 <option value="email">Email</option>
                 <option value="phone">Phone</option>
-                <option value="username">Username</option>
-                <option value="name">Name</option>
               </select>
             </div>
             <div>
@@ -399,8 +398,6 @@ const MAX_IDENTIFIERS = 10;
 const KIND_HELP = {
   email: {placeholder: "Try alice@example.test", help: "An email address you use. In this development build, fictional .test addresses match the test fixtures."},
   phone: {placeholder: "e.g. 04xx xxx xxx", help: "A mobile number. Phone exposure matters for spam, scams and SIM-swap risk."},
-  username: {placeholder: "e.g. remi_aus", help: "A handle you reuse online. Reused usernames can link your accounts together."},
-  name: {placeholder: "e.g. Alice Example", help: "Your full name as it appears on accounts. Names match many people, so treat name-only matches cautiously."}
 };
 let rowCounter = 1;
 
@@ -446,7 +443,7 @@ addButton.addEventListener("click", () => {
   const kind = document.createElement("select");
   kind.className = "kind";
   kind.id = "kind-" + rowCounter;
-  kind.innerHTML = '<option value="email">Email</option><option value="phone">Phone</option><option value="username">Username</option><option value="name">Name</option>';
+  kind.innerHTML = '<option value="email">Email</option><option value="phone">Phone</option>';
   kindWrap.append(kindLabel, kind);
   const valueWrap = document.createElement("div");
   const valueLabel = document.createElement("label");
@@ -598,6 +595,22 @@ function showError(message) {
   heading.textContent = "Something went wrong";
   const body = document.createElement("p");
   body.className = "error";
+  if (/fresh email or phone verification/i.test(String(message))) {
+    body.textContent = "For your privacy, this check needs a fresh one-time code. Open your dashboard and complete the step-up verification before viewing exposure details.";
+    const link = document.createElement("a");
+    link.href = "/account.html";
+    link.textContent = "Open my exposure dashboard";
+    result.append(heading, body, link);
+    return;
+  }
+  if (/verified on your own identity profile|only verified email and phone/i.test(String(message))) {
+    body.textContent = "Before checking an email or mobile, add it to your private dashboard and verify that you control it. This prevents searches against someone else's unverified details.";
+    const link = document.createElement("a");
+    link.href = "/account.html";
+    link.textContent = "Open my exposure dashboard";
+    result.append(heading, body, link);
+    return;
+  }
   body.textContent = message;
   result.append(heading, body);
 }

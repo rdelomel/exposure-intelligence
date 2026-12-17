@@ -1,0 +1,251 @@
+from test_auth import login
+
+EMAIL = "alice@example.test"
+PHONE = "+61400000000"
+
+def _profile(worker, email=EMAIL, phone=PHONE):
+    login(worker, email)
+    identifiers = [{"kind": "email", "value": email}]
+    if phone:
+        identifiers.append({"kind": "phone", "value": phone})
+    response = worker.client.post("/v1/identity-profiles", json={"identifiers": identifiers})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+def _verify(worker, profile, identifier, value):
+    challenge = worker.client.post(
+        f"/v1/identity-profiles/{profile['id']}/identifiers/{identifier['id']}/verification-challenges",
+        json={"identifier_value": value})
+    assert challenge.status_code == 200, challenge.text
+    body = challenge.json()
+    verified = worker.client.post(
+        f"/v1/identity-verification/{body['challenge_id']}/verify",
+        json={"code": body["development_code"]})
+    assert verified.status_code == 200, verified.text
+
+def test_profile_rejects_name_and_username_as_identity_match_keys(worker):
+    login(worker)
+    response = worker.client.post("/v1/identity-profiles",
+        json={"identifiers": [{"kind": "name", "value": "Alice Example"}]})
+    assert response.status_code == 422
+
+def test_customer_investigation_requires_own_verified_email_or_phone(worker):
+    worker.env.ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS = False
+    profile = _profile(worker, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    own = worker.client.post("/v1/investigations",
+        json={"identifiers": [{"kind": "email", "value": EMAIL}]})
+    assert own.status_code == 200, own.text
+    other = worker.client.post("/v1/investigations",
+        json={"identifiers": [{"kind": "email", "value": "bob@example.test"}]})
+    assert other.status_code == 403
+
+def test_production_never_allows_unverified_synthetic_lookup(worker):
+    login(worker)
+    worker.env.ENVIRONMENT = "production"
+    worker.env.ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS = "true"
+    response = worker.client.post("/v1/investigations",
+        json={"identifiers": [{"kind": "email", "value": EMAIL}]})
+    assert response.status_code == 403
+
+def test_webz_diagnostic_requires_an_owned_verified_email(worker):
+    worker.env.WEBZ_API_KEY = "test-provider-key"
+    login(worker)
+    response = worker.client.post("/v1/sources/webz/test",
+        json={"kind": "email", "value": "victim@example.test"})
+    assert response.status_code == 403
+    assert "Verify control" in response.text
+
+def test_phone_normalisation_converts_australian_mobile_to_e164(worker):
+    assert worker.main.normalise_identifier("phone", "0412 345 678") == "+61412345678"
+    assert worker.main.normalise_identifier("phone", "+61 412 345 678") == "+61412345678"
+
+def test_verified_identifier_is_scoped_to_its_account(worker):
+    worker.env.ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS = False
+    profile = _profile(worker, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    worker.client.cookies.clear()
+    login(worker, "bob@example.test")
+    response = worker.client.post("/v1/investigations",
+        json={"identifiers": [{"kind": "email", "value": EMAIL}]})
+    assert response.status_code == 403
+
+def test_account_services_are_customer_declared_and_private(worker):
+    login(worker)
+    created = worker.client.post("/v1/account-services",
+        json={"service_name": "Example Service", "service_domain": "example.com", "joined_before": "2021-01-01"})
+    assert created.status_code == 200, created.text
+    service_id = created.json()["service_id"]
+    listed = worker.client.get("/v1/account-services")
+    assert listed.status_code == 200
+    assert listed.json()["services"][0]["relationship_type"] == "customer_declared"
+    reports = worker.client.get("/v1/exposure-reports")
+    assert reports.status_code == 200
+    assert reports.json()["reports"] == []
+    deleted = worker.client.delete(f"/v1/account-services/{service_id}")
+    assert deleted.status_code == 200
+
+def test_account_services_cannot_be_read_by_another_account(worker):
+    login(worker)
+    created = worker.client.post("/v1/account-services",
+        json={"service_name": "Example Service", "service_domain": "example.com"})
+    assert created.status_code == 200
+    worker.client.cookies.clear()
+    login(worker, "bob@example.test")
+    assert worker.client.get("/v1/account-services").json()["services"] == []
+
+def test_versioned_email_hmac_key_is_used_and_recorded(worker):
+    worker.env.IDENTIFIER_HMAC_KEY_EMAIL = "email-key-material-" + "x" * 40
+    worker.env.IDENTIFIER_HMAC_KEY_VERSION_EMAIL = "v2"
+    profile = _profile(worker, phone=None)
+    row = worker.db.conn.execute(
+        "SELECT identifier_fingerprint,fingerprint_key_version FROM identity_identifiers WHERE id = ?",
+        (profile["identifiers"][0]["id"],),
+    ).fetchone()
+    assert row["fingerprint_key_version"] == "v2"
+    assert row["identifier_fingerprint"] != worker.main.fingerprint("email", EMAIL, worker.env.IDENTIFIER_HMAC_KEY)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+
+
+def test_ownership_challenge_rate_limit_is_shared_across_duplicate_profiles(worker):
+    first = _profile(worker, phone=None)
+    for _ in range(3):
+        response = worker.client.post(
+            f"/v1/identity-profiles/{first['id']}/identifiers/{first['identifiers'][0]['id']}/verification-challenges",
+            json={"identifier_value": EMAIL},
+        )
+        assert response.status_code == 200
+    second = _profile(worker, phone=None)
+    limited = worker.client.post(
+        f"/v1/identity-profiles/{second['id']}/identifiers/{second['identifiers'][0]['id']}/verification-challenges",
+        json={"identifier_value": EMAIL},
+    )
+    assert limited.status_code == 429
+
+def test_account_to_incident_report_preserves_honest_match_semantics(worker):
+    import hashlib
+    import json
+
+    login(worker)
+    added = worker.client.post("/v1/account-services", json={
+        "service_name": "Example Service", "service_domain": "example.com",
+        "joined_before": "2020-01-01"})
+    assert added.status_code == 200
+
+    for source_id, display_name in (("public-source-a", "Publisher A"), ("public-source-b", "Publisher B")):
+        worker.db.conn.execute(
+            """INSERT INTO source_registry
+               (source_id,display_name,source_type,description,permission_status,enabled,
+                supported_identifier_kinds_json,permitted_purposes_json,collection_method,
+                permission_basis,terms_url,retention_policy,attribution_template,
+                last_reviewed_at,review_due_at,created_at,updated_at)
+               VALUES (?,?, 'public','Test source','approved',1,'[]','[\"exposure_claim_monitoring\"]',
+                       'metadata feed','test fixture permission','https://example.test/terms',
+                       'minimal','{display_name}','2026-12-17','2099-12-31','2026-12-17','2026-12-17')""",
+            (source_id, display_name))
+
+    correlation = hashlib.sha256(b"one public incident cluster").hexdigest()
+    claims = [
+        ("public-source-a", "ref-a", ["email_address", "date_of_birth"]),
+        ("public-source-a", "ref-a-repeat", ["email_address"]),
+        ("public-source-b", "ref-b", ["phone_number"]),
+    ]
+    for index, (source_id, reference, categories) in enumerate(claims):
+        claim_id = hashlib.sha256(f"claim-{index}".encode()).hexdigest()
+        worker.db.conn.execute(
+            """INSERT INTO exposure_claims
+               (claim_id,correlation_key,source_id,source_family,source_reference,
+                source_url_fingerprint,published_at,claimed_incident_date,organisation,
+                domains_json,claimed_actor,assessed_actor,data_categories_json,claim_status,
+                confidence_score,confidence_band,confidence_factors_json,
+                corroborating_references_json,summary,first_observed_at,last_observed_at,
+                created_at,updated_at)
+               VALUES (?,?,?,'public_disclosure',?,?,?,?,'Example Organisation',
+                       '[\"example.com\"]',NULL,NULL,?,'new',65,'moderate','[]','[]',
+                       'Public incident claim','2026-12-17','2026-12-17','2026-12-17','2026-12-17')""",
+            (claim_id, correlation, source_id, reference, hashlib.sha256(reference.encode()).hexdigest(),
+             "2026-12-17", "2026-12-10", json.dumps(categories)))
+        worker.db.conn.execute(
+            "INSERT INTO exposure_claim_domains (claim_id,domain) VALUES (?,?)",
+            (claim_id, "example.com"))
+
+    response = worker.client.get("/v1/exposure-reports")
+    assert response.status_code == 200, response.text
+    report = response.json()["reports"][0]
+    assert report["distinct_source_count"] == 2
+    assert report["multiple_source_ids_observed"] is True
+    assert report["individual_record_inclusion"] == "not_confirmed"
+    assert report["account_relationship"] == "customer_declared"
+    assert "Protect your email account" in [item["title"] for item in report["remediation"]]
+
+def test_existing_brevo_setting_selects_channel_specific_email_and_sms(worker):
+    worker.env.ENVIRONMENT = "production"
+    worker.env.DELIVERY_PROVIDER = "brevo"
+    worker.env.BREVO_API_KEY = "brevo-test-key"
+    worker.env.BREVO_SENDER_EMAIL = "verify@example.test"
+    worker.env.TWILIO_ACCOUNT_SID = "AC" + "a" * 32
+    worker.env.TWILIO_AUTH_TOKEN = "twilio-test-auth"
+    worker.env.TWILIO_FROM_NUMBER = "+61400000000"
+    provider = worker.main.get_delivery_provider()
+    assert provider.can_deliver("email", "alice@example.test")
+    assert provider.can_deliver("phone", "+61412345678")
+
+def test_customer_can_delete_identity_profile(worker):
+    profile = _profile(worker, phone=None)
+    deleted = worker.client.delete(f"/v1/identity-profiles/{profile['id']}")
+    assert deleted.status_code == 200, deleted.text
+    assert worker.client.get("/v1/identity-profiles").json()["profiles"] == []
+
+
+def test_customer_can_delete_all_declared_services(worker):
+    login(worker)
+    for name, domain in (("Service A", "service-a.example"), ("Service B", "service-b.example")):
+        response = worker.client.post("/v1/account-services",
+            json={"service_name": name, "service_domain": domain})
+        assert response.status_code == 200
+    deleted = worker.client.delete("/v1/account-services")
+    assert deleted.status_code == 200
+    assert worker.client.get("/v1/account-services").json()["services"] == []
+
+def test_exposure_report_details_require_fresh_step_up_code(worker):
+    profile = _profile(worker, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    session = worker.client.get("/v1/auth/session").json()
+    session_id = worker.db.conn.execute(
+        "SELECT id FROM sessions WHERE account_id=? ORDER BY created_at DESC LIMIT 1",
+        (session["account_id"],),
+    ).fetchone()["id"]
+    worker.db.conn.execute(
+        "UPDATE sessions SET reauthenticated_at=? WHERE id=?",
+        ("2000-01-01T00:00:00+00:00", session_id),
+    )
+    locked = worker.client.get("/v1/exposure-reports")
+    assert locked.status_code == 428
+
+    identifier = profile["identifiers"][0]
+    challenge = worker.client.post("/v1/exposure-reports/reauth-challenges", json={
+        "profile_id": profile["id"],
+        "identifier_id": identifier["id"],
+        "identifier_value": EMAIL,
+    })
+    assert challenge.status_code == 200, challenge.text
+    code = challenge.json()["development_code"]
+    verified = worker.client.post(
+        f"/v1/exposure-reports/reauth-challenges/{challenge.json()['challenge_id']}/verify",
+        json={"code": code},
+    )
+    assert verified.status_code == 200, verified.text
+    unlocked = worker.client.get("/v1/exposure-reports")
+    assert unlocked.status_code == 200, unlocked.text
+
+
+def test_report_step_up_rejects_mismatched_identifier(worker):
+    profile = _profile(worker, phone=None)
+    identifier = profile["identifiers"][0]
+    _verify(worker, profile, identifier, EMAIL)
+    response = worker.client.post("/v1/exposure-reports/reauth-challenges", json={
+        "profile_id": profile["id"],
+        "identifier_id": identifier["id"],
+        "identifier_value": "other@example.test",
+    })
+    assert response.status_code == 403
