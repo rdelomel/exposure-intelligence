@@ -28,9 +28,9 @@
 3. Every subset of the nine broad categories stays at or below medium severity, has no priority-1 action, and emits no specific personal-data risk or action (Task 1).
 4. A single-source leak-site claim is labelled `single_source`, never corroborated or independent; separate source IDs sharing an independence group are `multiple_sources` (Task 1).
 5. Declared service with no claims: empty report, empty today list, copy "No public incident reports found for the services you declared. This is not a guarantee." never "safe" (Tasks 1 and 4).
-4. Removing a declared service resolves its checklist items on the next re-check without deleting ticked ones (Task 2).
-5. Reading the checklist without a fresh step-up returns 428; another account's item id returns 404 and changes nothing (Task 2).
-7. Checklist and snapshot rows contain no service name or domain (Tasks 2 and 3).
+6. Removing a declared service resolves its checklist items on the next re-check without deleting ticked ones (Task 2).
+7. Reading the checklist without a fresh step-up returns 428; another account's item id returns 404 and changes nothing (Task 2).
+8. Checklist and snapshot rows contain no service name or domain (Tasks 2 and 3).
 
 ---
 
@@ -69,13 +69,8 @@
 - [ ] **Step 3: Add claim interpretation tests**: `test_unknown_only_report_is_t1`, `test_known_categories_report_is_t2`, `test_no_report_is_labelled_t3`, `test_every_category_subset_stays_capped` (all 512 subsets of the nine categories; never above medium and no priority 1), `test_broad_categories_never_emit_specific_risks_or_actions`, `test_all_categories_together_still_no_identity_fraud_kit`, `test_organisation_only_categories_create_no_customer_actions`, `test_output_contains_no_specific_class_names`, `test_single_source_is_not_labelled_corroborated`, `test_low_band_claim_gets_notice_action_only`, and `test_claim_interpretation_uses_claim_confidence_not_match_confidence`.
 - [ ] **Step 4: Extract** `build_reports`; run the full suite, expect all existing tests pass.
 - [ ] **Step 5: Implement** `evidence_tier`, `claim_interpretation.interpret_claims`, the category-preservation fix and `_remediation` keys, and add `evidence_tier`, `corroboration` and `interpretation` to the route response. Do not alter `risk_interpretation`.
-- [ ] **Step 6: Run** the full suite, including existing specific-class interpretation tests; expected all pass unchanged.
+- [ ] **Step 6: Run** the full suite, including existing specific-class interpretation tests; expected all pass.
 - [ ] **Step 7: Commit** `Add evidence tiers and separate claim interpretation`.
-- [ ] **Step 2: Run** `python3 -m pytest tests/test_evidence_tiers.py -q`. Expected: FAIL.
-- [ ] **Step 3: Extract** `build_reports`; run the full suite, expect all existing tests pass unchanged.
-- [ ] **Step 4: Implement** `evidence_tier`, `reports_to_findings`, `severity_cap`, and add `evidence_tier` and `interpretation` to the route response.
-- [ ] **Step 5: Run** the full suite. Expected: all pass.
-- [ ] **Step 6: Commit** `Add evidence tiers and capped interpretation for account matches`.
 
 ### Task 2: Persistent checklist, re-check and progress
 
