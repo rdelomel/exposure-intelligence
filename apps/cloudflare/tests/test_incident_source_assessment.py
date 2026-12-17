@@ -3,9 +3,35 @@ from datetime import datetime, timedelta, timezone
 import json
 
 import pytest
+from fastapi import HTTPException
 
 from incident_source_assessment import decide_assessment, validate_assessment
-from test_source_governance_api import TOKEN, telegram_registration
+
+TOKEN = "source-discovery-test-token-" + ("x" * 40)
+
+
+def telegram_registration():
+    return {
+        "display_name": "Aussie Breach Watch",
+        "channel_name": "Telegram · Aussie Breach Watch",
+        "source_url": "https://t.me/AussieBreachWatch",
+        "terms_url": "https://telegram.org/tos",
+        "permission_basis": "Channel administrator explicitly authorised the bot to read new public posts and process metadata for incident research.",
+        "retention_policy": "Metadata only; no message bodies, attachments, credentials or personal data retained.",
+        "attribution_template": "{publisher} · {title} · {source_reference}",
+        "reviewer_note": "Verified channel ownership, bot access and the permitted metadata-only scope.",
+        "review_due_at": (datetime.now(timezone.utc) + timedelta(days=90)).isoformat(),
+        "permission_access": True,
+        "permission_collection": True,
+        "permission_processing": True,
+        "permission_retention": True,
+        "terms_reviewed": True,
+        "privacy_reviewed": True,
+        "provenance_reviewed": True,
+        "retention_reviewed": True,
+        "security_reviewed": True,
+        "jurisdiction_reviewed": True,
+    }
 
 
 def _register_telegram(worker):
@@ -103,21 +129,23 @@ def test_human_rejection_disables_source_and_records_rejection(worker):
 
 def test_ai_decision_requires_a_pending_assessment(worker):
     source_id = _register_telegram(worker)
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException) as exc:
         asyncio.run(decide_assessment(
             source_id, {"decision": "approved"}, "account:test-admin",
             authorization=f"Bearer {TOKEN}",
         ))
+    assert exc.value.status_code == 404
 
 
 def test_ai_decision_requires_admin_reviewer_identity(worker):
     source_id = _register_telegram(worker)
     _seed_assessment(worker, source_id)
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException) as exc:
         asyncio.run(decide_assessment(
             source_id, {"decision": "approved"}, "operator",
             authorization=f"Bearer {TOKEN}",
         ))
+    assert exc.value.status_code == 403
 
 
 def test_incident_research_activation_requires_explicit_ai_approval(worker):
