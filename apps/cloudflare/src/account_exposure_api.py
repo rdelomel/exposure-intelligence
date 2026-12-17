@@ -44,7 +44,7 @@ async def _current_session(request: Request):
     now = _now()
     digest = _keyed(secret, "exposure-intelligence:session:v1", token)
     row = await worker_env.DB.prepare(
-        """SELECT s.id, s.account_id, s.absolute_expires_at
+        """SELECT s.id, s.account_id, s.absolute_expires_at, s.reauthenticated_at
            FROM sessions s JOIN accounts a ON a.id=s.account_id
            WHERE s.token_digest=? AND s.revoked_at IS NULL AND a.status='active'
              AND s.idle_expires_at>? AND s.absolute_expires_at>?"""
@@ -55,7 +55,7 @@ async def _current_session(request: Request):
     await worker_env.DB.prepare(
         "UPDATE sessions SET last_seen_at=?, idle_expires_at=? WHERE id=?"
     ).bind(now.isoformat(), idle.isoformat(), row["id"]).run()
-    return {"session_id": row["id"], "account_id": row["account_id"]}
+    return {"session_id": row["id"], "account_id": row["account_id"], "reauthenticated_at": row["reauthenticated_at"]}
 
 
 def _same_origin(request: Request) -> None:
@@ -225,6 +225,18 @@ async def delete_account_service(
 @router.get("/v1/exposure-reports")
 async def list_exposure_reports(session=Depends(_current_session)):
     """Match declared service domains to public claims, never to a person's record."""
+    try:
+        reauthenticated_at = datetime.fromisoformat(session["reauthenticated_at"]) if session.get("reauthenticated_at") else None
+        now = _now()
+        fresh = bool(
+            reauthenticated_at
+            and reauthenticated_at <= now + timedelta(minutes=1)
+            and now - reauthenticated_at <= timedelta(minutes=5)
+        )
+    except (TypeError, ValueError):
+        fresh = False
+    if not fresh:
+        raise HTTPException(status_code=428, detail="Fresh email or phone verification is required before viewing exposure report details")
     db = worker_env.DB
     services = (await db.prepare(
         """SELECT service_id,service_name,service_domain,joined_before
