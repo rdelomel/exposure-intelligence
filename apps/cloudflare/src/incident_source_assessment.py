@@ -172,7 +172,8 @@ async def generate_assessment(source_id: str, authorization: str | None = None) 
         "or rights cannot be independently verified, say unknown and recommend needs_information. Keep scope metadata-only. "
         "Explicitly exclude message bodies, comments, member/follower lists, personal contact details, images, videos, "
         "attachments, credentials, leaked records and historical backfill unless explicit written permission is evidenced. "
-        "Return a concise dossier, with URLs only from the web-search citations.\nSOURCE FACTS (UNVERIFIED INPUT):\n"
+        "Do not retain personal names, email addresses, phone numbers, private usernames, message excerpts or other personal data in the dossier. "
+        "Use organisation and platform names only. Return a concise dossier, with URLs only from the web-search citations.\nSOURCE FACTS (UNVERIFIED INPUT):\n"
         + json.dumps(facts, ensure_ascii=True, separators=(",", ":"))
     )
     try:
