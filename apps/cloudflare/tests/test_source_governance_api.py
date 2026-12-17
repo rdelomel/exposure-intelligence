@@ -218,31 +218,15 @@ def test_incident_research_purpose_is_explicitly_recorded(worker):
 
 
 def telegram_registration(**overrides):
-    due = (datetime.now(timezone.utc) + timedelta(days=90)).isoformat()
     data = {
         "display_name": "Aussie Breach Watch",
         "channel_name": "Telegram · Aussie Breach Watch",
         "source_url": "https://t.me/AussieBreachWatch",
         "terms_url": "https://telegram.org/tos",
-        "permission_basis": "Channel administrator explicitly authorised the bot to read new public posts and process metadata for incident research.",
-        "retention_policy": "Metadata only; no message bodies, attachments, credentials or personal data retained.",
-        "attribution_template": "{publisher} · {title} · {source_reference}",
-        "reviewer_note": "Verified channel ownership, bot access and the permitted metadata-only scope.",
-        "review_due_at": due,
-        "permission_access": True,
-        "permission_collection": True,
-        "permission_processing": True,
-        "permission_retention": True,
-        "terms_reviewed": True,
-        "privacy_reviewed": True,
-        "provenance_reviewed": True,
-        "retention_reviewed": True,
-        "security_reviewed": True,
-        "jurisdiction_reviewed": True,
+        "review_due_at": (datetime.now(timezone.utc) + timedelta(days=90)).isoformat(),
     }
     data.update(overrides)
     return data
-
 
 def test_telegram_incident_research_source_is_registered_pending_review_and_disabled(worker):
     auth = headers(worker)
@@ -284,7 +268,10 @@ def _approve_ai_assessment_fixture(worker, source_id):
     )
     worker.db.conn.execute(
         """UPDATE source_assessments SET decision='approved',reviewer_reference='account:test-admin',
-           reviewed_at=? WHERE candidate_id IN (SELECT candidate_id FROM source_candidates WHERE source_url=?)""",
+           reviewed_at=?,permission_access=1,permission_collection=1,permission_processing=1,
+           permission_retention=1,terms_reviewed=1,privacy_reviewed=1,provenance_reviewed=1,
+           retention_reviewed=1,security_reviewed=1,jurisdiction_reviewed=1
+           WHERE candidate_id IN (SELECT candidate_id FROM source_candidates WHERE source_url=?)""",
         (now, "https://t.me/AussieBreachWatch"),
     )
 
@@ -311,7 +298,7 @@ def test_telegram_source_activation_is_separate_and_audited(worker):
     ) == 2
 
 
-def test_telegram_source_rejects_missing_permission_review(worker):
+def test_telegram_registration_rejects_legacy_manual_permission_fields(worker):
     auth = headers(worker)
     response = worker.client.post(
         "/internal/v1/source-governance/incident-research-sources",
