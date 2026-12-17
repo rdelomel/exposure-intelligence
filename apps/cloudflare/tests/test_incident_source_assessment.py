@@ -88,6 +88,68 @@ def test_ai_assessment_rejects_persisted_personal_identifiers(worker):
         validate_assessment(json.dumps(assessment), {"https://telegram.org/tos"})
 
 
+def test_ai_generation_uses_public_search_and_persists_bounded_dossier(worker, monkeypatch):
+    import incident_source_assessment as module
+
+    source_id = _register_telegram(worker)
+    worker.env.OPENROUTER_API_KEY = "test-openrouter-api-key-" + ("x" * 40)
+    citation_url = "https://telegram.org/tos"
+    research_payload = {
+        "status": "completed",
+        "output": [
+            {"type": "openrouter:web_search", "status": "completed"},
+            {"type": "message", "status": "completed", "content": [{
+                "type": "output_text",
+                "text": "Public research notes about Telegram terms and the channel identity.",
+                "annotations": [{"type": "url_citation", "url": citation_url, "title": "Telegram Terms"}],
+            }]},
+        ],
+    }
+    assessment_payload = {
+        "model": "openai/gpt-4o-mini",
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json.dumps(_valid_assessment(citation_url))},
+        }],
+    }
+
+    class FakeResponse:
+        status = 200
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        async def json(self):
+            return self.payload
+
+    payloads = [research_payload, assessment_payload]
+    requested = []
+
+    async def fake_fetch(url, **kwargs):
+        requested.append(url)
+        return FakeResponse(payloads.pop(0))
+
+    monkeypatch.setattr(module, "fetch", fake_fetch)
+    result = asyncio.run(module.generate_assessment(source_id))
+
+    assert len(requested) == 2
+    assert result["assessment_status"] == "pending"
+    assert len(result["findings"]) == 12
+    assert result["citations"][0]["url"] == citation_url
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM incident_source_ai_assessments WHERE source_id=?",
+        source_id,
+    ) == 1
+    assert worker.db.scalar(
+        "SELECT permission_status FROM source_registry WHERE source_id=?",
+        source_id,
+    ) == "pending_review"
+    assert worker.db.scalar(
+        "SELECT enabled FROM source_registry WHERE source_id=?",
+        source_id,
+    ) == 0
+
+
 def test_human_approval_records_decision_without_activation(worker):
     from incident_source_assessment import decide_assessment
     source_id = _register_telegram(worker)
