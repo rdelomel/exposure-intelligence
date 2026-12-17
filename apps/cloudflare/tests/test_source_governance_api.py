@@ -262,6 +262,7 @@ def test_telegram_incident_research_source_is_registered_approved_but_disabled(w
     assert source["permission_status"] == "approved"
     assert source["enabled"] == 0
     assert source["permitted_purposes_json"] == '["incident_research"]'
+    assert source["attribution_template"] == "{publisher} · {title} · {source_reference}"
     assert worker.db.scalar("SELECT COUNT(*) FROM source_assessments") == 1
 
 
@@ -304,3 +305,15 @@ def test_telegram_source_rejects_non_channel_or_non_telegram_urls(worker):
     )
     assert response.status_code == 422
     assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
+
+
+def test_telegram_admin_form_has_distinct_terms_url_and_review_checkbox_ids():
+    from pathlib import Path
+
+    admin_html = Path(__file__).parents[1] / "public" / "admin.html"
+    content = admin_html.read_text(encoding="utf-8")
+    assert 'id="tg-terms-url"' in content
+    assert 'id="tg-terms-reviewed"' in content
+    assert 'id="tg-terms"' not in content
+    assert 'terms_url:v("terms-url")' in content
+    assert 'terms_reviewed:c("terms-reviewed")' in content
