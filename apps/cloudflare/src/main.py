@@ -136,6 +136,7 @@ class VerificationCodeRequest(BaseModel):
 
 
 class ExposureReportReauthRequest(BaseModel):
+    model_config = {"extra": "forbid"}
     profile_id: str = Field(min_length=1, max_length=80)
     identifier_id: str = Field(min_length=1, max_length=80)
     identifier_value: str = Field(min_length=1, max_length=320)
