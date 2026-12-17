@@ -369,10 +369,10 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
         """INSERT INTO source_review_events
            (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
             review_notes,reviewed_at,review_due_at)
-           VALUES (?,?, 'approved', ?, ?, ?, ?, ?, ?)"""
+           VALUES (?,?, 'metadata_updated', ?, ?, ?, ?, ?, ?)"""
     ).bind(str(uuid4()), source_id, reviewer_id, payload.permission_basis,
            terms_url, payload.reviewer_note, now, due).run()
-    return {"source_id": source_id, "permission_status": "approved", "enabled": False,
+    return {"source_id": source_id, "permission_status": "pending_review", "enabled": False,
             "permitted_purposes": ["incident_research"], "channel": "public_telegram",
             "note": "Registered for AI source assessment. Human approval and activation are separate; collection remains disabled."}
 
