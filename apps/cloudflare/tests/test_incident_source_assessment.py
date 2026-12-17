@@ -5,8 +5,6 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from incident_source_assessment import decide_assessment, validate_assessment
-
 TOKEN = "source-discovery-test-token-" + ("x" * 40)
 
 
@@ -65,14 +63,16 @@ def _valid_assessment(citation_url):
     }
 
 
-def test_ai_assessment_accepts_only_provider_search_citations():
+def test_ai_assessment_accepts_only_provider_search_citations(worker):
+    from incident_source_assessment import validate_assessment
     url = "https://telegram.org/tos"
     result = validate_assessment(json.dumps(_valid_assessment(url)), {url})
     assert result["recommendation"] == "needs_information"
     assert result["findings"][0]["status"] == "verified"
 
 
-def test_ai_assessment_rejects_model_invented_evidence_urls():
+def test_ai_assessment_rejects_model_invented_evidence_urls(worker):
+    from incident_source_assessment import validate_assessment
     with pytest.raises(ValueError, match="not returned by web search"):
         validate_assessment(
             json.dumps(_valid_assessment("https://example.com/fabricated")),
@@ -80,7 +80,8 @@ def test_ai_assessment_rejects_model_invented_evidence_urls():
         )
 
 
-def test_ai_assessment_rejects_persisted_personal_identifiers():
+def test_ai_assessment_rejects_persisted_personal_identifiers(worker):
+    from incident_source_assessment import validate_assessment
     assessment = _valid_assessment("https://telegram.org/tos")
     assessment["summary"] = "The source owner contact is owner@example.com and collection permission is unclear."
     with pytest.raises(ValueError, match="personal identifier"):
@@ -88,6 +89,7 @@ def test_ai_assessment_rejects_persisted_personal_identifiers():
 
 
 def test_human_approval_records_decision_without_activation(worker):
+    from incident_source_assessment import decide_assessment
     source_id = _register_telegram(worker)
     assessment_id = _seed_assessment(worker, source_id)
     result = asyncio.run(decide_assessment(
@@ -107,6 +109,7 @@ def test_human_approval_records_decision_without_activation(worker):
 
 
 def test_human_rejection_disables_source_and_records_rejection(worker):
+    from incident_source_assessment import decide_assessment
     source_id = _register_telegram(worker)
     assessment_id = _seed_assessment(worker, source_id)
     result = asyncio.run(decide_assessment(
@@ -123,6 +126,7 @@ def test_human_rejection_disables_source_and_records_rejection(worker):
 
 
 def test_ai_assessment_decision_is_single_use(worker):
+    from incident_source_assessment import decide_assessment
     source_id = _register_telegram(worker)
     _seed_assessment(worker, source_id)
     asyncio.run(decide_assessment(
@@ -138,6 +142,7 @@ def test_ai_assessment_decision_is_single_use(worker):
 
 
 def test_ai_decision_requires_a_pending_assessment(worker):
+    from incident_source_assessment import decide_assessment
     source_id = _register_telegram(worker)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(decide_assessment(
@@ -148,6 +153,7 @@ def test_ai_decision_requires_a_pending_assessment(worker):
 
 
 def test_ai_decision_requires_admin_reviewer_identity(worker):
+    from incident_source_assessment import decide_assessment
     source_id = _register_telegram(worker)
     _seed_assessment(worker, source_id)
     with pytest.raises(HTTPException) as exc:
