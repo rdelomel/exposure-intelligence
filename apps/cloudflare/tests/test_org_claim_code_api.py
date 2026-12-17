@@ -66,22 +66,6 @@ def test_claim_code_issue_and_redeem_is_bound_single_use_and_metadata_only(worke
     admin_id = _seed_registration(worker, enabled=True)
     admin_session = _admin_session(admin_id)
     worker.main.app.dependency_overrides[org_claim_code_api.require_admin] = lambda: admin_session
-    issued = worker.client.post(
-        "/v1/admin/org-query/registrations/reg-claim-code-001/claim-codes",
-        json={
-            "identifier_kind": "email",
-            "recipient_identifier": "Alice@Example.Test",
-            "categories": ["contact_information"],
-            "notification_reference": "case-123",
-        },
-    )
-    assert issued.status_code == 200
-    code = issued.json()["code"]
-    stored = worker.db.conn.execute("SELECT * FROM org_claim_codes").fetchone()
-    assert stored is not None
-    assert "alice@example.test" not in json.dumps(dict(stored)).lower()
-    assert code.split(".", 1)[1] not in stored["code_digest"]
-
     now = datetime.now(timezone.utc).isoformat()
     account_id = "customer-account"
     worker.db.conn.execute(
@@ -106,6 +90,22 @@ def test_claim_code_issue_and_redeem_is_bound_single_use_and_metadata_only(worke
             "verified_ownership", now, "email_otp", now, "legacy-v1",
         ),
     )
+    issued = worker.client.post(
+        "/v1/admin/org-query/registrations/reg-claim-code-001/claim-codes",
+        json={
+            "identifier_kind": "email",
+            "recipient_identifier": "Alice@Example.Test",
+            "categories": ["contact_information"],
+            "notification_reference": "case-123",
+        },
+    )
+    assert issued.status_code == 200
+    code = issued.json()["code"]
+    stored = worker.db.conn.execute("SELECT * FROM org_claim_codes").fetchone()
+    assert stored is not None
+    assert "alice@example.test" not in json.dumps(dict(stored)).lower()
+    assert code.split(".", 1)[1] not in stored["code_digest"]
+
     worker.main.app.dependency_overrides[org_claim_code_api.current_session] = (
         lambda: {
             "id": "customer-session",
@@ -130,6 +130,30 @@ def test_claim_code_rejects_unverified_or_wrong_account_identifier(worker):
     import org_claim_code_api
     admin_id = _seed_registration(worker, enabled=True)
     worker.main.app.dependency_overrides[org_claim_code_api.require_admin] = lambda: _admin_session(admin_id)
+    recipient_now = datetime.now(timezone.utc).isoformat()
+    recipient_account = "recipient-account"
+    worker.db.conn.execute(
+        "INSERT INTO accounts(id,email_fingerprint,status,created_at) VALUES (?,?,?,?)",
+        (recipient_account, "f" * 64, "active", recipient_now),
+    )
+    recipient_profile = "recipient-profile"
+    worker.db.conn.execute(
+        "INSERT INTO identity_profiles(id,status,created_at,account_id) VALUES (?,?,?,?)",
+        (recipient_profile, "active", recipient_now, recipient_account),
+    )
+    recipient_fp = org_claim_code_api._identifier_fingerprint(
+        "email", "alice@example.test", "legacy-v1"
+    )
+    worker.db.conn.execute(
+        """INSERT INTO identity_identifiers
+           (id,profile_id,identifier_kind,identifier_fingerprint,ownership_status,
+            association_basis,verified_at,verification_method,created_at,fingerprint_key_version)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (
+            "recipient-verified-email", recipient_profile, "email", recipient_fp, "verified",
+            "verified_ownership", recipient_now, "email_otp", recipient_now, "legacy-v1",
+        ),
+    )
     issued = worker.client.post(
         "/v1/admin/org-query/registrations/reg-claim-code-001/claim-codes",
         json={"identifier_kind": "email", "recipient_identifier": "alice@example.test"},
