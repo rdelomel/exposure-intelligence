@@ -380,8 +380,8 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
 async def activate_incident_research_source(source_id: str, payload: dict,
                                              authorization: str | None = None):
     _auth(authorization)
-    if not re.fullmatch(r"telegram-[a-z0-9_]{5,32}", source_id):
-        raise HTTPException(status_code=422, detail="Invalid Telegram source ID")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,99}", source_id):
+        raise HTTPException(status_code=422, detail="Invalid incident research source ID")
     if not isinstance(payload, dict) or set(payload) != {"reviewer_id", "reviewer_note"}:
         raise HTTPException(status_code=422, detail="Reviewer identity and activation rationale are required")
     reviewer, note = payload["reviewer_id"], payload["reviewer_note"]
@@ -393,6 +393,12 @@ async def activate_incident_research_source(source_id: str, payload: dict,
     source = await db.prepare("SELECT * FROM source_registry WHERE source_id=?").bind(source_id).first()
     if not source:
         raise HTTPException(status_code=404, detail="Incident research source not found")
+    ai_review = await db.prepare(
+        """SELECT assessment_status FROM incident_source_ai_assessments
+           WHERE source_id=? ORDER BY generated_at DESC LIMIT 1"""
+    ).bind(source_id).first()
+    if not ai_review or ai_review["assessment_status"] != "approved":
+        raise HTTPException(status_code=423, detail="A current AI source assessment must be explicitly approved by an administrator before activation")
     try:
         purposes = json.loads(source["permitted_purposes_json"] or "[]")
         due = datetime.fromisoformat(source["review_due_at"].replace("Z", "+00:00"))
