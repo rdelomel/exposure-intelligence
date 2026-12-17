@@ -294,6 +294,16 @@ async def decide_assessment(source_id: str, payload: dict, reviewer_id: str,
             "UPDATE source_registry SET permission_status='approved',enabled=0,updated_at=? WHERE source_id=?"
         ).bind(now, source_id).run()
     await db.prepare(
+        """UPDATE source_candidates SET assessment_status=?,updated_at=?
+           WHERE source_url=? AND assessment_status='pending_review'"""
+    ).bind(decision, now, source["source_url"]).run()
+    await db.prepare(
+        """UPDATE source_assessments SET decision=?,reviewer_reference=?,reviewed_at=?,review_notes=?
+           WHERE candidate_id IN (SELECT candidate_id FROM source_candidates WHERE source_url=?)"""
+    ).bind(decision, reviewer_id, now,
+           "Human decision following AI-generated source assessment; collection remains disabled.",
+           source["source_url"]).run()
+    await db.prepare(
         """INSERT INTO source_review_events
            (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
             review_notes,reviewed_at,review_due_at)
