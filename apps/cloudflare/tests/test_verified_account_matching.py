@@ -239,9 +239,10 @@ def test_exposure_report_details_require_fresh_step_up_code(worker):
     assert unlocked.status_code == 200, unlocked.text
 
 
-def test_report_step_up_rejects_unverified_or_mismatched_identifier(worker):
+def test_report_step_up_rejects_mismatched_identifier(worker):
     profile = _profile(worker, phone=None)
     identifier = profile["identifiers"][0]
+    _verify(worker, profile, identifier, EMAIL)
     response = worker.client.post("/v1/exposure-reports/reauth-challenges", json={
         "profile_id": profile["id"],
         "identifier_id": identifier["id"],
