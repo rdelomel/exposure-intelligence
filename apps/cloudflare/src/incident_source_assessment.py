@@ -280,11 +280,14 @@ async def decide_assessment(source_id: str, payload: dict, reviewer_id: str,
         raise HTTPException(status_code=404, detail="Incident research source not found")
     now = _now()
     decision = payload["decision"]
-    await db.prepare(
+    claimed = await db.prepare(
         """UPDATE incident_source_ai_assessments
            SET assessment_status=?,reviewed_by=?,reviewed_at=?
-           WHERE assessment_id=? AND assessment_status='pending'"""
-    ).bind(decision, reviewer_id, now, row["assessment_id"]).run()
+           WHERE assessment_id=? AND assessment_status='pending'
+           RETURNING assessment_id"""
+    ).bind(decision, reviewer_id, now, row["assessment_id"]).first()
+    if not claimed:
+        raise HTTPException(status_code=409, detail="Latest AI assessment has already been reviewed")
     if decision == "rejected":
         await db.prepare(
             "UPDATE source_registry SET permission_status='rejected',enabled=0,last_reviewed_at=?,updated_at=? WHERE source_id=?"
