@@ -80,6 +80,13 @@ def test_ai_assessment_rejects_model_invented_evidence_urls():
         )
 
 
+def test_ai_assessment_rejects_persisted_personal_identifiers():
+    assessment = _valid_assessment("https://telegram.org/tos")
+    assessment["summary"] = "The source owner contact is owner@example.com and collection permission is unclear."
+    with pytest.raises(ValueError, match="personal identifier"):
+        validate_assessment(json.dumps(assessment), {"https://telegram.org/tos"})
+
+
 def test_human_approval_records_decision_without_activation(worker):
     source_id = _register_telegram(worker)
     assessment_id = _seed_assessment(worker, source_id)
