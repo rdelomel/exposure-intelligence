@@ -346,6 +346,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
             report["claim_actions"] = interpret_claims([report])["actions"]
             reports.append(report)
     reports.sort(key=lambda item: item["last_observed_at"] or "", reverse=True)
+    await _reconcile_customer_fix_list(session["account_id"], reports[:200])
     return {
         "reports": reports[:200],
         "count": min(len(reports), 200),
