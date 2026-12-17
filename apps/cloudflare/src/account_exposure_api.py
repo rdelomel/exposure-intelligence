@@ -303,7 +303,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
             incident_date = item["claimed_incident_date"]
             joined_before = service["joined_before"]
             report = {
-                "service": service["service_name"],
+                "report_id": key,\n                "service": service["service_name"],
                 "service_domain": service["service_domain"],
                 "account_relationship": "customer_declared",
                 "joined_before": joined_before,
@@ -355,3 +355,120 @@ async def list_exposure_reports(session=Depends(_current_session)):
             "Neither a domain match nor corroboration proves an individual record was included."
         ),
     }
+
+
+class FixListStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    status: str = Field(pattern="^(open|completed)$")
+
+
+async def _reconcile_customer_fix_list(account_id: str, reports: list[dict]) -> None:
+    """Persist current claim actions while retaining customer completion state."""
+    now = _now_iso()
+    expires = (_now() + timedelta(days=90)).isoformat()
+    db = worker_env.DB
+    await db.prepare(
+        "DELETE FROM customer_fix_list_items WHERE account_id=? AND expires_at<=?"
+    ).bind(account_id, now).run()
+    active_keys = set()
+    for report in reports:
+        report_id = str(report.get("report_id") or "")
+        if not report_id:
+            continue
+        for action in report.get("claim_actions", []):
+            action_id = action.get("id")
+            if not isinstance(action_id, str) or not action_id.startswith("claim_"):
+                continue
+            active_keys.add((report_id, action_id))
+            item_id = _keyed(
+                str(getattr(worker_env, "IDENTIFIER_HMAC_KEY", "")),
+                "customer-fix-list:v1",
+                account_id + ":" + report_id + ":" + action_id,
+            )
+            await db.prepare(
+                """INSERT INTO customer_fix_list_items
+                   (item_id,account_id,report_id,action_id,evidence_tier,title,why,
+                    steps_json,status,first_seen_at,updated_at,completed_at,expires_at)
+                   VALUES (?,?,?,?,?,?,?,?,'open',?,?,NULL,?)
+                   ON CONFLICT(account_id,report_id,action_id) DO UPDATE SET
+                     evidence_tier=excluded.evidence_tier,
+                     title=excluded.title, why=excluded.why,
+                     steps_json=excluded.steps_json, updated_at=excluded.updated_at,
+                     status=CASE WHEN customer_fix_list_items.status='superseded'
+                                 THEN 'open' ELSE customer_fix_list_items.status END"""
+            ).bind(
+                item_id, account_id, report_id, action_id,
+                report.get("evidence_tier", "T1"), str(action.get("title", "Review action"))[:180],
+                str(action.get("why", ""))[:1200],
+                json.dumps(action.get("steps", [])[:10], separators=(",", ":")),
+                now, now, expires,
+            ).run()
+    existing = (await db.prepare(
+        "SELECT item_id,report_id,action_id FROM customer_fix_list_items WHERE account_id=? AND status='open'"
+    ).bind(account_id).all()).results
+    for item in existing:
+        if (item["report_id"], item["action_id"]) not in active_keys:
+            await db.prepare(
+                "UPDATE customer_fix_list_items SET status='superseded',updated_at=? WHERE item_id=? AND account_id=? AND status='open'"
+            ).bind(now, item["item_id"], account_id).run()
+
+
+@router.get("/v1/fix-list")
+async def get_customer_fix_list(session=Depends(_current_session)):
+    # Reuse the report endpoint's fresh-step-up gate and reconcile against current claims.
+    report_data = await list_exposure_reports(session)
+    now = _now_iso()
+    rows = (await worker_env.DB.prepare(
+        """SELECT item_id,report_id,action_id,evidence_tier,title,why,steps_json,
+                  status,first_seen_at,updated_at,completed_at,expires_at
+           FROM customer_fix_list_items
+           WHERE account_id=? AND expires_at>? AND status!='superseded'
+           ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, first_seen_at DESC
+           LIMIT 300"""
+    ).bind(session["account_id"], now).all()).results
+    items = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["steps"] = json.loads(item.pop("steps_json"))
+        except (TypeError, ValueError):
+            item["steps"] = []
+            item.pop("steps_json", None)
+        items.append(item)
+    open_count = sum(item["status"] == "open" for item in items)
+    completed_count = sum(item["status"] == "completed" for item in items)
+    return {
+        "items": items, "count": len(items), "open_count": open_count,
+        "completed_count": completed_count,
+        "progress_percent": round(completed_count * 100 / len(items)) if items else 0,
+        "retention_days": 90,
+        "coverage_note": "This checklist reflects currently matched public incident claims and suggested actions. It is not a complete inventory of incidents or proof that an individual record was included.",
+    }
+
+
+@router.post("/v1/fix-list/{item_id}/status")
+async def update_customer_fix_list_status(
+    item_id: str, payload: FixListStatusRequest, request: Request,
+    session=Depends(_current_session),
+):
+    _same_origin(request)
+    # Completion changes are account-private and require the same fresh verification as report details.
+    await list_exposure_reports(session)
+    row = await worker_env.DB.prepare(
+        "SELECT item_id,status FROM customer_fix_list_items WHERE item_id=? AND account_id=? AND expires_at>?"
+    ).bind(item_id, session["account_id"], _now_iso()).first()
+    if not row or row["status"] == "superseded":
+        raise HTTPException(status_code=404, detail="Fix-list item not found")
+    now = _now_iso()
+    completed_at = now if payload.status == "completed" else None
+    await worker_env.DB.prepare(
+        """UPDATE customer_fix_list_items SET status=?,completed_at=?,updated_at=?
+           WHERE item_id=? AND account_id=?"""
+    ).bind(payload.status, completed_at, now, item_id, session["account_id"]).run()
+    await worker_env.DB.prepare(
+        """INSERT INTO audit_events
+           (id,event_type,account_id,object_type,object_id,detail,created_at)
+           VALUES (?,?,?,?,?,?,?)"""
+    ).bind(str(uuid4()), "customer_fix_list_status_changed", session["account_id"],
+           "customer_fix_list_item", item_id, payload.status, now).run()
+    return {"item_id": item_id, "status": payload.status, "completed_at": completed_at}
