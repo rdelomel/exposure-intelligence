@@ -187,7 +187,7 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
             """INSERT INTO source_review_events
                (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
                 review_notes,reviewed_at,review_due_at)
-               VALUES (?,?, 'metadata_updated', ?, ?, ?, ?, ?, ?)"""
+               VALUES (?,?, 'approved', ?, ?, ?, ?, ?, ?)"""
         ).bind(
             str(uuid4()), source_id, payload.reviewer_id, payload.permission_basis,
             terms_url, payload.reviewer_note, now, due,
