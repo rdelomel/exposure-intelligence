@@ -6,12 +6,11 @@ import json
 import re
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import HTTPException
 from workers import env as worker_env, fetch
 
 from source_discovery_api import _auth, _safe_public_https_url, _extract_responses_text, _extract_chat_completion_text
 
-router = APIRouter(prefix="/internal/v1/incident-source-assessment")
 TOPICS = {
     "source_identity", "operator_control", "public_access", "platform_terms",
     "collection_permission", "processing_permission", "data_categories",
