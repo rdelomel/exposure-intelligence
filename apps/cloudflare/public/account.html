@@ -93,7 +93,8 @@ async function refresh(){
  const me=await api("/v1/auth/session");
  $("session").textContent="Signed in";
  $("login-card").classList.add("hidden");$("dashboard").classList.remove("hidden");
- await Promise.all([loadProfiles(),loadServices(),loadReports()]);\n await loadFixList();
+ await Promise.all([loadProfiles(),loadServices(),loadReports()]);
+ await loadFixList();
  return me;
 }
 $("login-form").addEventListener("submit",async e=>{e.preventDefault();msg($("login-message"),"Sending code…");try{const d=await api("/v1/auth/login-challenges",{method:"POST",body:JSON.stringify({email:$("login-email").value.trim()})});loginChallenge=d.challenge_id;$("login-code-panel").classList.remove("hidden");if(d.development_code)$("login-code").value=d.development_code;msg($("login-message"),d.development_code?"Development code ready.":"If this address can receive a code, one has been sent.");}catch(err){msg($("login-message"),err.message,"error")}});
