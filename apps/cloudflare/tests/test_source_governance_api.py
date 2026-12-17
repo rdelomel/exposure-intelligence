@@ -81,7 +81,7 @@ def test_source_assessment_approves_but_does_not_activate_candidate(worker):
     source = worker.db.conn.execute(
         "SELECT * FROM source_registry WHERE source_id=?", (result["source_id"],)
     ).fetchone()
-    assert source["permission_status"] == "pending_review"
+    assert source["permission_status"] == "approved"
     assert source["channel_name"] == "Example Publisher · Breach disclosures"
     assert worker.db.scalar("SELECT channel_name FROM source_discovery_candidates WHERE candidate_id=?", candidate_id) == "Example Publisher · Breach disclosures"
     assert source["enabled"] == 0
@@ -264,8 +264,8 @@ def _approve_ai_assessment_fixture(worker, source_id):
          "[]", "[]", "[]", "[]", "[]", "account:test-admin", now),
     )
     worker.db.conn.execute(
-        "UPDATE source_registry SET permission_status='approved' WHERE source_id=?",
-        (source_id,),
+        "UPDATE source_registry SET permission_status='approved',last_reviewed_at=? WHERE source_id=?",
+        (now, source_id),
     )
     worker.db.conn.execute(
         """UPDATE source_assessments SET decision='approved',reviewer_reference='account:test-admin',
