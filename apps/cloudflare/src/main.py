@@ -1142,20 +1142,15 @@ async def admin_activate_incident_research_source(source_id: str, payload: dict,
 async def admin_generate_incident_source_assessment(source_id: str, request: Request,
         session=Depends(require_admin)):
     require_same_origin(request)
-    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
-    return await incident_source_assessment_module.generate_assessment(
-        source_id, authorization="Bearer " + token
-    )
+    return await incident_source_assessment_module.generate_assessment(source_id)
 
 
 @app.post("/v1/admin/incident-research-sources/{source_id}/ai-decision")
 async def admin_decide_incident_source_assessment(source_id: str, payload: dict,
         request: Request, session=Depends(require_admin)):
     require_same_origin(request)
-    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
     return await incident_source_assessment_module.decide_assessment(
-        source_id, payload, reviewer_id="account:" + session["account_id"],
-        authorization="Bearer " + token
+        source_id, payload, reviewer_id="account:" + session["account_id"]
     )
 
 
