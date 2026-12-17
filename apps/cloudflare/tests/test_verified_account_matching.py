@@ -3,6 +3,16 @@ from test_auth import login
 EMAIL = "alice@example.test"
 PHONE = "+61400000000"
 
+
+def _all_json_keys(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield key
+            yield from _all_json_keys(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _all_json_keys(child)
+
 def _profile(worker, email=EMAIL, phone=PHONE):
     login(worker, email)
     identifiers = [{"kind": "email", "value": email}]
@@ -186,6 +196,12 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
                for item in response.json()["interpretation"]["risks"])
     assert all(item["id"].startswith("claim_")
                for item in response.json()["interpretation"]["actions"])
+    assert "confidence" not in set(_all_json_keys(response.json()))
+    assert all(item["id"].startswith("claim_") for item in report["claim_actions"])
+    password_steps = [step for action in report["claim_actions"] for step in action["steps"]
+                      if "change your password" in step.lower()]
+    assert all(step.startswith("If the organisation confirms customer credentials were affected:")
+               for step in password_steps)
 
 def test_existing_brevo_setting_selects_channel_specific_email_and_sms(worker):
     worker.env.ENVIRONMENT = "production"
