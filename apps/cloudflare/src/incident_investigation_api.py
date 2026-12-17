@@ -17,7 +17,8 @@ from uuid import uuid4
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
-from source_registry_governance import SourceNotApproved, require_approved_source\nfrom incident_source_runtime_controls import claim_source, record_source_result
+from source_registry_governance import SourceNotApproved, require_approved_source
+from incident_source_runtime_controls import claim_source, record_source_result
 
 router = APIRouter(prefix="/internal/v1/incident-investigations")
 TOKEN_NAME = "EI_INCIDENT_RESEARCH_TOKEN"
