@@ -35,12 +35,12 @@ Tell Australians something genuinely useful about their possible exposure: which
 | Tier | Basis | Allowed wording |
 |---|---|---|
 | T1 | Account declared + an approved public incident claim associated with the service domain | "You declared an account with X. Public sources contain an incident claim associated with X. Your individual record is not confirmed." |
-| T2 | T1 + one or more broad claimed data categories | "The public claim names [broad category/categories]. We can't confirm your record was included." |
+| T2 | T1 + one or more broad claimed data categories, including organisation-only categories | "The public claim names [broad category/categories]. We can't confirm your record was included." |
 | T3 | An organisation or authorised supplier reports inclusion via a C mode | "X reports that your record was included." (or "X says you are not in its affected list", never "you are safe") |
 
 A signed response proves which organisation made the statement, not that the statement is correct; wording attributes it to the organisation.
 
-Evidence tier is separate from risk severity. T1/T2 are "possible exposure": claim-specific actions only, with a hard maximum severity of `medium` and action priority no higher than 2 (priority 3 is lower). T3 makes a high or critical assessment *eligible*; the actual severity still depends on explicitly attributed categories, incident age and remediation already done. Existing `risk_interpretation` remains unchanged and is not called for T1/T2 public claims.
+Evidence tier is separate from risk severity. T1/T2 are "possible exposure": claim-specific actions only, with a hard maximum severity of `medium` and action priority no higher than 2 (priority 3 is lower). T2 is a statement about what the public claim names, not a promise of customer remediation: a claim containing only organisation-side categories is still T2 but produces no customer action. T3 makes a high or critical assessment *eligible*; the actual severity still depends on explicitly attributed categories, incident age and remediation already done. Existing `risk_interpretation` remains unchanged and is not called for T1/T2 public claims.
 
 ## Supplier modes (layer C)
 Each source declares one mode. Default is `claims_only`.
@@ -115,11 +115,23 @@ Cloudflare Python Worker, FastAPI, D1; synthetic data only; no raw identifiers i
 
 The matcher must preserve `DATA_CATEGORIES` from `exposure_claim_pipeline` as a separate vocabulary. `normalise_data_classes` belongs to the specific personal-data investigation vocabulary; the two vocabularies must not be bridged by inference. Broad categories never imply specific classes (for example, `contact_information` does not imply email, and `authentication_data_claimed` does not imply passwords).
 
-Claim confidence is reviewer-assessed source-claim confidence, not person-to-record match confidence. It must be named `claim_confidence`, never passed as `confidence` to `risk_interpretation`, and never presented as a confirmed personal match.
+Claim confidence is reviewer-assessed source-claim confidence, not person-to-record match confidence. For multiple approved source rows, `claim_confidence` is the highest reviewer score (0–100); band it `low` (0–54), `medium` (55–79), or `high` (80–100). It must be named `claim_confidence`, never passed as `confidence` to `risk_interpretation`, and never presented as a confirmed personal match. The public-claim interpreter emits no `confidence` key.
 
-Corroboration is separate from T1/T2 and has exactly these labels: `single_source`, `multiple_sources`, `independent_publishers`. Add `source_registry.independence_group`; existing sources are backfilled to their own `source_id`, and new sources default in application logic to their own ID. Multiple source IDs in one independence group are `multiple_sources`, not independent. `independent_publishers` requires at least two distinct groups. Until groups are reviewed and populated, do not label sources independent.
+Corroboration is separate from T1/T2 and has exactly these labels: `single_source`, `multiple_sources`, `independent_publishers`. Add nullable `source_registry.independence_group`, `independence_reviewed_at` and `independence_reviewed_by`. Backfill `independence_group=source_id` as provisional only; it does not imply review. Read paths use `COALESCE(independence_group, source_id)`; source-registration INSERTs must not set an application default. Multiple IDs in one effective group, or multiple groups where any contributor is unreviewed, are at most `multiple_sources`. `independent_publishers` requires at least two distinct effective groups and every contributing source row reviewed. A group change clears review markers. Add admin-only audited `PATCH /internal/v1/source-registry/{source_id}/independence` to set group and review markers; audit old/new group, reviewer and time. This route does not enable sources or change collection permissions.
 
-A low claim-confidence band permits only a read-the-organisation's-notice action. Organisation-only categories (`business_information`, `source_code_claimed`, `intellectual_property_claimed`, `internal_documents_claimed`) are informational and create no customer remediation actions. `authentication_data_claimed` action wording must be conditional on the organisation confirming customer credentials were affected; it must not assert that passwords were exposed.
+A low claim-confidence band permits only a read-the-organisation's-notice action. Organisation-only categories (`business_information`, `source_code_claimed`, `intellectual_property_claimed`, `internal_documents_claimed`) are informational and create no customer remediation actions. `claim_interpretation.interpret_claims(reports, today=None)` returns `{version, kind: "public_claim_interpretation", overall, risks, actions, match_basis, individual_record_inclusion, claim_confidence, claim_confidence_band}`; overall is `none|low|medium`; risk IDs start `possible_`; action IDs start `claim_` and priority is only 2 or 3. Risks carry severity, claim_category, title and why. Actions carry title, why, steps, links and triggered_by. Set `match_basis="customer_declared_service_domain"` and `individual_record_inclusion="not_confirmed"`; never emit a `confidence` key or an `accounts` list.
 
-Left to the builder
-API shapes, table schemas beyond the explicit source independence field, signing scheme details, consent UI, and how the matcher consumes declared accounts.
+| Broad category | Possible risk / severity | Customer action rule |
+|---|---|---|
+| `authentication_data_claimed` | `possible_authentication_data` / medium | Read the organisation's notice; enable MFA/passkey; password action only conditionally. |
+| `financial_information_claimed` | `possible_financial_information` / medium | Monitor statements; contact bank if card details were used. |
+| `contact_information` | `possible_contact_information` / low | Expect targeted scams; verify requests before acting. |
+| `personal_information_claimed` | `possible_personal_information` / low | Read notice; contact IDCARE only if identity documents are confirmed. |
+| `business_information`, `source_code_claimed`, `intellectual_property_claimed`, `internal_documents_claimed` | informational / none | No customer actions. |
+| `unknown` | `possible_unknown_claim` / low | Read the organisation's official notice. |
+
+For authentication data, the password step must begin exactly: **"If the organisation confirms customer credentials were affected: change your password on that service and anywhere you reused it."** No other claim action step may imply a customer's password was exposed. Low claim-confidence permits only the notice action.
+
+The independence-review route is admin-only, audited, same-origin and cannot activate a source: `PATCH /internal/v1/source-registry/{source_id}/independence`. Explicit reviewer confirmation sets both review markers; changing a group clears them.
+
+Still left to the builder: signing scheme details, consent UI, and how the matcher consumes declared accounts.
