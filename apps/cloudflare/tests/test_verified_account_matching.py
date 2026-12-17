@@ -154,11 +154,24 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
                        'minimal','{display_name}','2026-12-17','2099-12-31','2026-12-17','2026-12-17')""",
             (source_id, display_name))
 
+    worker.db.conn.execute(
+        """INSERT INTO source_registry
+           (source_id,display_name,source_type,description,permission_status,enabled,
+            supported_identifier_kinds_json,permitted_purposes_json,collection_method,
+            permission_basis,terms_url,retention_policy,attribution_template,
+            last_reviewed_at,review_due_at,created_at,updated_at)
+           VALUES ('unapproved-source','Unapproved Publisher','public','Test source','pending',1,
+                   '[]','["exposure_claim_monitoring"]','metadata feed','test fixture permission',
+                   'https://example.test/terms','minimal','{display_name}',
+                   '2026-12-17','2099-12-31','2026-12-17','2026-12-17')"""
+    )
+
     correlation = hashlib.sha256(b"one public incident cluster").hexdigest()
     claims = [
         ("public-source-a", "ref-a", ["contact_information", "personal_information_claimed"]),
         ("public-source-a", "ref-a-repeat", ["contact_information"]),
         ("public-source-b", "ref-b", ["contact_information"]),
+        ("unapproved-source", "ref-unapproved", ["authentication_data_claimed"]),
     ]
     for index, (source_id, reference, categories) in enumerate(claims):
         claim_id = hashlib.sha256(f"claim-{index}".encode()).hexdigest()
@@ -190,6 +203,8 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
     assert report["evidence_tier"] == "T2"
     assert report["claim_confidence"] == 65
     assert report["claim_confidence_band"] == "moderate"
+    assert "authentication_data_claimed" not in report["data_categories"]
+    assert {source["source_id"] for source in report["sources"]} == {"public-source-a", "public-source-b"}
     assert report["customer_message"].find("incident claim") >= 0
     assert "incident report" not in report["customer_message"].lower()
     assert any(item["id"] == "possible_contact_information"
