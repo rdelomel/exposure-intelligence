@@ -1068,6 +1068,16 @@ async def admin_assess_discovery_candidate(candidate_id: str,
     )
 
 
+@app.post("/v1/admin/sources/{source_id}/independence")
+async def admin_review_source_independence(
+        source_id: str, payload: source_governance_module.SourceIndependenceReview,
+        request: Request, session=Depends(require_admin)):
+    require_same_origin(request)
+    return await source_governance_module.review_source_independence(
+        source_id, payload, reviewer_id="account:" + session["account_id"]
+    )
+
+
 @app.post("/v1/admin/sources/{source_id}/activate")
 async def admin_activate_source(source_id: str, payload: dict, request: Request,
                                 session=Depends(require_admin)):
