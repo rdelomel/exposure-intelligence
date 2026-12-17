@@ -55,6 +55,10 @@ OWNERSHIP_CHALLENGES_PER_HOUR = 3
 OWNERSHIP_CHALLENGES_PER_ACCOUNT_HOUR = 20
 IDENTIFIER_OWNERSHIP_CHALLENGES_PER_HOUR = 3
 IDENTIFIER_INVESTIGATIONS_PER_HOUR = 10
+REPORT_REAUTH_PER_IDENTIFIER_HOUR = 3
+REPORT_REAUTH_PER_ACCOUNT_HOUR = 10
+REPORT_REAUTH_PER_IP_HOUR = 20
+REPORT_REAUTH_VALIDITY = timedelta(minutes=5)
 INVESTIGATIONS_PER_ACCOUNT_HOUR = 20
 INVESTIGATIONS_PER_IP_HOUR = 40
 PROFILES_PER_ACCOUNT_HOUR = 20
@@ -129,6 +133,12 @@ class VerificationChallengeRequest(BaseModel):
 
 class VerificationCodeRequest(BaseModel):
     code: str = Field(pattern="^[0-9]{6}$")
+
+
+class ExposureReportReauthRequest(BaseModel):
+    profile_id: str = Field(min_length=1, max_length=80)
+    identifier_id: str = Field(min_length=1, max_length=80)
+    identifier_value: str = Field(min_length=1, max_length=320)
 
 
 class LoginChallengeRequest(BaseModel):
@@ -794,10 +804,10 @@ async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest,
         db.prepare("UPDATE accounts SET last_login_at = ? WHERE id = ?").bind(now.isoformat(), account["id"]),
         db.prepare(
             """INSERT INTO sessions (id, account_id, token_digest, created_at, last_seen_at,
-                                     idle_expires_at, absolute_expires_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)"""
+                                     idle_expires_at, absolute_expires_at, reauthenticated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
         ).bind(str(uuid4()), account["id"], session_digest(secret, token), now.isoformat(),
-               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat()),
+               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat(), now.isoformat()),
     ])
     await audit(db, "login_success", account_id=account["id"], object_type="session", detail="passwordless")
     response = JSONResponse({"status": "authenticated", "account_id": account["id"],
@@ -807,6 +817,119 @@ async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest,
         path="/", secure=True, httponly=True, samesite="strict",
     )
     return response
+
+
+@app.post("/v1/exposure-reports/reauth-challenges")
+async def create_exposure_report_reauth_challenge(
+    payload: ExposureReportReauthRequest,
+    request: Request,
+    session=Depends(current_session),
+):
+    require_same_origin(request)
+    db = d1()
+    profile = await get_owned_profile(db, payload.profile_id, session["account_id"])
+    identifier = await db.prepare(
+        """SELECT id,identifier_kind,identifier_fingerprint,fingerprint_key_version,ownership_status
+           FROM identity_identifiers WHERE id=? AND profile_id=?"""
+    ).bind(payload.identifier_id, profile["id"]).first()
+    if not identifier or identifier["ownership_status"] != "verified":
+        raise HTTPException(status_code=403, detail="Choose an identifier already verified on your own profile")
+    kind = identifier["identifier_kind"]
+    value = normalise_identifier(kind, payload.identifier_value)
+    candidate = identity_fingerprint(kind, value, identifier["fingerprint_key_version"])
+    if not hmac.compare_digest(candidate, identifier["identifier_fingerprint"]):
+        raise HTTPException(status_code=403, detail="The supplied value does not match your verified identifier")
+
+    secret = _secret()
+    identifier_bucket = _keyed(
+        secret, "exposure-intelligence:ratelimit-identifier:report-reauth:v1",
+        f"{kind}:{fingerprint(kind, value, secret)}",
+    )
+    account_bucket = _keyed(
+        secret, "exposure-intelligence:ratelimit-account:report-reauth:v1",
+        session["account_id"],
+    )
+    client_ip = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "unknown")
+    ip_bucket = _keyed(secret, "exposure-intelligence:ratelimit-ip:report-reauth:v1", client_ip)
+    if not await consume_rate_limit(db, identifier_bucket, REPORT_REAUTH_PER_IDENTIFIER_HOUR):
+        raise HTTPException(status_code=429, detail="Fresh verification limit reached for this identifier")
+    if not await consume_rate_limit(db, account_bucket, REPORT_REAUTH_PER_ACCOUNT_HOUR):
+        raise HTTPException(status_code=429, detail="Fresh verification limit reached for this account")
+    if not await consume_rate_limit(db, ip_bucket, REPORT_REAUTH_PER_IP_HOUR):
+        raise HTTPException(status_code=429, detail="Fresh verification limit reached for this connection")
+
+    provider = get_delivery_provider()
+    if not provider.can_deliver(kind, value):
+        raise HTTPException(status_code=503, detail="A verification delivery provider is not configured for this channel")
+    challenge_id = str(uuid4())
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    code_digest = _keyed(secret, "exposure-intelligence:report-reauth-code:v1", f"{challenge_id}:{code}")
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(minutes=10)
+    await db.prepare(
+        """INSERT INTO exposure_report_reauth_challenges
+           (id,account_id,session_id,identifier_id,code_digest,attempts,expires_at,created_at)
+           VALUES (?,?,?,?,?,0,?,?)"""
+    ).bind(challenge_id, session["account_id"], session["session_id"], identifier["id"],
+           code_digest, expires.isoformat(), now.isoformat()).run()
+    try:
+        delivery = await provider.send_code(kind, value, code, "exposure_report_reauthentication")
+    except HTTPException:
+        await db.prepare(
+            "UPDATE exposure_report_reauth_challenges SET consumed_at=? WHERE id=?"
+        ).bind(now.isoformat(), challenge_id).run()
+        raise
+    await audit(db, "exposure_report_reauth_challenge_created",
+                account_id=session["account_id"], object_type="session",
+                object_id=session["session_id"], detail=kind)
+    return {
+        "challenge_id": challenge_id,
+        "channel": kind,
+        "expires_at": expires.isoformat(),
+        "delivery": delivery,
+        "development_code": code if dev_codes_allowed() else None,
+    }
+
+
+@app.post("/v1/exposure-reports/reauth-challenges/{challenge_id}/verify")
+async def verify_exposure_report_reauth_challenge(
+    challenge_id: str,
+    payload: VerificationCodeRequest,
+    request: Request,
+    session=Depends(current_session),
+):
+    require_same_origin(request)
+    db = d1()
+    now = datetime.now(timezone.utc)
+    challenge = await db.prepare(
+        """SELECT id,code_digest,attempts,expires_at FROM exposure_report_reauth_challenges
+           WHERE id=? AND account_id=? AND session_id=? AND consumed_at IS NULL"""
+    ).bind(challenge_id, session["account_id"], session["session_id"]).first()
+    if not challenge:
+        raise HTTPException(status_code=404, detail="Verification challenge not found or already used")
+    if datetime.fromisoformat(challenge["expires_at"]) <= now:
+        raise HTTPException(status_code=410, detail="Verification challenge expired")
+    if int(challenge["attempts"]) >= 5:
+        raise HTTPException(status_code=429, detail="Too many incorrect verification attempts")
+    expected = _keyed(_secret(), "exposure-intelligence:report-reauth-code:v1",
+                      f"{challenge_id}:{payload.code}")
+    if not hmac.compare_digest(expected, challenge["code_digest"]):
+        await db.prepare(
+            "UPDATE exposure_report_reauth_challenges SET attempts=attempts+1 WHERE id=?"
+        ).bind(challenge_id).run()
+        raise HTTPException(status_code=400, detail="Verification code is incorrect")
+    now_s = now.isoformat()
+    await db.batch([
+        db.prepare(
+            "UPDATE exposure_report_reauth_challenges SET consumed_at=? WHERE id=? AND consumed_at IS NULL"
+        ).bind(now_s, challenge_id),
+        db.prepare(
+            "UPDATE sessions SET reauthenticated_at=? WHERE id=? AND account_id=? AND revoked_at IS NULL"
+        ).bind(now_s, session["session_id"], session["account_id"]),
+    ])
+    await audit(db, "exposure_report_reauthenticated", account_id=session["account_id"],
+                object_type="session", object_id=session["session_id"], detail="one_time_code")
+    return {"status": "reauthenticated", "valid_for_seconds": int(REPORT_REAUTH_VALIDITY.total_seconds())}
 
 
 @app.get("/v1/auth/session")
@@ -2079,6 +2202,9 @@ async def expire_results(db):
     await db.prepare(
         "DELETE FROM identity_exposure_index WHERE expires_at <= ?"
     ).bind(now_s).run()
+    await db.prepare(
+        "DELETE FROM exposure_report_reauth_challenges WHERE expires_at <= ? OR consumed_at <= ?"
+    ).bind(now_s, (now - timedelta(days=1)).isoformat()).run()
 
     # 2e. Audit events past retention (no identifiers stored; still time-bound).
     await db.prepare(
