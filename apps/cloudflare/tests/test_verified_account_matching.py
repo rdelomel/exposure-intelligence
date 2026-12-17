@@ -640,3 +640,75 @@ def test_two_incidents_for_one_service_keep_distinct_report_and_fix_list_state(w
     assert len(completed_items) == 1
     assert completed_items[0]["report_id"] == first_item["report_id"]
     assert any(item["report_id"] != first_item["report_id"] for item in open_items)
+
+
+
+def test_customer_incident_rechecks_create_immutable_history_and_trend(worker):
+    import json
+
+    _seed_fix_list_claim(worker)
+    profile = _profile(worker, email=EMAIL, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    _step_up(worker, profile, profile["identifiers"][0], EMAIL)
+
+    first = worker.client.post("/v1/exposure-reports/recheck", json={})
+    assert first.status_code == 200, first.text
+    baseline = first.json()
+    assert baseline["report_count"] == 1
+    assert baseline["new_count"] == 0
+    assert baseline["changes"][0]["status"] == "baseline"
+
+    second = worker.client.post("/v1/exposure-reports/recheck", json={})
+    assert second.status_code == 200, second.text
+    assert second.json()["continuing_count"] == 1
+    assert second.json()["new_count"] == 0
+
+    worker.db.conn.execute(
+        "UPDATE exposure_claims SET claim_status='withdrawn' WHERE source_reference='fix-list-ref'"
+    )
+    third = worker.client.post("/v1/exposure-reports/recheck", json={})
+    assert third.status_code == 200, third.text
+    assert third.json()["report_count"] == 0
+    assert third.json()["not_currently_observed_count"] == 1
+    assert third.json()["changes"][0]["status"] == "not_currently_observed"
+    assert "does not establish" in third.json()["changes"][0]["note"]
+
+    history = worker.client.get("/v1/exposure-reports/history")
+    assert history.status_code == 200, history.text
+    data = history.json()
+    assert data["count"] == 3
+    assert [item["report_count"] for item in reversed(data["snapshots"])] == [1, 1, 0]
+    assert [item["continuing_count"] for item in reversed(data["snapshots"])] == [0, 1, 0]
+    assert data["trend"][-1]["not_currently_observed_count"] == 1
+    # The first snapshot remains a record of what was known at that time.
+    oldest = data["snapshots"][-1]
+    assert oldest["reports"][0]["organisation"] == "Example Organisation"
+    assert oldest["changes"][0]["status"] == "baseline"
+    stored = worker.db.conn.execute(
+        "SELECT reports_json FROM customer_incident_snapshots WHERE snapshot_id=?",
+        (baseline["snapshot_id"],),
+    ).fetchone()
+    assert json.loads(stored["reports_json"])[0]["report_id"]
+
+
+def test_customer_incident_history_is_account_scoped(worker):
+    _seed_fix_list_claim(worker)
+    profile = _profile(worker, email=EMAIL, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    _step_up(worker, profile, profile["identifiers"][0], EMAIL)
+    created = worker.client.post("/v1/exposure-reports/recheck", json={})
+    assert created.status_code == 200, created.text
+
+    worker.client.cookies.clear()
+    other = _profile(worker, email="bob@example.test", phone=None)
+    _verify(worker, other, other["identifiers"][0], "bob@example.test")
+    _step_up(worker, other, other["identifiers"][0], "bob@example.test")
+    history = worker.client.get("/v1/exposure-reports/history")
+    assert history.status_code == 200, history.text
+    assert history.json()["snapshots"] == []
+
+
+def test_customer_incident_recheck_requires_fresh_step_up(worker):
+    _seed_fix_list_claim(worker)
+    locked = worker.client.post("/v1/exposure-reports/recheck", json={})
+    assert locked.status_code == 428
