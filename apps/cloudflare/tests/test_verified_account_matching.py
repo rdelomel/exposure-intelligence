@@ -146,9 +146,9 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
 
     correlation = hashlib.sha256(b"one public incident cluster").hexdigest()
     claims = [
-        ("public-source-a", "ref-a", ["email_address", "date_of_birth"]),
-        ("public-source-a", "ref-a-repeat", ["email_address"]),
-        ("public-source-b", "ref-b", ["phone_number"]),
+        ("public-source-a", "ref-a", ["contact_information", "personal_information_claimed"]),
+        ("public-source-a", "ref-a-repeat", ["contact_information"]),
+        ("public-source-b", "ref-b", ["contact_information"]),
     ]
     for index, (source_id, reference, categories) in enumerate(claims):
         claim_id = hashlib.sha256(f"claim-{index}".encode()).hexdigest()
@@ -176,7 +176,16 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
     assert report["multiple_source_ids_observed"] is True
     assert report["individual_record_inclusion"] == "not_confirmed"
     assert report["account_relationship"] == "customer_declared"
-    assert "Protect your email account" in [item["title"] for item in report["remediation"]]
+    assert report["data_categories"] == ["contact_information", "personal_information_claimed"]
+    assert report["evidence_tier"] == "T2"
+    assert report["claim_confidence"] == 65
+    assert report["claim_confidence_band"] == "moderate"
+    assert report["customer_message"].find("incident claim") >= 0
+    assert "incident report" not in report["customer_message"].lower()
+    assert any(item["id"] == "possible_contact_information"
+               for item in response.json()["interpretation"]["risks"])
+    assert all(item["id"].startswith("claim_")
+               for item in response.json()["interpretation"]["actions"])
 
 def test_existing_brevo_setting_selects_channel_specific_email_and_sms(worker):
     worker.env.ENVIRONMENT = "production"
