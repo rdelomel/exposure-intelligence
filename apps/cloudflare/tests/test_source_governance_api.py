@@ -259,7 +259,7 @@ def test_telegram_incident_research_source_is_registered_pending_review_and_disa
         "SELECT * FROM source_registry WHERE source_id=?", (result["source_id"],)
     ).fetchone()
     assert source["source_type"] == "community"
-    assert source["permission_status"] == "approved"
+    assert source["permission_status"] == "pending_review"
     assert source["enabled"] == 0
     assert source["permitted_purposes_json"] == '["incident_research"]'
     assert source["attribution_template"] == "{publisher} · {title} · {source_reference}"
@@ -308,7 +308,7 @@ def test_telegram_source_activation_is_separate_and_audited(worker):
     assert worker.db.scalar(
         "SELECT COUNT(*) FROM source_review_events WHERE source_id=? AND decision='metadata_updated'",
         source_id,
-    ) == 1
+    ) == 2
 
 
 def test_telegram_source_rejects_missing_permission_review(worker):
