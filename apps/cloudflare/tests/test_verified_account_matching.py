@@ -719,5 +719,14 @@ def test_customer_incident_history_is_account_scoped(worker):
 
 def test_customer_incident_recheck_requires_fresh_step_up(worker):
     _seed_fix_list_claim(worker)
+    session = worker.client.get("/v1/auth/session").json()
+    session_id = worker.db.conn.execute(
+        "SELECT id FROM sessions WHERE account_id=? ORDER BY created_at DESC LIMIT 1",
+        (session["account_id"],),
+    ).fetchone()["id"]
+    worker.db.conn.execute(
+        "UPDATE sessions SET reauthenticated_at=? WHERE id=?",
+        ("2000-01-01T00:00:00+00:00", session_id),
+    )
     locked = worker.client.post("/v1/exposure-reports/recheck", json={})
     assert locked.status_code == 428
