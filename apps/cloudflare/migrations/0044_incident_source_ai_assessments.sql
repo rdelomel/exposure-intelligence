@@ -19,5 +19,5 @@ CREATE TABLE incident_source_ai_assessments (
     reviewed_by TEXT,
     reviewed_at TEXT
 );
-CREATE INDEX idx_incident_source_ai_assessments_latest
+CREATE UNIQUE INDEX idx_incident_source_ai_assessments_source
     ON incident_source_ai_assessments(source_id, generated_at DESC);
