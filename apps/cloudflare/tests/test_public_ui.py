@@ -40,7 +40,7 @@ def test_dev_and_privacy_warnings_preserved():
     for phrase in (
         "fictional test fixtures only",
         "no production exposure monitoring is enabled",
-        "raw identifiers are never stored",
+        "raw identifiers not retained",
         "HMAC fingerprints",
         "metadata only",
         "standard checks still use fictional test details",
@@ -79,7 +79,7 @@ def test_footer_and_legal_links_on_all_pages():
 
 def test_legal_pages_plain_english_and_accurate():
     for page in (PRIVACY, TERMS, FAQ):
-        assert "Last updated: 16 December 2026" in page
+        assert "Last updated: 17 December 2026" in page
         assert "/assets/site.css" in page
         assert "fictional" in page.lower()
     for phrase in ("never store the raw", "HMAC fingerprints", "metadata only",
