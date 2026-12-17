@@ -292,13 +292,3 @@ A later secret-detection stage would be a separate design requiring explicit
 source/purpose approval, transient scanning in a trusted worker, immediate
 redaction and strict tests proving that no secret value or snippet reaches
 logs, the control plane, D1 or user-facing reports.
-
-
-## Synthetic identity-index validation
-
-The separate identity ingestion container is documented in
-docs/verified-account-incident-matching.md. It is not a fourth incident crawler.
-It runs only a bundled fictional fixture with network access disabled, emits HMAC-only
-index rows, and can submit those signed rows to the internal synthetic import endpoint.
-The endpoint rejects real mode and raw fields. No supplier dataset, breach dump, or
-personal record can be ingested through this pathway.
