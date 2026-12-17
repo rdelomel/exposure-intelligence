@@ -7,14 +7,15 @@ Not legal advice. Items marked "counsel" need a lawyer before any real dataset i
 - Webz diagnostic now needs a fresh step-up code and an email verified on the caller's own profile; account and identifier rate limits.
 - Verified email/phone profiles (E.164 for AU mobiles), declared services (`/v1/account-services`) and `/v1/exposure-reports` matching declared domains to public claims. Output always says `individual_record_inclusion: not_confirmed`.
 - Synthetic-only HMAC ingestion runner (no network, no filesystem) and a signed synthetic import endpoint; real mode is blocked.
-- Not built: evidence-tier labels, integration with `risk_interpretation`, persistent checklist and progress, one-page scan flow, coverage wording, `org_query`, `org_claim_code`. Remaining gap in tests: no test that a verified email belonging to another account cannot be used through Webz.
-- Deployment: the PR #66 head showed a failing Cloudflare Workers Build check. Resolve before relying on `main` in production.
+- PR #67 adds regression tests proving Webz cannot be used with another account's verified email or an unrelated email; the provider is not called in either case.
+- Not built: evidence-tier labels, claim-specific interpretation, persistent checklist and progress, one-page scan flow, coverage wording, `org_query`, `org_claim_code`.
+- Deployment: PR #66's Cloudflare Workers Build integration check failed independently of the passing application tests. PR #67's application tests pass; the Cloudflare build-pipeline issue still needs its actual Dashboard log and a green build confirmation.
 
 ## Intent
-Tell Australians something genuinely useful about their exposure: which of their accounts were involved in a corroborated incident, what was likely taken, whether their own record is confirmed, and what to do. Not a list of breached companies, and not a copy of HIBP.
+Tell Australians something genuinely useful about their possible exposure: which declared services have a public incident claim, what broad data categories the claim names, whether their own record is confirmed, and what to do. Not a list of breached companies, and not a copy of HIBP.
 
 ## Goals
-- Match a person's verified identifiers and declared accounts against corroborated incidents.
+- Match a person's verified identifiers and declared accounts against approved public incident claims; report corroboration separately from the tier basis.
 - Support several ways of learning "your record was included", so the product does not depend on us holding any affected-person dataset.
 - Build almost all of the product before a single real breach dataset is accepted.
 - Report honestly: never imply individual exposure from an organisation-level incident.
@@ -26,20 +27,20 @@ Tell Australians something genuinely useful about their exposure: which of their
 - Failure even if it "works": a product that says "your data is on the dark web" without a licensed or confirmed basis.
 
 ## Layers
-- **A. Public incident intelligence (claims only).** Existing pollers, reconciliation and review. Output: corroborated incidents (organisation, domain, date, claimed data categories, provenance, corroboration score). Repeats from one publisher count once.
+- **A. Public incident intelligence (claims only).** Existing pollers, reconciliation and review. Output: public incident claims (organisation, domain, date, broad claimed data categories, provenance, reviewer-assessed claim confidence, and a separate corroboration label). Repeats from one publisher count once. A single-source claim remains a claim, not a corroborated incident.
 - **B. Person-to-incident matching.** Verified email and phone, plus accounts the person declares (later: consented inbox scan for sign-up receipts), matched against layer A incidents and layer C results.
 - **C. Record confirmation (supplier modes, below).** The only layer that may say "your record was included".
 
 ## Evidence tiers (what we may say)
 | Tier | Basis | Allowed wording |
 |---|---|---|
-| T1 | Account declared + incident corroborated | "You have an account with X. X reported an incident." |
-| T2 | T1 + claimed categories | "…involving emails and dates of birth. We can't confirm your record was included." |
+| T1 | Account declared + an approved public incident claim associated with the service domain | "You declared an account with X. Public sources contain an incident claim associated with X. Your individual record is not confirmed." |
+| T2 | T1 + one or more broad claimed data categories | "The public claim names [broad category/categories]. We can't confirm your record was included." |
 | T3 | An organisation or authorised supplier reports inclusion via a C mode | "X reports that your record was included." (or "X says you are not in its affected list", never "you are safe") |
 
 A signed response proves which organisation made the statement, not that the statement is correct; wording attributes it to the organisation.
 
-Evidence tier is separate from risk severity. T1/T2 are "possible exposure": soft tasks only. T3 makes a high or critical assessment *eligible*; the actual severity still depends on the categories involved, incident age and remediation already done (`risk_interpretation`).
+Evidence tier is separate from risk severity. T1/T2 are "possible exposure": claim-specific actions only, with a hard maximum severity of `medium` and action priority no higher than 2 (priority 3 is lower). T3 makes a high or critical assessment *eligible*; the actual severity still depends on explicitly attributed categories, incident age and remediation already done. Existing `risk_interpretation` remains unchanged and is not called for T1/T2 public claims.
 
 ## Supplier modes (layer C)
 Each source declares one mode. Default is `claims_only`.
@@ -79,11 +80,11 @@ Transient ingestion of a lawfully supplied dataset: extract identifiers in memor
 - Rate limit per verified identifier and per account, not only per IP. Uniform responses for unknown or unverified identifiers.
 - Suppression list: a person can opt out, and takedown deletes affected tags.
 - Re-verify when an identifier changes. Account has shared-inbox and reassigned-number caveats in the UI copy.
-- Admin routes cannot look up identifiers. The existing `/v1/sources/webz/test` route violates this today (any signed-in account, any email) and must be gated or removed first.
+- Admin routes cannot look up identifiers. `/v1/sources/webz/test` now requires a fresh step-up and an email explicitly verified on the signed-in account's own profile; cross-account and unrelated-email regression tests are in PR #67.
 
 ## What gets built before any real dataset (approved order)
 0. Close out Webz: add the cross-account ownership test, resolve the failing Workers Build, deploy. (Gate is merged; this is verification.)
-1. Evidence tiers and wording on the existing matcher; feed matches into `risk_interpretation` with T1/T2 as "possible"; T3 interface only.
+1. Fix broad-claim category preservation in the existing matcher and align `_remediation` with the broad claim vocabulary. Add a separate `claim_interpretation.interpret_claims` module; do not bridge broad categories into specific personal-data classes or change `risk_interpretation`. T1 is a declared account plus an approved public incident claim; T2 adds broad claimed categories; T3 interface only.
 2. Persistent fix list, checklist and progress; one-page scan flow and honest coverage wording.
 3. `org_query`: OpenAPI contract, signed request/response with replay protection, organisation registration workflow, consent screen, mock organisation server in tests.
 4. `org_claim_code`: issuance, identifier binding, redemption, single-use protection.
@@ -110,5 +111,15 @@ Cloudflare Python Worker, FastAPI, D1; synthetic data only; no raw identifiers i
 2. Ingestion-first (accept datasets, build index): fastest route to T3 but highest legal and security exposure; rejected for now.
 3. Claims-only news aggregator: safe but not useful to individuals; rejected as the end state.
 
-## Left to the builder
-API shapes, table schemas, signing scheme details, consent UI, the exact controlled category vocabulary reuse, how the matcher consumes declared accounts.
+## Claim category taxonomy and interpretation rules
+
+The matcher must preserve `DATA_CATEGORIES` from `exposure_claim_pipeline` as a separate vocabulary. `normalise_data_classes` belongs to the specific personal-data investigation vocabulary; the two vocabularies must not be bridged by inference. Broad categories never imply specific classes (for example, `contact_information` does not imply email, and `authentication_data_claimed` does not imply passwords).
+
+Claim confidence is reviewer-assessed source-claim confidence, not person-to-record match confidence. It must be named `claim_confidence`, never passed as `confidence` to `risk_interpretation`, and never presented as a confirmed personal match.
+
+Corroboration is separate from T1/T2 and has exactly these labels: `single_source`, `multiple_sources`, `independent_publishers`. Add `source_registry.independence_group`; existing sources are backfilled to their own `source_id`, and new sources default in application logic to their own ID. Multiple source IDs in one independence group are `multiple_sources`, not independent. `independent_publishers` requires at least two distinct groups. Until groups are reviewed and populated, do not label sources independent.
+
+A low claim-confidence band permits only a read-the-organisation's-notice action. Organisation-only categories (`business_information`, `source_code_claimed`, `intellectual_property_claimed`, `internal_documents_claimed`) are informational and create no customer remediation actions. `authentication_data_claimed` action wording must be conditional on the organisation confirming customer credentials were affected; it must not assert that passwords were exposed.
+
+Left to the builder
+API shapes, table schemas beyond the explicit source independence field, signing scheme details, consent UI, and how the matcher consumes declared accounts.
