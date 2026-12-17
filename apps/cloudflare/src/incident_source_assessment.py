@@ -153,6 +153,11 @@ async def generate_assessment(source_id: str, authorization: str | None = None) 
         raise HTTPException(status_code=422, detail="Only registered incident-research community sources can be assessed")
     if int(source["enabled"]) == 1:
         raise HTTPException(status_code=409, detail="Suspend collection before generating a new source assessment")
+    existing_assessment = await db.prepare(
+        "SELECT assessment_id FROM incident_source_ai_assessments WHERE source_id=? LIMIT 1"
+    ).bind(source_id).first()
+    if existing_assessment:
+        raise HTTPException(status_code=409, detail="A source assessment already exists; review the current tile")
     if not _safe_public_https_url(source["source_url"]) or not _safe_public_https_url(source["terms_url"]):
         raise HTTPException(status_code=422, detail="Source and terms must be public HTTPS URLs")
 
