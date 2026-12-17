@@ -72,6 +72,14 @@
 </div>
 <div id="reports"><p class="sub">Add a service you use, then refresh your report.</p></div>
 </section>
+
+<section class="card" id="fix-list-section">
+<div class="actions"><h2 style="margin-right:auto">Your fix list</h2><button id="refresh-fix-list" class="secondary">Refresh checklist</button></div>
+<p class="sub">Work through practical actions linked to the public incident claims currently matched to your declared services. Mark each action complete when you have dealt with it; you can reopen it later.</p>
+<div id="fix-list-progress" class="note">Your checklist will appear after your report details are unlocked.</div>
+<div id="fix-list"><p class="sub">Complete fresh verification to view your checklist.</p></div>
+<p class="small">Checklist items are retained for up to 90 days. This is a guide based on currently matched public claims, not a complete inventory of incidents or proof that your individual record was included.</p>
+</section>
 </div>
 </main>
 <script>
@@ -85,7 +93,7 @@ async function refresh(){
  const me=await api("/v1/auth/session");
  $("session").textContent="Signed in";
  $("login-card").classList.add("hidden");$("dashboard").classList.remove("hidden");
- await Promise.all([loadProfiles(),loadServices(),loadReports()]);
+ await Promise.all([loadProfiles(),loadServices(),loadReports()]);\n await loadFixList();
  return me;
 }
 $("login-form").addEventListener("submit",async e=>{e.preventDefault();msg($("login-message"),"Sending code…");try{const d=await api("/v1/auth/login-challenges",{method:"POST",body:JSON.stringify({email:$("login-email").value.trim()})});loginChallenge=d.challenge_id;$("login-code-panel").classList.remove("hidden");if(d.development_code)$("login-code").value=d.development_code;msg($("login-message"),d.development_code?"Development code ready.":"If this address can receive a code, one has been sent.");}catch(err){msg($("login-message"),err.message,"error")}});
@@ -100,10 +108,32 @@ async function loadProfiles(){
 $("profile-form").addEventListener("submit",async e=>{e.preventDefault();const email=$("profile-email").value.trim();const phone=$("profile-phone").value.trim();const identifiers=[{kind:"email",value:email}];if(phone)identifiers.push({kind:"phone",value:phone});$("create-profile").disabled=true;try{await api("/v1/identity-profiles",{method:"POST",body:JSON.stringify({identifiers})});$("profile-email").value="";$("profile-phone").value="";await loadProfiles();msg($("login-message"),"Profile created. Re-enter each identifier below to request its one-time verification code.","success")}catch(err){msg($("login-message"),err.message,"error")}finally{$("create-profile").disabled=false}});
 async function loadServices(){const d=await api("/v1/account-services");const host=$("services");host.replaceChildren();if(!d.services.length){host.append(node("p","No services added yet.","sub"));return}for(const s of d.services){const row=node("div",undefined,"row service-row");const info=node("div");info.append(node("strong",s.service_name),node("div",s.service_domain+" · "+(s.joined_before||"account date not supplied"),"small"));const remove=node("button","Remove","secondary");remove.addEventListener("click",async()=>{try{await api("/v1/account-services/"+s.service_id,{method:"DELETE"});await loadServices();await loadReports()}catch(err){msg($("login-message"),err.message,"error")}});row.append(info,remove);host.append(row)}}
 $("service-form").addEventListener("submit",async e=>{e.preventDefault();try{await api("/v1/account-services",{method:"POST",body:JSON.stringify({service_name:$("service-name").value,service_domain:$("service-domain").value,joined_before:$("joined-before").value||null})});$("service-name").value="";$("service-domain").value="";$("joined-before").value="";await loadServices();await loadReports()}catch(err){msg($("login-message"),err.message,"error")}});
+
+async function loadFixList(){
+ const host=$("fix-list");const progress=$("fix-list-progress");host.replaceChildren();
+ let d;
+ try{d=await api("/v1/fix-list");}
+ catch(err){progress.textContent=err.status===428?"Fresh verification is required before viewing or updating your fix list.":err.message;host.append(node("p","Unlock your report details to view the checklist.","sub"));return}
+ progress.textContent=d.completed_count+" of "+d.count+" actions completed · "+d.open_count+" remaining · "+d.progress_percent+"% complete";
+ if(!d.items.length){host.append(node("p","No current remediation actions. Add services and refresh your incident matches to check again.","sub"));return}
+ for(const item of d.items){
+  const card=node("article",undefined,"row");const heading=node("h3",item.title);card.append(heading);
+  const meta=node("p",item.evidence_tier+" · "+item.status.replaceAll("_"," "),"small");card.append(meta);
+  if(item.why)card.append(node("p",item.why));
+  const steps=node("ul");for(const step of item.steps||[])steps.append(node("li",step));card.append(steps);
+  const button=node("button",item.status==="completed"?"Reopen action":"Mark complete",item.status==="completed"?"secondary":"");
+  button.addEventListener("click",async()=>{
+   button.disabled=true;
+   try{await api("/v1/fix-list/"+item.item_id+"/status",{method:"POST",body:JSON.stringify({status:item.status==="completed"?"open":"completed"})});await loadFixList();}
+   catch(err){msg($("login-message"),err.message,"error");button.disabled=false}
+  });
+  card.append(button);host.append(card);
+ }
+}
 async function loadReports(){const host=$("reports");host.replaceChildren();let d;try{d=await api("/v1/exposure-reports");$("reauth-panel").classList.add("hidden")}catch(err){if(err.status===428){$("reauth-panel").classList.remove("hidden");host.append(node("p","Report details are locked until you complete a fresh one-time code check.","sub"));return}throw err}if(!d.reports.length){host.append(node("p","No public incident claims currently match your declared service domains.","sub"));return}for(const r of d.reports){const card=node("article",undefined,"row");card.append(node("h3",r.organisation+" · "+r.service));card.append(node("p",r.customer_message));card.append(node("p","Claimed incident date: "+(r.claimed_incident_date||"not established")+" · Distinct registered source IDs: "+r.distinct_source_count+" · "+(r.multiple_source_ids_observed?"multiple source IDs observed":"single source ID observed"),"small"));card.append(node("p","Reported data categories: "+r.data_categories.join(", ").replaceAll("_"," ")));const sources=node("ul");for(const s of r.sources)sources.append(node("li",s.source_name+" · "+s.source_reference));card.append(node("strong","Sources"),sources,node("strong","Suggested actions"));const actions=node("ul");for(const a of r.claim_actions){const li=node("li",a.title+": "+a.steps.join(" "));actions.append(li)}card.append(actions,node("p","Individual record inclusion: not confirmed.","note"));host.append(card)}}
 $("reauth-send").addEventListener("click",async()=>{try{const [profile_id,identifier_id]= $("reauth-identifier").value.split("|");const result=await api("/v1/exposure-reports/reauth-challenges",{method:"POST",body:JSON.stringify({profile_id,identifier_id,identifier_value:$("reauth-value").value.trim()})});window.reauthChallengeId=result.challenge_id;$("reauth-code-panel").classList.remove("hidden");if(result.development_code)$("reauth-code").value=result.development_code;msg($("reauth-message"),result.development_code?"Development code: "+result.development_code:"A fresh code has been sent.","success")}catch(err){msg($("reauth-message"),err.message,"error")}});
 $("reauth-verify").addEventListener("click",async()=>{try{await api("/v1/exposure-reports/reauth-challenges/"+window.reauthChallengeId+"/verify",{method:"POST",body:JSON.stringify({code:$("reauth-code").value.replace(/\D/g,"")})});$("reauth-panel").classList.add("hidden");$("reauth-code-panel").classList.add("hidden");msg($("reauth-message"),"Report access refreshed for five minutes.","success");await loadReports()}catch(err){msg($("reauth-message"),err.message,"error")}});
-$("refresh-reports").addEventListener("click",()=>loadReports().catch(err=>msg($("login-message"),err.message,"error")));
+$("refresh-reports").addEventListener("click",()=>loadReports().then(loadFixList).catch(err=>msg($("login-message"),err.message,"error")));\n$("refresh-fix-list").addEventListener("click",()=>loadFixList().catch(err=>msg($("login-message"),err.message,"error")));
 api("/v1/auth/session").then(refresh).catch(()=>{$("session").textContent="Not signed in";$("login-card").classList.remove("hidden")});
 </script>
 </body>
