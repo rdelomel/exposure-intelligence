@@ -842,6 +842,9 @@ async def create_exposure_report_reauth_challenge(
         raise HTTPException(status_code=403, detail="The supplied value does not match your verified identifier")
 
     secret = _secret()
+    provider = get_delivery_provider()
+    if not provider.can_deliver(kind, value):
+        raise HTTPException(status_code=503, detail="A verification delivery provider is not configured for this channel")
     identifier_bucket = _keyed(
         secret, "exposure-intelligence:ratelimit-identifier:report-reauth:v1",
         f"{kind}:{fingerprint(kind, value, secret)}",
@@ -859,9 +862,6 @@ async def create_exposure_report_reauth_challenge(
     if not await consume_rate_limit(db, ip_bucket, REPORT_REAUTH_PER_IP_HOUR):
         raise HTTPException(status_code=429, detail="Fresh verification limit reached for this connection")
 
-    provider = get_delivery_provider()
-    if not provider.can_deliver(kind, value):
-        raise HTTPException(status_code=503, detail="A verification delivery provider is not configured for this channel")
     challenge_id = str(uuid4())
     code = f"{secrets.randbelow(1_000_000):06d}"
     code_digest = _keyed(secret, "exposure-intelligence:report-reauth-code:v1", f"{challenge_id}:{code}")
