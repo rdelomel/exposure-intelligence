@@ -209,6 +209,12 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
     report = response.json()["reports"][0]
     assert report["distinct_source_count"] == 2
     assert report["multiple_source_ids_observed"] is True
+    assert report["corroboration"] == {
+        "status": "multiple_sources",
+        "distinct_source_count": 2,
+        "distinct_group_count": 2,
+        "all_contributors_reviewed": False,
+    }
     assert report["individual_record_inclusion"] == "not_confirmed"
     assert report["account_relationship"] == "customer_declared"
     assert report["data_categories"] == ["contact_information", "personal_information_claimed"]
@@ -363,3 +369,106 @@ def test_webz_rejects_unrelated_email_even_when_account_has_another_verified_ema
     assert response.status_code == 403
     assert provider_calls == []
 
+
+
+def test_corroboration_requires_reviewed_independent_publisher_groups(worker):
+    import hashlib
+    import json
+
+    login(worker)
+    worker.client.post("/v1/account-services", json={
+        "service_name": "Example Service", "service_domain": "example.com"})
+    for source_id in ("publisher-one", "publisher-two"):
+        worker.db.conn.execute(
+            """INSERT INTO source_registry
+               (source_id,display_name,source_type,description,permission_status,enabled,
+                supported_identifier_kinds_json,permitted_purposes_json,collection_method,
+                permission_basis,terms_url,retention_policy,attribution_template,
+                last_reviewed_at,review_due_at,created_at,updated_at)
+               VALUES (?,?,'public','Fixture','approved',1,'[]','["exposure_claim_monitoring"]',
+                       'metadata','permission','https://example.test/terms','minimal','{display_name}',
+                       '2026-12-17','2099-12-31','2026-12-17','2026-12-17')""",
+            (source_id, source_id))
+    correlation = hashlib.sha256(b"publisher independence cluster").hexdigest()
+    for index, source_id in enumerate(("publisher-one", "publisher-two")):
+        claim_id = hashlib.sha256(f"independent-claim-{index}".encode()).hexdigest()
+        worker.db.conn.execute(
+            """INSERT INTO exposure_claims
+               (claim_id,correlation_key,source_id,source_family,source_reference,
+                source_url_fingerprint,published_at,claimed_incident_date,organisation,
+                domains_json,claimed_actor,assessed_actor,data_categories_json,claim_status,
+                confidence_score,confidence_band,confidence_factors_json,
+                corroborating_references_json,summary,first_observed_at,last_observed_at,
+                created_at,updated_at)
+               VALUES (?,?,?,'public_disclosure',?,?,?,'2026-12-10','Example Organisation',
+                       '["example.com"]',NULL,NULL,'["unknown"]','new',60,'moderate','[]','[]',
+                       'Public incident claim','2026-12-17','2026-12-17','2026-12-17','2026-12-17')""",
+            (claim_id, correlation, source_id, f"ref-{index}",
+             hashlib.sha256(f"ref-{index}".encode()).hexdigest(), "2026-12-17"))
+        worker.db.conn.execute(
+            "INSERT INTO exposure_claim_domains (claim_id,domain) VALUES (?,?)",
+            (claim_id, "example.com"))
+
+    first = worker.client.get("/v1/exposure-reports").json()["reports"][0]["corroboration"]
+    assert first["status"] == "multiple_sources"
+    assert first["distinct_group_count"] == 2
+    assert first["all_contributors_reviewed"] is False
+
+    # Different source IDs in the same publisher group are still not independent.
+    worker.db.conn.execute(
+        "UPDATE source_registry SET independence_group='same-publisher' WHERE source_id IN ('publisher-one','publisher-two')")
+    same_group = worker.client.get("/v1/exposure-reports").json()["reports"][0]["corroboration"]
+    assert same_group["status"] == "multiple_sources"
+    assert same_group["distinct_group_count"] == 1
+
+    # Two distinct groups only become independent publishers after both are reviewed.
+    worker.db.conn.execute(
+        """UPDATE source_registry
+           SET independence_group=source_id, independence_reviewed_at='2026-12-17T00:00:00+00:00',
+               independence_reviewed_by='account:reviewer'
+           WHERE source_id IN ('publisher-one','publisher-two')""")
+    independent = worker.client.get("/v1/exposure-reports").json()["reports"][0]["corroboration"]
+    assert independent["status"] == "independent_publishers"
+    assert independent["distinct_group_count"] == 2
+    assert independent["all_contributors_reviewed"] is True
+
+
+def test_admin_source_independence_review_is_audited_and_never_enables_source(worker):
+    login(worker)
+    account_id = worker.client.get("/v1/auth/session").json()["account_id"]
+    worker.db.conn.execute(
+        """INSERT INTO source_registry
+           (source_id,display_name,source_type,description,permission_status,enabled,
+            supported_identifier_kinds_json,permitted_purposes_json,collection_method,
+            retention_policy,attribution_template,created_at,updated_at)
+           VALUES ('pending-independence','Pending source','public','Fixture','pending_review',0,
+                   '[]','[]','metadata','minimal','{display_name}','2026-12-17','2026-12-17')""")
+    denied = worker.client.post(
+        "/v1/admin/sources/pending-independence/independence",
+        json={"independence_group":"publisher-a","reviewed":True},
+        headers={"Origin":"https://testserver"})
+    assert denied.status_code == 403
+
+    worker.env.EI_ADMIN_ACCOUNT_IDS = account_id
+    no_origin = worker.client.post(
+        "/v1/admin/sources/pending-independence/independence",
+        json={"independence_group":"publisher-a","reviewed":True})
+    assert no_origin.status_code == 403
+
+    reviewed = worker.client.post(
+        "/v1/admin/sources/pending-independence/independence",
+        json={"independence_group":"publisher-a","reviewed":True},
+        headers={"Origin":"https://testserver"})
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["reviewed"] is True
+    assert reviewed.json()["enabled"] is False
+    row = worker.db.conn.execute(
+        "SELECT independence_group,independence_reviewed_at,independence_reviewed_by,enabled FROM source_registry WHERE source_id='pending-independence'"
+    ).fetchone()
+    assert row["independence_group"] == "publisher-a"
+    assert row["independence_reviewed_at"]
+    assert row["independence_reviewed_by"] == "account:" + account_id
+    assert row["enabled"] == 0
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM audit_events WHERE event_type='source_independence_reviewed' AND object_id='pending-independence'"
+    ) == 1
