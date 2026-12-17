@@ -298,12 +298,12 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "score": int(row["confidence_score"]),
                 "band": row["confidence_band"],
             })
-        for item in grouped.values():
+        for report_id, item in grouped.items():
             categories = sorted(item["data_categories"] or {"unknown"})
             incident_date = item["claimed_incident_date"]
             joined_before = service["joined_before"]
             report = {
-                "report_id": key,
+                "report_id": report_id,
                 "service": service["service_name"],
                 "service_domain": service["service_domain"],
                 "account_relationship": "customer_declared",
