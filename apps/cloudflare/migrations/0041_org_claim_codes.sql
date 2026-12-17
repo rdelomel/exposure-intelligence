@@ -6,6 +6,7 @@ ALTER TABLE org_query_registrations
 CREATE TABLE IF NOT EXISTS org_claim_codes (
     code_id TEXT PRIMARY KEY,
     registration_id TEXT NOT NULL REFERENCES org_query_registrations(registration_id) ON DELETE CASCADE,
+    bound_identifier_id TEXT NOT NULL REFERENCES identity_identifiers(id) ON DELETE CASCADE,
     incident_id TEXT NOT NULL,
     code_digest TEXT NOT NULL UNIQUE CHECK (length(code_digest) = 64),
     identifier_kind TEXT NOT NULL CHECK (identifier_kind IN ('email','phone')),
