@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
+import time
+import urllib.error
+from unittest import mock
 from pathlib import Path
 import unittest
 
@@ -516,6 +520,97 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertIsNone(result["incident_date"])
         self.assertNotIn("match_text", result)
         self.assertNotIn("private transient description", str(result))
+
+
+    def test_remote_request_retries_only_transient_server_errors(self):
+        class Response:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, size): return b'{"ok":true}'
+
+        class Opener:
+            def __init__(self): self.calls = 0
+            def open(self, _request, timeout):
+                self.calls += 1
+                if self.calls == 1:
+                    raise urllib.error.HTTPError("https://publisher.example/feed", 503,
+                                                 "unavailable", {}, io.BytesIO())
+                return Response()
+
+        opener = Opener()
+        old = (worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS)
+        worker.OPENER = opener
+        worker.TASK_DEADLINE = time.monotonic() + 10
+        worker.TASK_REQUESTS = 0
+        try:
+            with mock.patch.object(worker.time, "sleep"), mock.patch.object(worker.random, "uniform", return_value=0):
+                raw, _ = worker.request("https://publisher.example/feed", timeout=5)
+            self.assertEqual(raw, b'{"ok":true}')
+            self.assertEqual(opener.calls, 2)
+            self.assertEqual(worker.TASK_REQUESTS, 2)
+        finally:
+            worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS = old
+
+    def test_remote_request_does_not_retry_auth_or_not_found_errors(self):
+        class Opener:
+            def __init__(self): self.calls = 0
+            def open(self, _request, timeout):
+                self.calls += 1
+                raise urllib.error.HTTPError("https://publisher.example/feed", 404,
+                                             "missing", {}, io.BytesIO())
+
+        opener = Opener()
+        old = (worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS)
+        worker.OPENER = opener
+        worker.TASK_DEADLINE = time.monotonic() + 10
+        worker.TASK_REQUESTS = 0
+        try:
+            with self.assertRaisesRegex(worker.WorkerError, "http_status_404"):
+                worker.request("https://publisher.example/feed", timeout=5)
+            self.assertEqual(opener.calls, 1)
+        finally:
+            worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS = old
+
+    def test_remote_request_enforces_response_size_and_task_request_budget(self):
+        class Response:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, size): return b"x" * size
+
+        class Opener:
+            def open(self, _request, timeout): return Response()
+
+        old = (worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS)
+        worker.OPENER = Opener()
+        worker.TASK_DEADLINE = time.monotonic() + 10
+        worker.TASK_REQUESTS = 0
+        try:
+            with self.assertRaisesRegex(worker.WorkerError, "response_too_large"):
+                worker.request("https://publisher.example/feed", timeout=5)
+            worker.TASK_REQUESTS = worker.MAX_TASK_REQUESTS
+            with self.assertRaisesRegex(worker.WorkerError, "task_request_budget_exceeded"):
+                worker.request("https://publisher.example/feed", timeout=5)
+        finally:
+            worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS = old
+
+    def test_task_deadline_fails_closed_before_remote_request(self):
+        class Opener:
+            def open(self, *_args, **_kwargs):
+                raise AssertionError("network request must not start after deadline")
+        old = (worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS)
+        worker.OPENER = Opener()
+        worker.TASK_DEADLINE = time.monotonic() - 1
+        worker.TASK_REQUESTS = 0
+        try:
+            with self.assertRaisesRegex(worker.WorkerError, "task_deadline_exceeded"):
+                worker.request("https://publisher.example/feed")
+        finally:
+            worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS = old
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -122,6 +122,26 @@ From the repository root on the NAS or another trusted Docker host:
 To run only one service, append its Compose service name, e.g. up -d --build open-web-worker.
 Keep the environment variables available to Compose when containers are recreated.
 
+## Remote adapter runtime limits
+
+Every incident task has a 90-second wall-clock budget and a maximum of 25
+outbound requests (including retries). Each individual request is capped at
+10 seconds while a task is active, and response bodies are limited to 1 MB.
+The worker processes no more than 20 registered sources and submits no more
+than 20 metadata observations per task.
+
+Only idempotent GET requests retry, and only for transient network failures,
+HTTP 429, or selected 5xx responses. Retries are capped at two with bounded
+backoff and jitter. Authentication, permission, validation, not-found and
+redirect failures are not retried. Control-plane POST operations are never
+retried, avoiding duplicate task claims or result submissions after an
+ambiguous network failure.
+
+These are worker-process safeguards, not a distributed circuit breaker or
+account/global financial budget. A process restart resets its in-memory task
+counters. The source approval and purpose checks in the control plane remain
+mandatory; these limits do not approve or activate any source.
+
 ## Operational checks
 
 - All three containers should remain running and log only their channel and worker ID.

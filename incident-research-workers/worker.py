@@ -5,7 +5,7 @@ Only source metadata is submitted to the control plane. Page/message bodies, cre
 attachments and raw personal data are never persisted or submitted.
 """
 from __future__ import annotations
-import hashlib, json, os, re, signal, sys, time, urllib.error, urllib.parse, urllib.request
+import hashlib, json, os, random, re, signal, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +18,11 @@ CHANNEL = os.environ.get("EI_WORKER_CHANNEL", "")
 WORKER_ID = os.environ.get("EI_WORKER_ID", f"{CHANNEL}-{os.uname().nodename}")
 POLL_SECONDS = max(10, min(int(os.environ.get("EI_POLL_SECONDS", "30")), 300))
 MAX_RESPONSE_BYTES = 1_000_000
+MAX_TASK_SECONDS = 90
+MAX_TASK_REQUESTS = 25
+MAX_TASK_RETRIES = 2
+TASK_DEADLINE = None
+TASK_REQUESTS = 0
 STOP = False
 STOPWORDS = {"about","after","against","amid","among","and","are","australia","company","data",
              "from","has","have","into","its","more","over","that","the","their","this","was","were","with","year"}
@@ -35,23 +40,50 @@ def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 def request(url, method="GET", payload=None, headers=None, timeout=20):
+    """Bound every outbound request; retry only transient transport/server failures."""
+    global TASK_REQUESTS
     body = json.dumps(payload).encode() if payload is not None else None
     h = {"Accept":"application/json, application/rss+xml, application/atom+xml, application/xml",
          "User-Agent":"ExposureIntelligenceIncidentWorker/1.0"}
     if body is not None: h["Content-Type"] = "application/json"
     if headers: h.update(headers)
-    req = urllib.request.Request(url, data=body, headers=h, method=method)
-    try:
-        with OPENER.open(req, timeout=timeout) as response:
-            if getattr(response, "status", 200) != 200: raise WorkerError("http_status_error")
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_RESPONSE_BYTES: raise WorkerError("response_too_large")
-            return raw, response.headers.get("Content-Type", "")
-    except urllib.error.HTTPError as exc:
-        if 300 <= exc.code < 400: raise WorkerError("redirect_rejected") from exc
-        raise WorkerError(f"http_status_{exc.code}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise WorkerError("network_error") from exc
+    for attempt in range(MAX_TASK_RETRIES + 1):
+        if TASK_DEADLINE is not None:
+            remaining = TASK_DEADLINE - time.monotonic()
+            if remaining <= 0:
+                raise WorkerError("task_deadline_exceeded")
+            if TASK_REQUESTS >= MAX_TASK_REQUESTS:
+                raise WorkerError("task_request_budget_exceeded")
+            effective_timeout = max(0.1, min(float(timeout), remaining, 10.0))
+            TASK_REQUESTS += 1
+        else:
+            effective_timeout = min(float(timeout), 20.0)
+        req = urllib.request.Request(url, data=body, headers=h, method=method)
+        try:
+            with OPENER.open(req, timeout=effective_timeout) as response:
+                if getattr(response, "status", 200) != 200:
+                    raise WorkerError("http_status_error")
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    raise WorkerError("response_too_large")
+                return raw, response.headers.get("Content-Type", "")
+        except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                raise WorkerError("redirect_rejected") from None
+            retryable = method == "GET" and (exc.code == 429 or exc.code in (500, 502, 503, 504))
+            error = WorkerError(f"http_status_{exc.code}")
+        except (urllib.error.URLError, TimeoutError, OSError):
+            retryable = method == "GET"
+            error = WorkerError("network_error")
+        if not retryable or attempt >= MAX_TASK_RETRIES:
+            raise error
+        delay = min(2.0, 0.25 * (2 ** attempt)) + random.uniform(0.0, 0.15)
+        if TASK_DEADLINE is not None:
+            remaining = TASK_DEADLINE - time.monotonic()
+            if remaining <= delay:
+                raise WorkerError("task_deadline_exceeded")
+        time.sleep(delay)
+    raise WorkerError("network_error")
 
 def api(method, path, payload=None):
     if not API_BASE.startswith("https://") or len(TOKEN) < 32:
@@ -779,17 +811,25 @@ def collect_telegram(task,updates):
     return evidence
 
 def process_task(task,updates=None):
+    global TASK_DEADLINE, TASK_REQUESTS
     task_id=task["task_id"]
     claimed=api("POST",f"/internal/v1/incident-investigations/tasks/{task_id}/claim",{"worker_id":WORKER_ID})
     if claimed.get("status")!="claimed": return
+    TASK_DEADLINE = time.monotonic() + MAX_TASK_SECONDS
+    TASK_REQUESTS = 0
     try:
+        if len(task.get("sources", [])) > 20:
+            raise WorkerError("task_source_limit_exceeded")
         if CHANNEL=="open_web": observations=collect_feed(task,"open_web")
         elif CHANNEL=="deep_web": observations=collect_feed(task,"deep_web")
         elif CHANNEL=="public_telegram": observations=collect_telegram(task,updates or [])
         else: raise WorkerError("unsupported_channel")
-        payload={"worker_id":WORKER_ID,"status":"completed","observations":observations}
+        payload={"worker_id":WORKER_ID,"status":"completed","observations":observations[:20]}
     except WorkerError as exc:
         payload={"worker_id":WORKER_ID,"status":"failed","observations":[],"error_code":str(exc)}
+    finally:
+        TASK_DEADLINE = None
+        TASK_REQUESTS = 0
     api("POST",f"/internal/v1/incident-investigations/tasks/{task_id}/results",payload)
 
 def run_once():
