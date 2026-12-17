@@ -8,7 +8,8 @@ Not legal advice. Items marked "counsel" need a lawyer before any real dataset i
 - Verified email/phone profiles (E.164 for AU mobiles), declared services (`/v1/account-services`) and `/v1/exposure-reports` matching declared domains to public claims. Output always says `individual_record_inclusion: not_confirmed`.
 - Synthetic-only HMAC ingestion runner (no network, no filesystem) and a signed synthetic import endpoint; real mode is blocked.
 - PR #67 adds regression tests proving Webz cannot be used with another account's verified email or an unrelated email; the provider is not called in either case.
-- Not built: evidence-tier labels, claim-specific interpretation, persistent checklist and progress, one-page scan flow, coverage wording, `org_query`, `org_claim_code`.
+- Update 2026-12-18 (PRs #68-#82 on main): tiers T1/T2, claim interpretation, independence groups, persistent fix list and progress, re-check history, `org_query` registration (no live checks), admin-mediated `org_claim_code` pilot, research-worker circuit breaker and budgets. Remaining work is in `docs/superpowers/plans/2026-12-18-remaining-work-after-pr80.md`.
+- Superseded (original statement, kept for history): not built: evidence-tier labels, claim-specific interpretation, persistent checklist and progress, one-page scan flow, coverage wording, `org_query`, `org_claim_code`.
 - Deployment: PR #66's Cloudflare Workers Build integration check failed independently of the passing application tests. PR #67's application tests pass; the Cloudflare build-pipeline issue still needs its actual Dashboard log and a green build confirmation.
 
 ## Intent
