@@ -476,3 +476,106 @@ def test_admin_source_independence_review_is_audited_and_never_enables_source(wo
     assert worker.db.scalar(
         "SELECT COUNT(*) FROM audit_events WHERE event_type='source_independence_reviewed' AND object_id='pending-independence'"
     ) == 1
+
+
+def _seed_fix_list_claim(worker):
+    import hashlib
+    import json
+    login(worker)
+    worker.client.post("/v1/account-services", json={
+        "service_name": "Example Service", "service_domain": "example.com"})
+    worker.db.conn.execute(
+        """INSERT INTO source_registry
+           (source_id,display_name,source_type,description,permission_status,enabled,
+            supported_identifier_kinds_json,permitted_purposes_json,collection_method,
+            permission_basis,terms_url,retention_policy,attribution_template,
+            last_reviewed_at,review_due_at,created_at,updated_at)
+           VALUES ('fix-list-source','Fix List Publisher','public','Fixture','approved',1,
+                   '[]','["exposure_claim_monitoring"]','metadata','test permission',
+                   'https://example.test/terms','minimal','{display_name}',
+                   '2026-12-17','2099-12-31','2026-12-17','2026-12-17')"""
+    )
+    correlation = hashlib.sha256(b"fix-list-incident").hexdigest()
+    claim_id = hashlib.sha256(b"fix-list-claim").hexdigest()
+    worker.db.conn.execute(
+        """INSERT INTO exposure_claims
+           (claim_id,correlation_key,source_id,source_family,source_reference,
+            source_url_fingerprint,published_at,claimed_incident_date,organisation,
+            domains_json,claimed_actor,assessed_actor,data_categories_json,claim_status,
+            confidence_score,confidence_band,confidence_factors_json,
+            corroborating_references_json,summary,first_observed_at,last_observed_at,
+            created_at,updated_at)
+           VALUES (?,?, 'fix-list-source','public_disclosure','fix-list-ref',?,
+                   '2026-12-17','2026-12-10','Example Organisation',
+                   '["example.com"]',NULL,NULL,?,'new',70,'moderate','[]','[]',
+                   'Public incident claim','2026-12-17','2026-12-17','2026-12-17','2026-12-17')""",
+        (claim_id, correlation, hashlib.sha256(b"fix-list-ref").hexdigest(),
+         json.dumps(["contact_information"])))
+    worker.db.conn.execute(
+        "INSERT INTO exposure_claim_domains (claim_id,domain) VALUES (?,?)",
+        (claim_id, "example.com"))
+
+
+def test_customer_fix_list_is_generated_persisted_and_completion_survives_refresh(worker):
+    _seed_fix_list_claim(worker)
+    first = worker.client.get("/v1/fix-list")
+    assert first.status_code == 200, first.text
+    data = first.json()
+    assert data["count"] == 2
+    assert data["open_count"] == 2
+    assert data["completed_count"] == 0
+    assert data["retention_days"] == 90
+    assert "not proof" in data["coverage_note"]
+    item = data["items"][0]
+    assert item["action_id"].startswith("claim_")
+    assert item["evidence_tier"] == "T2"
+    assert item["steps"]
+
+    completed = worker.client.post(
+        f"/v1/fix-list/{item['item_id']}/status",
+        json={"status": "completed"})
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "completed"
+
+    refreshed = worker.client.get("/v1/fix-list")
+    assert refreshed.status_code == 200, refreshed.text
+    retained = next(row for row in refreshed.json()["items"] if row["item_id"] == item["item_id"])
+    assert retained["status"] == "completed"
+    assert refreshed.json()["completed_count"] == 1
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM audit_events WHERE event_type='customer_fix_list_status_changed'"
+    ) == 1
+
+
+def test_customer_fix_list_can_reopen_item_and_is_account_scoped(worker):
+    _seed_fix_list_claim(worker)
+    initial = worker.client.get("/v1/fix-list").json()
+    item = initial["items"][0]
+    done = worker.client.post(f"/v1/fix-list/{item['item_id']}/status",
+                              json={"status": "completed"})
+    assert done.status_code == 200
+    reopened = worker.client.post(f"/v1/fix-list/{item['item_id']}/status",
+                                  json={"status": "open"})
+    assert reopened.status_code == 200
+    assert reopened.json()["status"] == "open"
+
+    worker.client.cookies.clear()
+    login(worker, "bob@example.test")
+    other_account = worker.client.post(
+        f"/v1/fix-list/{item['item_id']}/status", json={"status": "completed"})
+    assert other_account.status_code == 428 or other_account.status_code == 404
+
+
+def test_customer_fix_list_requires_fresh_step_up(worker):
+    _seed_fix_list_claim(worker)
+    session = worker.client.get("/v1/auth/session").json()
+    session_id = worker.db.conn.execute(
+        "SELECT id FROM sessions WHERE account_id=? ORDER BY created_at DESC LIMIT 1",
+        (session["account_id"],),
+    ).fetchone()["id"]
+    worker.db.conn.execute(
+        "UPDATE sessions SET reauthenticated_at=? WHERE id=?",
+        ("2000-01-01T00:00:00+00:00", session_id),
+    )
+    locked = worker.client.get("/v1/fix-list")
+    assert locked.status_code == 428
