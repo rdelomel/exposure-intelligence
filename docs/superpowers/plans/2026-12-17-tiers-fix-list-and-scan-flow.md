@@ -40,10 +40,9 @@
 
 **Consumes:** `/v1/sources/webz/test`, `_profile` and `_verify` helpers in that test file.
 
-- [ ] **Step 1: Write failing/regression tests**: `test_webz_rejects_email_verified_on_another_account` (account A verifies `EMAIL`; account B, with step-up, posts `EMAIL`; assert 403 and the monkeypatched provider `fetch` was never called) and `test_webz_rejects_unrelated_email_even_when_account_has_another_verified_email`.
-- [ ] **Step 2: Run** `python3 -m pytest tests/test_verified_account_matching.py -q`. Expected: pass (route already gates); if either fails, fix the route's ownership comparison in `main.py`.
-- [ ] **Step 3: Human check (not code):** open the failing "Workers Builds" check for PR #66 in Cloudflare and record the cause in the PR; confirm the deploy works.
-- [ ] **Step 4: Commit** `Test Webz ownership across accounts`.
+- [x] Regression tests added in PR #67 for cross-account and unrelated-email Webz attempts; provider fetch is asserted not to run.
+- [x] PR #67 merged to `main` and deployed (user-confirmed).
+- [ ] Cloudflare Workers Builds integration check: inspect the Dashboard build log and resolve or document the external build-check failure; do not confuse it with passing application tests.
 
 ### Task 1: Evidence tiers and interpretation
 
@@ -129,7 +128,7 @@
 
 - [ ] **Step 1: Write** the doc: tiers, wording rules, endpoints, what is stored, retention (90 days for checklist and snapshots).
 - [ ] **Step 2: Update** the retention policy, matching doc and README status.
-- [ ] **Step 3: Deploy check** after merge: migration 0038 applies, `checklist.py` imports in the deployed Worker (fold into `main.py` if the build reports an import error), and the Workers Builds check is green.
+- [ ] **Step 3: Deploy check** after merge: migrations 0038 and 0039 apply, `checklist.py` imports in the deployed Worker (fold into `main.py` if the build reports an import error), and the Workers Builds check is green.
 - [ ] **Step 4: Commit** `Document evidence tiers and fix list`.
 
 ## Open decisions for Remi
