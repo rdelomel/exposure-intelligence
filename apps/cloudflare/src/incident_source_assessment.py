@@ -287,12 +287,12 @@ async def decide_assessment(source_id: str, payload: dict, reviewer_id: str,
     ).bind(decision, reviewer_id, now, row["assessment_id"]).run()
     if decision == "rejected":
         await db.prepare(
-            "UPDATE source_registry SET permission_status='rejected',enabled=0,updated_at=? WHERE source_id=?"
-        ).bind(now, source_id).run()
+            "UPDATE source_registry SET permission_status='rejected',enabled=0,last_reviewed_at=?,updated_at=? WHERE source_id=?"
+        ).bind(now, now, source_id).run()
     else:
         await db.prepare(
-            "UPDATE source_registry SET permission_status='approved',enabled=0,updated_at=? WHERE source_id=?"
-        ).bind(now, source_id).run()
+            "UPDATE source_registry SET permission_status='approved',enabled=0,last_reviewed_at=?,updated_at=? WHERE source_id=?"
+        ).bind(now, now, source_id).run()
     await db.prepare(
         """UPDATE source_candidates SET assessment_status=?,updated_at=?
            WHERE source_url=? AND assessment_status='pending_review'"""
