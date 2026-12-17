@@ -187,7 +187,7 @@ async def assess_candidate(candidate_id: str, payload: SourceAssessment,
             """INSERT INTO source_review_events
                (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
                 review_notes,reviewed_at,review_due_at)
-               VALUES (?,?, 'approved', ?, ?, ?, ?, ?, ?)"""
+               VALUES (?,?, 'metadata_updated', ?, ?, ?, ?, ?, ?)"""
         ).bind(
             str(uuid4()), source_id, payload.reviewer_id, payload.permission_basis,
             terms_url, payload.reviewer_note, now, due,
@@ -333,7 +333,7 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
            (candidate_id,display_name,channel_name,source_type,operator_name,source_url,
             discovery_method,discovery_notes,assessment_status,proposed_identifier_kinds_json,
             proposed_purposes_json,created_at,updated_at)
-           VALUES (?,?,?,'community',?,?, 'operator_submitted',?,'approved','[]',?,?,?)"""
+           VALUES (?,?,?,'community',?,?, 'operator_submitted',?,'pending_review','[]',?,?,?)"""
     ).bind(candidate_id, payload.display_name, channel_name, payload.display_name,
            payload.source_url, payload.reviewer_note, purposes, now, now).run()
     await db.prepare(
@@ -344,7 +344,7 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
             retention_reviewed,security_reviewed,jurisdiction_reviewed,decision,
             permission_basis,terms_url,retention_policy,display_conditions,review_notes,
             reviewed_at,review_due_at)
-           VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,?, 'approved',?,?,?,NULL,?,?,?)"""
+           VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,?, 'pending',?,?,?,NULL,?,?,?)"""
     ).bind(
         assessment_id, candidate_id, reviewer_id, purposes,
         1, 1, 1, 1, 1, 1, 1, 1, 1, 1, payload.permission_basis,
@@ -356,7 +356,7 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
             permission_status,enabled,supported_identifier_kinds_json,permitted_purposes_json,
             collection_method,permission_basis,terms_url,source_url,geographic_scope,data_location,
             retention_policy,attribution_template,last_reviewed_at,review_due_at,created_at,updated_at)
-           VALUES (?,?,?,'community',?,?,'approved',0,'[]',?,
+           VALUES (?,?,?,'community',?,?,'pending_review',0,'[]',?,
                    'Telegram Bot API; public channel posts only; metadata-only; no history or backfill',
                    ?,?,?, 'Public Telegram channel', 'Cloudflare D1 metadata store', ?,?,?, ?,?,?)"""
     ).bind(
@@ -374,7 +374,7 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
            terms_url, payload.reviewer_note, now, due).run()
     return {"source_id": source_id, "permission_status": "approved", "enabled": False,
             "permitted_purposes": ["incident_research"], "channel": "public_telegram",
-            "note": "Registered and approved for incident research. Collection remains disabled until separately activated."}
+            "note": "Registered for AI source assessment. Human approval and activation are separate; collection remains disabled."}
 
 
 async def activate_incident_research_source(source_id: str, payload: dict,
