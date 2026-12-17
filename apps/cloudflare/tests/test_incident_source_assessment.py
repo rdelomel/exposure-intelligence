@@ -153,7 +153,7 @@ def test_admin_renders_ai_assessment_as_review_tile_with_separate_activation():
     html = Path(__file__).parents[1] / "public" / "admin.html"
     content = html.read_text(encoding="utf-8")
     assert "Generate AI assessment" in content
-    assert "Approve source (collection stays off)" in content
+    assert "Approve source (permission confirmed; collection stays off)" in content
     assert "Reject source" in content
     assert "Activate incident research" in content
     assert "assessment_status" in content
