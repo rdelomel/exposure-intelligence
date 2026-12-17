@@ -193,7 +193,7 @@ $("#telegram-source-form").onsubmit=async e=>{
  const due=new Date(v("due"));if(!Number.isFinite(due.getTime())){notice("Set a valid review due date.","error");return}
  const body={display_name:v("display"),channel_name:v("channel"),source_url:v("url"),terms_url:v("terms-url"),permission_basis:v("basis"),retention_policy:v("retention"),attribution_template:v("attribution"),review_due_at:due.toISOString(),reviewer_note:v("note"),permission_access:c("access"),permission_collection:c("collection"),permission_processing:c("processing"),permission_retention:c("retention-ok"),terms_reviewed:c("terms-reviewed"),privacy_reviewed:c("privacy"),provenance_reviewed:c("provenance"),retention_reviewed:c("retention-review"),security_reviewed:c("security"),jurisdiction_reviewed:c("jurisdiction")};
  const submit=e.submitter||$("#telegram-source-form button[type=submit]");if(submit)submit.disabled=true;
- try{await api("/v1/admin/incident-research-sources",{method:"POST",body:JSON.stringify(body)});notice("Telegram source approved for incident research. Collection remains disabled.");await refresh();showTab("research");}
+ try{await api("/v1/admin/incident-research-sources",{method:"POST",body:JSON.stringify(body)});notice("Telegram source registered for AI assessment. Human approval and activation are separate; collection remains disabled.");await refresh();showTab("research");}
  catch(x){notice(x.message,"error")}
  finally{if(submit)submit.disabled=false;}
 };
