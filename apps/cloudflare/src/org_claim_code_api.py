@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
 
+from atomic_limits import insert_if_under_limit
 from org_common import (
     constant_time_equals, current_session, digest as _digest, now as _now, secret as _secret,
     recent_step_up as _recent_step_up, require_admin, same_origin as _same_origin,
@@ -225,14 +226,16 @@ async def redeem_org_claim_code(
     db = worker_env.DB
     now = _now()
     account_id = session["account_id"]
-    recent_attempts = await db.prepare(
-        "SELECT COUNT(*) AS n FROM org_claim_redemption_attempts WHERE account_id=? AND created_at>=?"
-    ).bind(account_id, (now - timedelta(hours=1)).isoformat()).first()
-    if int(recent_attempts["n"] or 0) >= MAX_ACCOUNT_ATTEMPTS_PER_HOUR:
+    allowed = await insert_if_under_limit(
+        db,
+        "INSERT INTO org_claim_redemption_attempts(attempt_id,account_id,created_at) SELECT ?,?,?",
+        (str(uuid4()), account_id, now.isoformat()),
+        "SELECT COUNT(*) FROM org_claim_redemption_attempts WHERE account_id=? AND created_at>=?",
+        (account_id, (now - timedelta(hours=1)).isoformat()),
+        MAX_ACCOUNT_ATTEMPTS_PER_HOUR,
+    )
+    if not allowed:
         raise HTTPException(status_code=429, detail="Claim-code redemption limit reached")
-    await db.prepare(
-        "INSERT INTO org_claim_redemption_attempts(attempt_id,account_id,created_at) VALUES (?,?,?)"
-    ).bind(str(uuid4()), account_id, now.isoformat()).run()
 
     try:
         code_id, token = payload.code.split(".", 1)

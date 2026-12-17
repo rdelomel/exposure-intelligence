@@ -185,3 +185,36 @@ def test_claim_code_routes_require_authentication(worker):
         "/v1/org-claim-codes/redeem", json={"code": "a" * 80}
     )
     assert response.status_code == 401
+
+
+def test_redemption_attempt_limit_is_atomic_and_enforced(worker):
+    import org_claim_code_api
+
+    account_id = "limit-account"
+    worker.db.conn.execute(
+        "INSERT INTO accounts(id,email_fingerprint,status,created_at) VALUES (?,?,?,?)",
+        (account_id, "e" * 64, "active", datetime.now(timezone.utc).isoformat()),
+    )
+    worker.main.app.dependency_overrides[org_claim_code_api.current_session] = lambda: {
+        "session_id": "s", "account_id": account_id,
+        "reauthenticated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    statements = []
+    real_prepare = worker.db.prepare
+
+    def spy(sql):
+        statements.append(sql)
+        return real_prepare(sql)
+
+    worker.db.prepare = spy
+    try:
+        limit = org_claim_code_api.MAX_ACCOUNT_ATTEMPTS_PER_HOUR
+        for _ in range(limit):
+            assert worker.client.post("/v1/org-claim-codes/redeem", json={"code": "a" * 36 + "." + "b" * 43}).status_code == 404
+        blocked = worker.client.post("/v1/org-claim-codes/redeem", json={"code": "a" * 36 + "." + "b" * 43})
+    finally:
+        worker.db.prepare = real_prepare
+    assert blocked.status_code == 429
+    assert worker.db.scalar("SELECT COUNT(*) FROM org_claim_redemption_attempts WHERE account_id=?", account_id) == limit
+    assert not [s for s in statements if "COUNT(*)" in s and "org_claim_redemption_attempts" in s and "INSERT" not in s]
+    assert any("INSERT INTO org_claim_redemption_attempts" in s and "COUNT(*)" in s for s in statements)
