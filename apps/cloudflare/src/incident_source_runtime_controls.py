@@ -5,7 +5,7 @@ They persist operational counters only; no identifiers or source payloads are st
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 FAILURE_THRESHOLD = 3
 CIRCUIT_COOLDOWN_SECONDS = 60
@@ -42,7 +42,7 @@ async def _consume_budget(db, source_id: str, kind: str, now: datetime, limit: i
     if kind == "day":
         await db.prepare(
             "DELETE FROM incident_source_budget_windows WHERE window_start < ?"
-        ).bind(_iso(start.replace(day=max(1, start.day - 2)))).run()
+        ).bind(_iso(now - timedelta(days=2))).run()
     row = await db.prepare(
         """INSERT INTO incident_source_budget_windows
            (source_id,window_kind,window_start,request_count)
