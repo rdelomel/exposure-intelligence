@@ -70,10 +70,10 @@ def request(url, method="GET", payload=None, headers=None, timeout=20):
         except urllib.error.HTTPError as exc:
             if 300 <= exc.code < 400:
                 raise WorkerError("redirect_rejected") from None
-            retryable = exc.code == 429 or exc.code in (500, 502, 503, 504)
+            retryable = method == "GET" and (exc.code == 429 or exc.code in (500, 502, 503, 504))
             error = WorkerError(f"http_status_{exc.code}")
         except (urllib.error.URLError, TimeoutError, OSError):
-            retryable = True
+            retryable = method == "GET"
             error = WorkerError("network_error")
         if not retryable or attempt >= MAX_TASK_RETRIES:
             raise error
