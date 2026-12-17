@@ -77,6 +77,27 @@ def test_low_band_claim_gets_notice_action_only():
     result = interpret_claims([_report(["authentication_data_claimed"], "low")])
     assert [item["id"] for item in result["actions"]] == ["claim_read_notice"]
 
+def test_low_band_claim_is_capped_at_low_risk():
+    result = interpret_claims([_report(["authentication_data_claimed"], "low")])
+    assert result["overall"] == "low"
+    assert result["risks"] == [{
+        "id": "possible_authentication_data",
+        "severity": "low",
+        "claim_category": "authentication_data_claimed",
+        "title": "Possible authentication information claim",
+        "why": "The incident claim mentions authentication information. The organisation's notice is needed to establish what type of information was involved.",
+    }]
+
+
+def test_higher_confidence_claim_can_raise_same_category_above_low_band():
+    low = _report(["authentication_data_claimed"], "low")
+    high = _report(["authentication_data_claimed"], "high")
+    for reports in ([low, high], [high, low]):
+        result = interpret_claims(reports)
+        assert result["overall"] == "medium"
+        assert result["risks"][0]["severity"] == "medium"
+
+
 
 def test_low_band_incident_actions_are_gated_independently():
     result = interpret_claims([

@@ -116,11 +116,25 @@ def interpret_claims(reports: list[dict], today: date | None = None) -> dict:
                 continue
             rule = _RULES.get(category, _RULES["unknown"])
             risk_id, severity, title, why = rule["risk"]
-            risks_by_id.setdefault(risk_id, {
-                "id": risk_id, "severity": min(severity, MAX_CLAIM_SEVERITY,
-                                                  key=lambda value: _SEVERITY_ORDER[value]),
-                "claim_category": category, "title": title, "why": why,
-            })
+            effective_severity = min(
+                severity,
+                MAX_CLAIM_SEVERITY,
+                "low" if band == "low" else MAX_CLAIM_SEVERITY,
+                key=lambda value: _SEVERITY_ORDER[value],
+            )
+            existing_risk = risks_by_id.get(risk_id)
+            if existing_risk is None:
+                risks_by_id[risk_id] = {
+                    "id": risk_id,
+                    "severity": effective_severity,
+                    "claim_category": category,
+                    "title": title,
+                    "why": why,
+                }
+            elif _SEVERITY_ORDER[effective_severity] > _SEVERITY_ORDER[existing_risk["severity"]]:
+                # A stronger, separately assessed claim may raise the category's
+                # severity; a low-band claim alone can never raise it above low.
+                existing_risk["severity"] = effective_severity
 
             # A low reviewer-assessed claim score gets only the notice action.
             for action in rule["actions"]:
