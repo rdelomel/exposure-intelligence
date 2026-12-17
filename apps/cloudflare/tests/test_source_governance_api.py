@@ -81,7 +81,7 @@ def test_source_assessment_approves_but_does_not_activate_candidate(worker):
     source = worker.db.conn.execute(
         "SELECT * FROM source_registry WHERE source_id=?", (result["source_id"],)
     ).fetchone()
-    assert source["permission_status"] == "approved"
+    assert source["permission_status"] == "pending_review"
     assert source["channel_name"] == "Example Publisher · Breach disclosures"
     assert worker.db.scalar("SELECT channel_name FROM source_discovery_candidates WHERE candidate_id=?", candidate_id) == "Example Publisher · Breach disclosures"
     assert source["enabled"] == 0
@@ -244,7 +244,7 @@ def telegram_registration(**overrides):
     return data
 
 
-def test_telegram_incident_research_source_is_registered_approved_but_disabled(worker):
+def test_telegram_incident_research_source_is_registered_pending_review_and_disabled(worker):
     auth = headers(worker)
     response = worker.client.post(
         "/internal/v1/source-governance/incident-research-sources",
@@ -277,6 +277,15 @@ def _approve_ai_assessment_fixture(worker, source_id):
         ("ai-assessment-fixture-" + source_id, source_id, now, "test-model", "approved",
          "approve", "low", "Human-approved fixture assessment for activation regression testing.",
          "[]", "[]", "[]", "[]", "[]", "account:test-admin", now),
+    )
+    worker.db.conn.execute(
+        "UPDATE source_registry SET permission_status='approved' WHERE source_id=?",
+        (source_id,),
+    )
+    worker.db.conn.execute(
+        """UPDATE source_assessments SET decision='approved',reviewer_reference='account:test-admin',
+           reviewed_at=? WHERE candidate_id IN (SELECT candidate_id FROM source_candidates WHERE source_url=?)""",
+        (now, "https://t.me/AussieBreachWatch"),
     )
 
 
