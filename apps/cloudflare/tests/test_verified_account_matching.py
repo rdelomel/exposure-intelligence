@@ -688,7 +688,14 @@ def test_customer_incident_rechecks_create_immutable_history_and_trend(worker):
         "SELECT reports_json FROM customer_incident_snapshots WHERE snapshot_id=?",
         (baseline["snapshot_id"],),
     ).fetchone()
-    assert json.loads(stored["reports_json"])[0]["report_id"]
+    saved_reports = json.loads(stored["reports_json"])
+    assert saved_reports[0]["report_id"]
+    assert "fix-list-ref" not in stored["reports_json"]
+    with pytest.raises(Exception, match="immutable"):
+        worker.db.conn.execute(
+            "UPDATE customer_incident_snapshots SET report_count=99 WHERE snapshot_id=?",
+            (baseline["snapshot_id"],),
+        )
 
 
 def test_customer_incident_history_is_account_scoped(worker):
