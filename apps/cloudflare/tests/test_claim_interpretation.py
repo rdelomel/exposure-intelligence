@@ -110,3 +110,25 @@ def test_authentication_password_change_is_conditional():
     assert action["steps"] == [
         "If the organisation confirms customer credentials were affected: change your password on that service and anywhere you reused it."
     ]
+
+
+def _walk_strings(value):
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from _walk_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_strings(child)
+    elif isinstance(value, str):
+        yield value
+
+
+def test_every_password_related_interpretation_string_is_conditional():
+    result = interpret_claims([_report(["authentication_data_claimed"])])
+    prefix = "If the organisation confirms customer credentials were affected:"
+    sensitive = [
+        value for value in _walk_strings(result)
+        if any(term in value.casefold() for term in ("password", "passcode", "credential", "login"))
+    ]
+    assert sensitive
+    assert all(value.startswith(prefix) for value in sensitive)
