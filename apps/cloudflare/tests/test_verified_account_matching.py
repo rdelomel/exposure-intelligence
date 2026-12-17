@@ -579,3 +579,64 @@ def test_customer_fix_list_requires_fresh_step_up(worker):
     )
     locked = worker.client.get("/v1/fix-list")
     assert locked.status_code == 428
+
+
+def test_two_incidents_for_one_service_keep_distinct_report_and_fix_list_state(worker):
+    import hashlib
+    import json
+
+    _seed_fix_list_claim(worker)
+    second_correlation = hashlib.sha256(b"second independent incident").hexdigest()
+    second_claim_id = hashlib.sha256(b"second incident claim").hexdigest()
+    worker.db.conn.execute(
+        """INSERT INTO exposure_claims
+           (claim_id,correlation_key,source_id,source_family,source_reference,
+            source_url_fingerprint,published_at,claimed_incident_date,organisation,
+            domains_json,claimed_actor,assessed_actor,data_categories_json,claim_status,
+            confidence_score,confidence_band,confidence_factors_json,
+            corroborating_references_json,summary,first_observed_at,last_observed_at,
+            created_at,updated_at)
+           VALUES (?,?,'fix-list-source','public_disclosure','second-incident-ref',?,
+                   '2026-12-17','2026-12-12','Second Organisation',
+                   '["example.com"]',NULL,NULL,?,'new',70,'moderate','[]','[]',
+                   'Second public incident claim','2026-12-17','2026-12-17','2026-12-17','2026-12-17')""",
+        (
+            second_claim_id,
+            second_correlation,
+            hashlib.sha256(b"second-incident-ref").hexdigest(),
+            json.dumps(["personal_information_claimed"]),
+        ),
+    )
+    worker.db.conn.execute(
+        "INSERT INTO exposure_claim_domains (claim_id,domain) VALUES (?,?)",
+        (second_claim_id, "example.com"),
+    )
+
+    reports_response = worker.client.get("/v1/exposure-reports")
+    assert reports_response.status_code == 200, reports_response.text
+    reports = reports_response.json()["reports"]
+    assert len(reports) == 2
+    report_ids = {report["report_id"] for report in reports}
+    assert len(report_ids) == 2
+
+    fix_list = worker.client.get("/v1/fix-list")
+    assert fix_list.status_code == 200, fix_list.text
+    items = fix_list.json()["items"]
+    item_report_ids = {item["report_id"] for item in items}
+    assert item_report_ids == report_ids
+
+    # Completing an action for one incident must not complete or merge the other.
+    first_item = items[0]
+    completed = worker.client.post(
+        f"/v1/fix-list/{first_item['item_id']}/status",
+        json={"status": "completed"},
+    )
+    assert completed.status_code == 200, completed.text
+    refreshed = worker.client.get("/v1/fix-list")
+    assert refreshed.status_code == 200, refreshed.text
+    refreshed_items = refreshed.json()["items"]
+    completed_items = [item for item in refreshed_items if item["status"] == "completed"]
+    open_items = [item for item in refreshed_items if item["status"] == "open"]
+    assert len(completed_items) == 1
+    assert completed_items[0]["report_id"] == first_item["report_id"]
+    assert any(item["report_id"] != first_item["report_id"] for item in open_items)
