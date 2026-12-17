@@ -3,6 +3,27 @@ from test_auth import login
 EMAIL = "alice@example.test"
 PHONE = "+61400000000"
 
+
+def _all_json_keys(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield key
+            yield from _all_json_keys(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _all_json_keys(child)
+
+
+def _all_json_strings(value):
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from _all_json_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _all_json_strings(child)
+    elif isinstance(value, str):
+        yield value
+
 def _profile(worker, email=EMAIL, phone=PHONE):
     login(worker, email)
     identifiers = [{"kind": "email", "value": email}]
@@ -144,13 +165,26 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
                        'minimal','{display_name}','2026-12-17','2099-12-31','2026-12-17','2026-12-17')""",
             (source_id, display_name))
 
+    worker.db.conn.execute(
+        """INSERT INTO source_registry
+           (source_id,display_name,source_type,description,permission_status,enabled,
+            supported_identifier_kinds_json,permitted_purposes_json,collection_method,
+            permission_basis,terms_url,retention_policy,attribution_template,
+            last_reviewed_at,review_due_at,created_at,updated_at)
+           VALUES ('unapproved-source','Unapproved Publisher','public','Test source','pending_review',0,
+                   '[]','["exposure_claim_monitoring"]','metadata feed','test fixture permission',
+                   'https://example.test/terms','minimal','{display_name}',
+                   '2026-12-17','2099-12-31','2026-12-17','2026-12-17')"""
+    )
+
     correlation = hashlib.sha256(b"one public incident cluster").hexdigest()
     claims = [
-        ("public-source-a", "ref-a", ["email_address", "date_of_birth"]),
-        ("public-source-a", "ref-a-repeat", ["email_address"]),
-        ("public-source-b", "ref-b", ["phone_number"]),
+        ("public-source-a", "ref-a", ["contact_information", "personal_information_claimed"], 65),
+        ("public-source-a", "ref-a-repeat", ["contact_information"], 65),
+        ("public-source-b", "ref-b", ["contact_information"], 65),
+        ("unapproved-source", "ref-unapproved", ["authentication_data_claimed"], 100),
     ]
-    for index, (source_id, reference, categories) in enumerate(claims):
+    for index, (source_id, reference, categories, score) in enumerate(claims):
         claim_id = hashlib.sha256(f"claim-{index}".encode()).hexdigest()
         worker.db.conn.execute(
             """INSERT INTO exposure_claims
@@ -161,10 +195,11 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
                 corroborating_references_json,summary,first_observed_at,last_observed_at,
                 created_at,updated_at)
                VALUES (?,?,?,'public_disclosure',?,?,?,?,'Example Organisation',
-                       '[\"example.com\"]',NULL,NULL,?,'new',65,'moderate','[]','[]',
+                       '[\"example.com\"]',NULL,NULL,?,'new',?,?,'[]','[]',
                        'Public incident claim','2026-12-17','2026-12-17','2026-12-17','2026-12-17')""",
             (claim_id, correlation, source_id, reference, hashlib.sha256(reference.encode()).hexdigest(),
-             "2026-12-17", "2026-12-10", json.dumps(categories)))
+             "2026-12-17", "2026-12-10", json.dumps(categories), score,
+             "high" if score >= 80 else "moderate" if score >= 55 else "low"))
         worker.db.conn.execute(
             "INSERT INTO exposure_claim_domains (claim_id,domain) VALUES (?,?)",
             (claim_id, "example.com"))
@@ -176,7 +211,26 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
     assert report["multiple_source_ids_observed"] is True
     assert report["individual_record_inclusion"] == "not_confirmed"
     assert report["account_relationship"] == "customer_declared"
-    assert "Protect your email account" in [item["title"] for item in report["remediation"]]
+    assert report["data_categories"] == ["contact_information", "personal_information_claimed"]
+    assert report["evidence_tier"] == "T2"
+    assert report["claim_confidence"] == 65
+    assert report["claim_confidence_band"] == "moderate"
+    assert "authentication_data_claimed" not in report["data_categories"]
+    assert {source["source_id"] for source in report["sources"]} == {"public-source-a", "public-source-b"}
+    assert report["customer_message"].find("incident claim") >= 0
+    assert "incident report" not in report["customer_message"].lower()
+    assert any(item["id"] == "possible_contact_information"
+               for item in response.json()["interpretation"]["risks"])
+    assert all(item["id"].startswith("claim_")
+               for item in response.json()["interpretation"]["actions"])
+    assert "confidence" not in set(_all_json_keys(response.json()))
+    assert all(item["id"].startswith("claim_") for item in report["claim_actions"])
+    conditional_prefix = "If the organisation confirms customer credentials were affected:"
+    sensitive_strings = [
+        value for value in _all_json_strings(response.json())
+        if any(term in value.casefold() for term in ("password", "passcode", "credential", "login"))
+    ]
+    assert all(value.startswith(conditional_prefix) for value in sensitive_strings)
 
 def test_existing_brevo_setting_selects_channel_specific_email_and_sms(worker):
     worker.env.ENVIRONMENT = "production"

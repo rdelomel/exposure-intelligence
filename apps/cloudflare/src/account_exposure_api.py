@@ -14,8 +14,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
 
-from exposure_claim_pipeline import ClaimValidationError, normalise_domain
-from risk_interpretation import normalise_data_classes
+from exposure_claim_pipeline import DATA_CATEGORIES, ClaimValidationError, normalise_domain
+from claim_interpretation import evidence_tier, interpret_claims
 
 router = APIRouter()
 SESSION_COOKIE = "__Host-ei_session"
@@ -89,34 +89,6 @@ class AccountServiceInput(BaseModel):
         if value is not None:
             datetime.strptime(value, "%Y-%m-%d")
         return value
-
-
-def _remediation(categories: list[str]) -> list[dict]:
-    actions = {
-        "email_address": ("Protect your email account", "Use a unique password, enable MFA and review recovery options. Be alert for targeted phishing."),
-        "phone_number": ("Protect your mobile number", "Set a carrier account PIN or port-out lock. Watch for unexpected SIM or number-transfer activity."),
-        "password": ("Change reused passwords", "Change the password on the affected service and anywhere it was reused. Enable MFA or passkeys."),
-        "date_of_birth": ("Watch for identity misuse", "Be cautious of callers using personal details to sound legitimate. Contact organisations through independently verified channels."),
-        "physical_address": ("Be alert to targeted contact", "Treat unexpected mail, calls or messages using your address as untrusted until independently verified."),
-        "government_id": ("Get identity-support advice", "Contact the issuing authority if the organisation confirms identity-document exposure. In Australia, consider IDCARE support."),
-        "drivers_licence": ("Get identity-support advice", "Contact the issuing authority if the organisation confirms licence exposure. In Australia, consider IDCARE support."),
-        "passport": ("Get identity-support advice", "Contact the issuing authority if the organisation confirms passport exposure. In Australia, consider IDCARE support."),
-        "medicare_number": ("Get identity-support advice", "Contact Services Australia if Medicare details were involved and seek IDCARE guidance."),
-        "tax_file_number": ("Protect your tax identity", "Contact the ATO through its official channels if TFN exposure is confirmed."),
-        "bank_account": ("Review financial activity", "Contact your bank using the number on your card or its official website and review recent transactions."),
-        "payment_card": ("Review card activity", "Contact your card issuer through its official app or number and ask whether replacement is appropriate."),
-        "health": ("Protect sensitive information", "Be alert to targeted scams using health details and contact the organisation's privacy team for advice."),
-        "unknown": ("Check the organisation's notice", "Use the organisation's official website to confirm what information was involved and what protective steps it recommends."),
-    }
-    result = []
-    for category in categories or ["unknown"]:
-        item = actions.get(category)
-        if item and item[0] not in [x["title"] for x in result]:
-            result.append({"title": item[0], "steps": [item[1]]})
-    if not result:
-        item = actions["unknown"]
-        result.append({"title": item[0], "steps": [item[1]]})
-    return result
 
 
 @router.get("/v1/identity-profiles")
@@ -284,7 +256,13 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "source_confidence": [],
             })
             try:
-                item["data_categories"].update(normalise_data_classes(json.loads(row["data_categories_json"] or "[]")))
+                raw_categories = json.loads(row["data_categories_json"] or "[]")
+                if not isinstance(raw_categories, list):
+                    raise ValueError("data categories must be a list")
+                item["data_categories"].update(
+                    category for category in raw_categories
+                    if isinstance(category, str) and category in DATA_CATEGORIES
+                )
             except (TypeError, ValueError):
                 item["data_categories"].add("unknown")
             if row["source_id"] not in [source["source_id"] for source in item["sources"]]:
@@ -302,7 +280,7 @@ async def list_exposure_reports(session=Depends(_current_session)):
             categories = sorted(item["data_categories"] or {"unknown"})
             incident_date = item["claimed_incident_date"]
             joined_before = service["joined_before"]
-            reports.append({
+            report = {
                 "service": service["service_name"],
                 "service_domain": service["service_domain"],
                 "account_relationship": "customer_declared",
@@ -318,18 +296,27 @@ async def list_exposure_reports(session=Depends(_current_session)):
                 "data_categories": categories,
                 "sources": item["sources"],
                 "source_confidence": item["source_confidence"],
+                "claim_confidence": max((entry["score"] for entry in item["source_confidence"]), default=0),
+                "claim_confidence_band": (
+                    "high" if max((entry["score"] for entry in item["source_confidence"]), default=0) >= 80
+                    else "moderate" if max((entry["score"] for entry in item["source_confidence"]), default=0) >= 55
+                    else "low"
+                ),
+                "evidence_tier": evidence_tier({"data_categories": categories}),
                 "individual_record_inclusion": "not_confirmed",
                 "customer_message": (
-                    "You declared an account with this service. Public sources report an incident "
+                    "You declared an account with this service. Public sources make an incident claim "
                     "associated with the organisation and domain. This does not establish whether "
                     "your individual record was included."
                 ),
-                "remediation": _remediation(categories),
-            })
+            }
+            report["claim_actions"] = interpret_claims([report])["actions"]
+            reports.append(report)
     reports.sort(key=lambda item: item["last_observed_at"] or "", reverse=True)
     return {
         "reports": reports[:200],
         "count": min(len(reports), 200),
+        "interpretation": interpret_claims(reports[:200]),
         "methodology": (
             "Matches are based on customer-declared service domains and public incident claims. "
             "Distinct source count counts registered source IDs, not repeated posts. Distinct IDs are not necessarily independent publishers. "
