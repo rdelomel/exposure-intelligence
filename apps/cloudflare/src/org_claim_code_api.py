@@ -219,12 +219,30 @@ async def issue_org_claim_code(
         raise HTTPException(status_code=429, detail="Organisation claim-code issuance limit reached")
 
     value = _normalise(payload.identifier_kind, payload.recipient_identifier)
-    version = _current_key_version(payload.identifier_kind)
-    fingerprint = _identifier_fingerprint(payload.identifier_kind, value, version)
+    # Bind to the exact fingerprint version already verified on an active EI profile.
+    # This avoids silently breaking codes for older profiles after key rotation.
+    verified_rows = await db.prepare(
+        """SELECT i.identifier_fingerprint,i.fingerprint_key_version
+           FROM identity_identifiers i JOIN identity_profiles p ON p.id=i.profile_id
+           WHERE i.identifier_kind=? AND i.ownership_status='verified' AND p.status='active'"""
+    ).bind(payload.identifier_kind).all()
+    matched_fingerprint = None
+    for identifier in verified_rows.results:
+        candidate = _identifier_fingerprint(
+            payload.identifier_kind, value, identifier["fingerprint_key_version"]
+        )
+        if hmac.compare_digest(candidate, identifier["identifier_fingerprint"]):
+            matched_fingerprint = identifier["identifier_fingerprint"]
+            break
+    if not matched_fingerprint:
+        raise HTTPException(
+            status_code=422,
+            detail="The recipient must first verify this email or phone on an Exposure Intelligence account",
+        )
     code_id = str(uuid4())
     token = secrets.token_urlsafe(32)
     code_digest = _digest("org-claim-code", code_id + ":" + token)
-    binding = _digest("org-claim-binding", code_id + ":" + payload.identifier_kind + ":" + fingerprint)
+    binding = _digest("org-claim-binding", code_id + ":" + payload.identifier_kind + ":" + matched_fingerprint)
     now = _now()
     expires = now + CODE_TTL
     await db.prepare(
