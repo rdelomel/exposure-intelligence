@@ -153,6 +153,13 @@ class IssueClaimCodeInput(BaseModel):
     categories: list[str] = Field(default_factory=list, max_length=9)
     notification_reference: str | None = Field(default=None, max_length=120)
 
+    @field_validator("notification_reference")
+    @classmethod
+    def validate_notification_reference(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", value):
+            raise ValueError("Notification reference must be an opaque reference, not free text")
+        return value
+
     @field_validator("categories")
     @classmethod
     def validate_categories(cls, values: list[str]) -> list[str]:
@@ -222,18 +229,21 @@ async def issue_org_claim_code(
     # Bind to the exact fingerprint version already verified on an active EI profile.
     # This avoids silently breaking codes for older profiles after key rotation.
     verified_rows = await db.prepare(
-        """SELECT i.identifier_fingerprint,i.fingerprint_key_version
+        """SELECT i.id,i.identifier_fingerprint,i.fingerprint_key_version
            FROM identity_identifiers i JOIN identity_profiles p ON p.id=i.profile_id
            WHERE i.identifier_kind=? AND i.ownership_status='verified' AND p.status='active'"""
     ).bind(payload.identifier_kind).all()
+    matched_identifier_id = None
     matched_fingerprint = None
     for identifier in verified_rows.results:
         candidate = _identifier_fingerprint(
             payload.identifier_kind, value, identifier["fingerprint_key_version"]
         )
         if hmac.compare_digest(candidate, identifier["identifier_fingerprint"]):
+            if matched_identifier_id is not None:
+                raise HTTPException(status_code=409, detail="Recipient identifier is verified on multiple accounts; resolve ownership before issuing a code")
+            matched_identifier_id = identifier["id"]
             matched_fingerprint = identifier["identifier_fingerprint"]
-            break
     if not matched_fingerprint:
         raise HTTPException(
             status_code=422,
@@ -247,12 +257,12 @@ async def issue_org_claim_code(
     expires = now + CODE_TTL
     await db.prepare(
         """INSERT INTO org_claim_codes
-           (code_id,registration_id,incident_id,code_digest,identifier_kind,
+           (code_id,registration_id,bound_identifier_id,incident_id,code_digest,identifier_kind,
             identifier_binding_digest,categories_json,notification_reference,
             expires_at,created_at,issued_by)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?)"""
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"""
     ).bind(
-        code_id, registration_id, registration["incident_id"], code_digest,
+        code_id, registration_id, matched_identifier_id, registration["incident_id"], code_digest,
         payload.identifier_kind, binding, json.dumps(payload.categories),
         payload.notification_reference, expires.isoformat(), now.isoformat(),
         "account:" + session["account_id"],
@@ -296,7 +306,7 @@ async def redeem_org_claim_code(
         """UPDATE org_claim_codes SET attempts=attempts+1
            WHERE code_id=? AND redeemed_at IS NULL AND expires_at>? AND attempts<?
            RETURNING code_id,registration_id,incident_id,code_digest,identifier_kind,
-                     identifier_binding_digest,categories_json,notification_reference,expires_at"""
+                     identifier_binding_digest,bound_identifier_id,categories_json,notification_reference,expires_at"""
     ).bind(code_id, now.isoformat(), MAX_CODE_ATTEMPTS).first()
     if not row:
         raise HTTPException(status_code=404, detail="Claim code is invalid or unavailable")
@@ -304,23 +314,19 @@ async def redeem_org_claim_code(
     if not hmac.compare_digest(supplied_code_digest, row["code_digest"]):
         raise HTTPException(status_code=404, detail="Claim code is invalid or unavailable")
 
-    identifiers = await db.prepare(
+    identifier = await db.prepare(
         """SELECT i.identifier_kind,i.identifier_fingerprint
            FROM identity_identifiers i JOIN identity_profiles p ON p.id=i.profile_id
-           WHERE p.account_id=? AND p.status='active' AND i.ownership_status='verified'
-             AND i.identifier_kind IN ('email','phone')"""
-    ).bind(account_id).all()
+           WHERE i.id=? AND p.account_id=? AND p.status='active'
+             AND i.ownership_status='verified'"""
+    ).bind(row["bound_identifier_id"], account_id).first()
     matched = False
-    for identifier in identifiers.results:
-        if identifier["identifier_kind"] != row["identifier_kind"]:
-            continue
+    if identifier and identifier["identifier_kind"] == row["identifier_kind"]:
         expected = _digest(
             "org-claim-binding",
             code_id + ":" + row["identifier_kind"] + ":" + identifier["identifier_fingerprint"],
         )
-        if hmac.compare_digest(expected, row["identifier_binding_digest"]):
-            matched = True
-            break
+        matched = hmac.compare_digest(expected, row["identifier_binding_digest"])
     if not matched:
         raise HTTPException(status_code=403, detail="Claim code does not match an identifier verified on this account")
 
@@ -368,6 +374,7 @@ async def redeem_org_claim_code(
 
 @router.get("/v1/org-claim-codes")
 async def list_org_claim_redemptions(session=Depends(current_session)):
+    _recent_step_up(session)
     rows = (await worker_env.DB.prepare(
         """SELECT redemption_id,incident_id,organisation_name,categories_json,
                   notification_reference,evidence_tier,created_at,expires_at
