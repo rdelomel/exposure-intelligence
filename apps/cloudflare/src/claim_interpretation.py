@@ -146,7 +146,7 @@ def interpret_claims(reports: list[dict], today: date | None = None) -> dict:
         _SEVERITY_ORDER[item["severity"]], item["id"]
     ))
     actions = sorted(actions_by_id.values(), key=lambda item: (item["priority"], item["id"]))
-    overall = risks[0]["severity"] if risks else "none"
+    overall = max((risk["severity"] for risk in risks), key=lambda value: _SEVERITY_ORDER[value], default="none")
     return {
         "version": 1,
         "kind": "public_claim_interpretation",
