@@ -182,3 +182,76 @@ def test_task_listing_includes_only_currently_approved_minimal_source_descriptor
     }]
     assert "permission_basis" not in task["sources"][0]
     assert "terms_url" not in task["sources"][0]
+
+
+def test_source_runtime_breaker_opens_after_three_failures_and_allows_one_probe(worker):
+    from datetime import datetime, timedelta, timezone
+    import incident_source_runtime_controls as controls
+
+    seed_source(worker, "breaker-source", "public", "Open Web", "https://breaker.example.com/")
+    now = datetime(2026, 12, 17, 10, 0, tzinfo=timezone.utc)
+    for index in range(3):
+        task_id = f"failure-task-{index}"
+        assert asyncio.run(controls.claim_source(worker.db, "breaker-source", task_id, now))
+        asyncio.run(controls.record_source_result(worker.db, "breaker-source", task_id, False, now))
+    assert worker.db.scalar(
+        "SELECT consecutive_failures FROM incident_source_runtime WHERE source_id=?",
+        "breaker-source",
+    ) == 3
+    assert not asyncio.run(controls.claim_source(
+        worker.db, "breaker-source", "too-early", now + timedelta(seconds=30)
+    ))
+    probe_time = now + timedelta(seconds=61)
+    assert asyncio.run(controls.claim_source(
+        worker.db, "breaker-source", "half-open-winner", probe_time
+    ))
+    assert not asyncio.run(controls.claim_source(
+        worker.db, "breaker-source", "half-open-loser", probe_time
+    ))
+    asyncio.run(controls.record_source_result(
+        worker.db, "breaker-source", "half-open-winner", True, probe_time
+    ))
+    assert asyncio.run(controls.claim_source(
+        worker.db, "breaker-source", "closed-again", probe_time + timedelta(seconds=1)
+    ))
+
+
+def test_incident_task_claim_returns_only_sources_reserved_by_runtime_controls(worker):
+    import incident_investigation_api as incidents
+
+    observation_id = seed_report(worker)
+    seed_source(worker, "available-source", "public", "Open Web", "https://available.example.com/")
+    worker.env.EI_INCIDENT_RESEARCH_ENABLED = "true"
+    result = asyncio.run(incidents.create_from_report(observation_id))
+    task_id = worker.db.scalar(
+        "SELECT task_id FROM incident_research_tasks WHERE incident_id=? AND channel='open_web'",
+        result["incident_id"],
+    )
+    worker.env.EI_INCIDENT_RESEARCH_TOKEN = TOKEN
+    response = worker.client.post(
+        f"/internal/v1/incident-investigations/tasks/{task_id}/claim",
+        json={"worker_id": "web-crawler-01"},
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["allowed_source_ids"] == ["available-source"]
+    stored = worker.db.scalar(
+        "SELECT runtime_source_ids_json FROM incident_research_tasks WHERE task_id=?",
+        task_id,
+    )
+    assert __import__("json").loads(stored) == ["available-source"]
+
+
+def test_source_runtime_budget_counters_are_global_per_source_and_window(worker):
+    from datetime import datetime, timezone
+    import incident_source_runtime_controls as controls
+
+    seed_source(worker, "budget-source", "public", "Open Web", "https://budget.example.com/")
+    original = controls.SOURCE_HOURLY_TASK_LIMIT
+    controls.SOURCE_HOURLY_TASK_LIMIT = 1
+    try:
+        now = datetime(2026, 12, 17, 10, 0, tzinfo=timezone.utc)
+        assert asyncio.run(controls.claim_source(worker.db, "budget-source", "budget-task-1", now))
+        assert not asyncio.run(controls.claim_source(worker.db, "budget-source", "budget-task-2", now))
+    finally:
+        controls.SOURCE_HOURLY_TASK_LIMIT = original

@@ -17,7 +17,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
-from source_registry_governance import SourceNotApproved, require_approved_source
+from source_registry_governance import SourceNotApproved, require_approved_source\nfrom incident_source_runtime_controls import claim_source, record_source_result
 
 router = APIRouter(prefix="/internal/v1/incident-investigations")
 TOKEN_NAME = "EI_INCIDENT_RESEARCH_TOKEN"
@@ -334,7 +334,7 @@ async def claim_task(task_id: str, payload: ClaimRequest, authorization: str | N
     _auth(authorization)
     db = worker_env.DB
     row = await db.prepare(
-        "SELECT task_id,status,attempts FROM incident_research_tasks WHERE task_id=?"
+        "SELECT task_id,status,attempts,source_ids_json,channel FROM incident_research_tasks WHERE task_id=?"
     ).bind(task_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Research task not found")
@@ -344,17 +344,40 @@ async def claim_task(task_id: str, payload: ClaimRequest, authorization: str | N
     lease = _iso(now + timedelta(minutes=30))
     result = await db.prepare(
         """UPDATE incident_research_tasks SET status='claimed',worker_id=?,lease_expires_at=?,
-                  started_at=?,attempts=attempts+1
+                  started_at=?,attempts=attempts+1,runtime_source_ids_json='[]'
            WHERE task_id=? AND status='queued'"""
     ).bind(payload.worker_id, lease, _iso(now), task_id).run()
     changes = await _changes(db, result)
     if not changes:
         raise HTTPException(status_code=409, detail="Research task was claimed by another worker")
+
+    source_ids = json.loads(row["source_ids_json"]) if "source_ids_json" in row else []
+    # Revalidate approval and reserve source-level breaker/quota slots at claim time.
+    allowed_source_ids = []
+    for source_id in source_ids:
+        try:
+            await require_approved_source(
+                db, source_id, purpose="incident_research",
+                expected_source_types=CHANNEL_TYPES[row["channel"]], require_enabled=True,
+            )
+        except SourceNotApproved:
+            continue
+        if await claim_source(db, source_id, task_id, now):
+            allowed_source_ids.append(source_id)
+    if not allowed_source_ids:
+        await db.prepare(
+            """UPDATE incident_research_tasks SET status='queued',worker_id=NULL,
+               lease_expires_at=NULL,started_at=NULL WHERE task_id=? AND status='claimed'"""
+        ).bind(task_id).run()
+        raise HTTPException(status_code=423, detail="No approved sources are currently available within runtime limits")
+    await db.prepare(
+        "UPDATE incident_research_tasks SET runtime_source_ids_json=? WHERE task_id=?"
+    ).bind(json.dumps(allowed_source_ids), task_id).run()
     await db.prepare(
         "UPDATE incident_investigations SET status='running',updated_at=? WHERE incident_id=(SELECT incident_id FROM incident_research_tasks WHERE task_id=?)"
     ).bind(_iso(now), task_id).run()
     return {"task_id": task_id, "status": "claimed", "worker_id": payload.worker_id,
-            "lease_expires_at": lease}
+            "lease_expires_at": lease, "allowed_source_ids": allowed_source_ids}
 
 
 @router.post("/tasks/{task_id}/results")
@@ -373,7 +396,7 @@ async def submit_task_results(task_id: str, payload: ResultRequest,
         raise HTTPException(status_code=403, detail="Research task is claimed by a different worker")
     if task["lease_expires_at"] and task["lease_expires_at"] <= _iso():
         raise HTTPException(status_code=409, detail="Research task lease has expired")
-    source_ids = set(json.loads(task["source_ids_json"]))
+    source_ids = set(json.loads(task.get("runtime_source_ids_json") or "[]")) or set(json.loads(task["source_ids_json"]))
     if payload.status == "completed" and payload.error_code:
         raise HTTPException(status_code=422, detail="Completed task cannot include an error code")
     now = _iso()
@@ -434,6 +457,9 @@ async def submit_task_results(task_id: str, payload: ResultRequest,
                json.dumps(sorted(set(categories))), item.confidence, item.observed_at, fingerprint).run()
         changes = await _changes(db, result)
         inserted += int(bool(changes))
+    runtime_source_ids = json.loads(task.get("runtime_source_ids_json") or "[]")
+    for source_id in runtime_source_ids:
+        await record_source_result(db, source_id, task_id, payload.status != "failed")
     await db.prepare(
         """UPDATE incident_research_tasks SET status=?,error_code=?,completed_at=?,lease_expires_at=NULL
            WHERE task_id=? AND status='claimed'"""

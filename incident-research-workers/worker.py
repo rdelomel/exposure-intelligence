@@ -815,6 +815,10 @@ def process_task(task,updates=None):
     task_id=task["task_id"]
     claimed=api("POST",f"/internal/v1/incident-investigations/tasks/{task_id}/claim",{"worker_id":WORKER_ID})
     if claimed.get("status")!="claimed": return
+    allowed=set(claimed.get("allowed_source_ids", []))
+    task["sources"]=[source for source in task.get("sources", []) if source.get("source_id") in allowed]
+    if not task["sources"]:
+        raise WorkerError("no_sources_within_runtime_limits")
     TASK_DEADLINE = time.monotonic() + MAX_TASK_SECONDS
     TASK_REQUESTS = 0
     try:

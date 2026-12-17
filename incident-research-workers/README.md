@@ -142,6 +142,25 @@ account/global financial budget. A process restart resets its in-memory task
 counters. The source approval and purpose checks in the control plane remain
 mandatory; these limits do not approve or activate any source.
 
+## D1 source breaker and global quotas
+
+The control plane reserves approved source slots when a worker claims an incident
+research task. Each source has a D1-backed circuit breaker: three consecutive
+failed tasks open the circuit for 60 seconds, after which one task may acquire
+the 120-second half-open probe lease. A successful task closes the circuit;
+a failed probe reopens it. A task receives only the source IDs it successfully
+reserved, and the worker filters its source list before outbound requests.
+
+Global per-source task-start quotas are 100 per hour and 2,000 per UTC day.
+These quotas are independent of the worker's per-task 90-second/25-request
+limits. Quota rows are coarse operational counters and are pruned after two
+days. They are not per-customer budgets: incident research is triggered by
+public reporting and does not carry a customer account or personal identifier.
+
+The verified-owner gate and per-account quotas from the retired PR #8 proposal
+belong to customer identifier lookup flows, not this public incident-research
+queue. They must not be added here by inventing an account association.
+
 ## Operational checks
 
 - All three containers should remain running and log only their channel and worker ID.
