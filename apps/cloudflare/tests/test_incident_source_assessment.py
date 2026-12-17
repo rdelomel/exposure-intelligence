@@ -115,6 +115,21 @@ def test_human_rejection_disables_source_and_records_rejection(worker):
     ) == "rejected"
 
 
+def test_ai_assessment_decision_is_single_use(worker):
+    source_id = _register_telegram(worker)
+    _seed_assessment(worker, source_id)
+    asyncio.run(decide_assessment(
+        source_id, {"decision": "approved"}, "account:test-admin",
+        authorization=f"Bearer {TOKEN}",
+    ))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(decide_assessment(
+            source_id, {"decision": "rejected"}, "account:test-admin",
+            authorization=f"Bearer {TOKEN}",
+        ))
+    assert exc.value.status_code == 409
+
+
 def test_ai_decision_requires_a_pending_assessment(worker):
     source_id = _register_telegram(worker)
     with pytest.raises(HTTPException) as exc:
@@ -157,3 +172,6 @@ def test_admin_renders_ai_assessment_as_review_tile_with_separate_activation():
     assert "Reject source" in content
     assert "Activate incident research" in content
     assert "assessment_status" in content
+    assert "tg-basis" not in content
+    assert "tg-collection" not in content
+    assert "Register for AI assessment" in content
