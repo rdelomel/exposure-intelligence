@@ -94,7 +94,6 @@ def test_human_approval_records_decision_without_activation(worker):
     assessment_id = _seed_assessment(worker, source_id)
     result = asyncio.run(decide_assessment(
         source_id, {"decision": "approved"}, "account:test-admin",
-        authorization=f"Bearer {TOKEN}",
     ))
     assert result["assessment_id"] == assessment_id
     assert result["enabled"] is False
@@ -114,7 +113,6 @@ def test_human_rejection_disables_source_and_records_rejection(worker):
     assessment_id = _seed_assessment(worker, source_id)
     result = asyncio.run(decide_assessment(
         source_id, {"decision": "rejected"}, "account:test-admin",
-        authorization=f"Bearer {TOKEN}",
     ))
     assert result["enabled"] is False
     assert worker.db.scalar("SELECT enabled FROM source_registry WHERE source_id=?", source_id) == 0
@@ -131,12 +129,10 @@ def test_ai_assessment_decision_is_single_use(worker):
     _seed_assessment(worker, source_id)
     asyncio.run(decide_assessment(
         source_id, {"decision": "approved"}, "account:test-admin",
-        authorization=f"Bearer {TOKEN}",
     ))
     with pytest.raises(HTTPException) as exc:
         asyncio.run(decide_assessment(
             source_id, {"decision": "rejected"}, "account:test-admin",
-            authorization=f"Bearer {TOKEN}",
         ))
     assert exc.value.status_code == 409
 
@@ -147,7 +143,6 @@ def test_ai_decision_requires_a_pending_assessment(worker):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(decide_assessment(
             source_id, {"decision": "approved"}, "account:test-admin",
-            authorization=f"Bearer {TOKEN}",
         ))
     assert exc.value.status_code == 404
 
@@ -159,7 +154,6 @@ def test_ai_decision_requires_admin_reviewer_identity(worker):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(decide_assessment(
             source_id, {"decision": "approved"}, "operator",
-            authorization=f"Bearer {TOKEN}",
         ))
     assert exc.value.status_code == 403
 
