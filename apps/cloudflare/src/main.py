@@ -27,6 +27,7 @@ from incident_investigation_api import router as incident_investigation_router
 from account_exposure_api import router as account_exposure_router
 from identity_index_api import router as identity_index_router
 from org_query_api import router as org_query_router
+from org_claim_code_api import router as org_claim_code_router
 import source_discovery_api as source_discovery_module
 import source_governance_api as source_governance_module
 import public_breach_report_api as public_breach_report_module
@@ -45,6 +46,7 @@ app.include_router(incident_investigation_router)
 app.include_router(account_exposure_router)
 app.include_router(identity_index_router)
 app.include_router(org_query_router)
+app.include_router(org_claim_code_router)
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = timedelta(days=365)
 STALE_JOB_AFTER = timedelta(hours=1)
@@ -2243,6 +2245,18 @@ async def expire_results(db):
     await db.prepare(
         "DELETE FROM exposure_report_reauth_challenges WHERE expires_at <= ? OR consumed_at <= ?"
     ).bind(now_s, (now - timedelta(days=1)).isoformat()).run()
+
+    await db.prepare(
+        "DELETE FROM org_claim_redemptions WHERE expires_at <= ?"
+    ).bind(now_s).run()
+    await db.prepare(
+        """DELETE FROM org_claim_codes
+           WHERE (redeemed_at IS NULL AND expires_at <= ?)
+              OR (redeemed_at IS NOT NULL AND redeemed_at <= ?)"""
+    ).bind(now_s, (now - timedelta(days=90)).isoformat()).run()
+    await db.prepare(
+        "DELETE FROM org_claim_redemption_attempts WHERE created_at <= ?"
+    ).bind((now - timedelta(days=1)).isoformat()).run()
 
     # 2e. Audit events past retention (no identifiers stored; still time-bound).
     await db.prepare(
