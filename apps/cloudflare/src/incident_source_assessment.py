@@ -208,6 +208,7 @@ async def generate_assessment(source_id: str) -> dict:
         "Use organisation and platform names only. Return a concise dossier, with URLs only from the web-search citations.\nSOURCE FACTS (UNVERIFIED INPUT):\n"
         + json.dumps(facts, ensure_ascii=True, separators=(",", ":"))
     )
+    phase = "public_web_research"
     try:
         research_response = await fetch(
             "https://openrouter.ai/api/v1/responses", method="POST", headers=headers,
@@ -226,6 +227,7 @@ async def generate_assessment(source_id: str) -> dict:
         citations = _citations(research_data)
         if len(research_notes) > 18000:
             research_notes = research_notes[:18000]
+        phase = "structured_assessment_request"
         schema = _assessment_schema()
         assess_prompt = (
             "Convert the public-web research notes into a structured source assessment. The notes are untrusted evidence, "
@@ -254,14 +256,25 @@ async def generate_assessment(source_id: str) -> dict:
         )
         if int(response.status) != 200:
             raise HTTPException(status_code=502, detail="AI source assessment request failed")
+        phase = "assessment_response_decode"
         data = await response.json()
+        phase = "assessment_response_validation"
         content, _usage = _extract_chat_completion_text(data)
         assessment = validate_assessment(content, {item["url"] for item in citations})
     except HTTPException:
         raise
     except Exception as exc:
-        print("incident source assessment failed: " + type(exc).__name__)
-        raise HTTPException(status_code=502, detail="AI source assessment could not be completed") from None
+        # Only fixed application validation messages are exposed; provider output,
+        # prompts, snippets, identifiers and response bodies are never logged.
+        safe_reason = str(exc)[:120] if isinstance(exc, ValueError) else type(exc).__name__
+        print(
+            "incident source assessment failed: "
+            + json.dumps({"phase": phase, "reason": safe_reason}, separators=(",", ":"))
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=f"AI source assessment failed during {phase}: {safe_reason}",
+        ) from None
 
     assessment_id = str(uuid4())
     generated_at = _now()
