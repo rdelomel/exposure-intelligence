@@ -296,6 +296,9 @@ async def decide_assessment(source_id: str, payload: dict, reviewer_id: str,
         "have been independently verified for the incident_research purpose. AI findings and citations "
         "remain advisory evidence and do not themselves grant permission."
     )
+    previous_basis = str(source["permission_basis"] or "")
+    if previous_basis and not previous_basis.startswith("Pending AI"):
+        decision_basis += " Previously recorded permission basis: " + previous_basis
     approved_retention = (
         "Metadata-only scope; no message bodies, comments, member lists, personal contact details, "
         "images, videos, attachments, credentials, leaked records or historical backfill. "
