@@ -19,27 +19,17 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env, fetch
 
+from org_common import (
+    constant_time_equals, current_session, digest as _digest, now as _now,
+    recent_step_up as _recent_step_up, require_admin, same_origin as _same_origin,
+)
+
 router = APIRouter()
 DOMAIN_TTL = timedelta(hours=24)
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def _now_s() -> str:
     return _now().isoformat()
-
-
-def _secret() -> str:
-    value = str(getattr(worker_env, "IDENTIFIER_HMAC_KEY", "") or "")
-    if len(value) < 32:
-        raise HTTPException(status_code=503, detail="Service configuration incomplete")
-    return value
-
-
-def _digest(purpose: str, value: str) -> str:
-    return hmac.new(_secret().encode(), f"exposure-intelligence:{purpose}:v1:{value}".encode(), hashlib.sha256).hexdigest()
 
 
 def _normalise_domain(value: str) -> str:
@@ -110,59 +100,6 @@ class OrgQueryApprovalInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     decision: str = Field(pattern="^(approve|reject)$")
     approval_note: str = Field(min_length=20, max_length=1500)
-
-
-async def current_session(request: Request):
-    token = request.cookies.get("__Host-ei_session")
-    if not token:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    now = _now()
-    digest = _digest("session", token)
-    row = await worker_env.DB.prepare(
-        """SELECT s.id,s.account_id,s.absolute_expires_at,s.reauthenticated_at
-           FROM sessions s JOIN accounts a ON a.id=s.account_id
-           WHERE s.token_digest=? AND s.revoked_at IS NULL AND a.status='active'
-             AND s.idle_expires_at>? AND s.absolute_expires_at>?"""
-    ).bind(digest, now.isoformat(), now.isoformat()).first()
-    if not row:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    return {"session_id": row["id"], "account_id": row["account_id"], "reauthenticated_at": row["reauthenticated_at"]}
-
-
-def _recent_step_up(session: dict) -> None:
-    value = session.get("reauthenticated_at")
-    if not value:
-        raise HTTPException(status_code=403, detail="Fresh verification required")
-    try:
-        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=403, detail="Fresh verification required") from None
-    now = _now()
-    if stamp.tzinfo is None or now - stamp > timedelta(minutes=5) or stamp > now:
-        raise HTTPException(status_code=403, detail="Fresh verification required")
-
-
-async def require_admin(session=Depends(current_session)):
-    allowed = {v.strip() for v in str(getattr(worker_env, "EI_ADMIN_ACCOUNT_IDS", "") or "").split(",") if v.strip()}
-    if not allowed or session["account_id"] not in allowed:
-        raise HTTPException(status_code=403, detail="Administrator access required")
-    _recent_step_up(session)
-    return session
-
-
-def _same_origin(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if not origin:
-        raise HTTPException(status_code=403, detail="Origin header required")
-    parsed = urlsplit(origin)
-    if (
-        parsed.scheme != request.url.scheme
-        or parsed.netloc.casefold() != (request.headers.get("host") or "").casefold()
-        or parsed.path not in ("", "/") or parsed.query or parsed.fragment
-        or parsed.username or parsed.password
-        or request.headers.get("sec-fetch-site", "").lower() == "cross-site"
-    ):
-        raise HTTPException(status_code=403, detail="Cross-origin request refused")
 
 
 async def _incident_is_independently_corroborated(db, incident_id: str, domain: str) -> bool:
@@ -288,7 +225,7 @@ async def verify_org_query_domain(
             if answer.get("type") != 16:
                 continue
             value = str(answer.get("data", "")).replace('"', "")
-            if _digest("org-domain", registration_id + ":" + value) == row["domain_challenge_digest"]:
+            if constant_time_equals(_digest("org-domain", registration_id + ":" + value), row["domain_challenge_digest"]):
                 verified = True
                 break
     except Exception:

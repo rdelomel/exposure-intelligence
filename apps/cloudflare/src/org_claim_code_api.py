@@ -18,6 +18,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
 
+from org_common import (
+    constant_time_equals, current_session, digest as _digest, now as _now, secret as _secret,
+    recent_step_up as _recent_step_up, require_admin, same_origin as _same_origin,
+)
+
 router = APIRouter()
 CODE_TTL = timedelta(days=30)
 REDEMPTION_TTL = timedelta(days=90)
@@ -30,22 +35,6 @@ ALLOWED_CATEGORIES = {
     "business_information", "source_code_claimed",
     "intellectual_property_claimed", "internal_documents_claimed", "unknown",
 }
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _secret() -> str:
-    value = str(getattr(worker_env, "IDENTIFIER_HMAC_KEY", "") or "")
-    if len(value) < 32:
-        raise HTTPException(status_code=503, detail="Service configuration incomplete")
-    return value
-
-
-def _digest(purpose: str, value: str) -> str:
-    message = f"exposure-intelligence:{purpose}:v1:{value}".encode()
-    return hmac.new(_secret().encode(), message, hashlib.sha256).hexdigest()
 
 
 def _normalise(kind: str, value: str) -> str:
@@ -87,57 +76,6 @@ def _current_key_version(kind: str) -> str:
     versioned = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind.upper()}_{version_name}", "") or "")
     channel = str(getattr(worker_env, f"IDENTIFIER_HMAC_KEY_{kind.upper()}", "") or "")
     return configured if len(versioned or channel) >= 32 else "legacy-v1"
-
-
-def _recent_step_up(session: dict) -> None:
-    value = session.get("reauthenticated_at")
-    if not value:
-        raise HTTPException(status_code=403, detail="Fresh verification required")
-    try:
-        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        raise HTTPException(status_code=403, detail="Fresh verification required") from None
-    now = _now()
-    if stamp.tzinfo is None or now - stamp > timedelta(minutes=5) or stamp > now:
-        raise HTTPException(status_code=403, detail="Fresh verification required")
-
-
-def _same_origin(request: Request) -> None:
-    from urllib.parse import urlsplit
-    origin = request.headers.get("origin")
-    parsed = urlsplit(origin or "")
-    if (
-        not origin or parsed.scheme != request.url.scheme
-        or parsed.netloc.casefold() != (request.headers.get("host") or "").casefold()
-        or parsed.path not in ("", "/") or parsed.query or parsed.fragment
-        or parsed.username or parsed.password
-        or request.headers.get("sec-fetch-site", "").lower() == "cross-site"
-    ):
-        raise HTTPException(status_code=403, detail="Cross-origin request refused")
-
-
-async def current_session(request: Request):
-    token = request.cookies.get("__Host-ei_session")
-    if not token:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    now = _now().isoformat()
-    row = await worker_env.DB.prepare(
-        """SELECT s.id,s.account_id,s.reauthenticated_at FROM sessions s
-           JOIN accounts a ON a.id=s.account_id
-           WHERE s.token_digest=? AND s.revoked_at IS NULL AND a.status='active'
-             AND s.idle_expires_at>? AND s.absolute_expires_at>?"""
-    ).bind(_digest("session", token), now, now).first()
-    if not row:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    return dict(row)
-
-
-async def require_admin(session=Depends(current_session)):
-    allowed = {v.strip() for v in str(getattr(worker_env, "EI_ADMIN_ACCOUNT_IDS", "") or "").split(",") if v.strip()}
-    if not allowed or session["account_id"] not in allowed:
-        raise HTTPException(status_code=403, detail="Administrator access required")
-    _recent_step_up(session)
-    return session
 
 
 class ActivationInput(BaseModel):
