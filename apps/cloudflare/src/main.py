@@ -897,6 +897,9 @@ async def create_exposure_report_reauth_challenge(
         await db.prepare(
             "UPDATE exposure_report_reauth_challenges SET consumed_at=? WHERE id=?"
         ).bind(now.isoformat(), challenge_id).run()
+        await release_rate_limit(db, identifier_bucket)
+        await release_rate_limit(db, account_bucket)
+        await release_rate_limit(db, ip_bucket)
         raise
     await audit(db, "exposure_report_reauth_challenge_created",
                 account_id=session["account_id"], object_type="session",
