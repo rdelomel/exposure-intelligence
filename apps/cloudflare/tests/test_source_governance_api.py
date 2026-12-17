@@ -244,6 +244,7 @@ def test_telegram_incident_research_source_is_registered_pending_review_and_disa
     ).fetchone()
     assert source["source_type"] == "community"
     assert source["permission_status"] == "pending_review"
+    assert "no collection permission is asserted" in source["permission_basis"]
     assert source["enabled"] == 0
     assert source["permitted_purposes_json"] == '["incident_research"]'
     assert source["attribution_template"] == "{publisher} · {title} · {source_reference}"
