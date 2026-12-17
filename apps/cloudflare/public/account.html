@@ -70,7 +70,16 @@
 </div>
 <p id="reauth-message" aria-live="polite"></p>
 </div>
+<div class="actions"><h2 style="margin-right:auto">Matched incident claims</h2><button id="recheck-incidents">Re-check now</button></div>
+<p class="small">A re-check evaluates the latest approved public-claim information already available to Exposure Intelligence. It does not trigger a live crawl or establish that your individual record was included.</p>
 <div id="reports"><p class="sub">Add a service you use, then refresh your report.</p></div>
+</section>
+
+<section class="card" id="incident-history-section">
+<h2>Incident progress and history</h2>
+<p class="sub">Each re-check saves an immutable snapshot so you can see what changed over time. Snapshots are retained for up to 90 days.</p>
+<div id="incident-history-summary" class="note">Complete fresh verification to view your re-check history.</div>
+<div id="incident-history"><p class="sub">No re-check history loaded.</p></div>
 </section>
 
 <section class="card" id="fix-list-section">
@@ -95,6 +104,7 @@ async function refresh(){
  $("login-card").classList.add("hidden");$("dashboard").classList.remove("hidden");
  await Promise.all([loadProfiles(),loadServices(),loadReports()]);
  await loadFixList();
+ await loadIncidentHistory();
  return me;
 }
 $("login-form").addEventListener("submit",async e=>{e.preventDefault();msg($("login-message"),"Sending code…");try{const d=await api("/v1/auth/login-challenges",{method:"POST",body:JSON.stringify({email:$("login-email").value.trim()})});loginChallenge=d.challenge_id;$("login-code-panel").classList.remove("hidden");if(d.development_code)$("login-code").value=d.development_code;msg($("login-message"),d.development_code?"Development code ready.":"If this address can receive a code, one has been sent.");}catch(err){msg($("login-message"),err.message,"error")}});
@@ -131,10 +141,58 @@ async function loadFixList(){
   card.append(button);host.append(card);
  }
 }
-async function loadReports(){const host=$("reports");host.replaceChildren();let d;try{d=await api("/v1/exposure-reports");$("reauth-panel").classList.add("hidden")}catch(err){if(err.status===428){$("reauth-panel").classList.remove("hidden");host.append(node("p","Report details are locked until you complete a fresh one-time code check.","sub"));return}throw err}if(!d.reports.length){host.append(node("p","No public incident claims currently match your declared service domains.","sub"));return}for(const r of d.reports){const card=node("article",undefined,"row");card.append(node("h3",r.organisation+" · "+r.service));card.append(node("p",r.customer_message));card.append(node("p","Claimed incident date: "+(r.claimed_incident_date||"not established")+" · Distinct registered source IDs: "+r.distinct_source_count+" · "+(r.multiple_source_ids_observed?"multiple source IDs observed":"single source ID observed"),"small"));card.append(node("p","Reported data categories: "+r.data_categories.join(", ").replaceAll("_"," ")));const sources=node("ul");for(const s of r.sources)sources.append(node("li",s.source_name+" · "+s.source_reference));card.append(node("strong","Sources"),sources,node("strong","Suggested actions"));const actions=node("ul");for(const a of r.claim_actions){const li=node("li",a.title+": "+a.steps.join(" "));actions.append(li)}card.append(actions,node("p","Individual record inclusion: not confirmed.","note"));host.append(card)}}
+async function loadReports(){
+ const host=$("reports");host.replaceChildren();let d;
+ try{d=await api("/v1/exposure-reports");$("reauth-panel").classList.add("hidden")}
+ catch(err){if(err.status===428){$("reauth-panel").classList.remove("hidden");host.append(node("p","Report details are locked until you complete a fresh one-time code check.","sub"));return}throw err}
+ if(!d.reports.length){host.append(node("p","No public incident claims currently match your declared service domains.","sub"));return}
+ for(const r of d.reports){
+  const card=node("article",undefined,"row");card.append(node("h3",r.organisation+" · "+r.service));
+  card.append(node("p",r.customer_message));
+  card.append(node("p","Claimed incident date: "+(r.claimed_incident_date||"not established")+" · Distinct registered source IDs: "+r.distinct_source_count+" · "+(r.multiple_source_ids_observed?"multiple source IDs observed":"single source ID observed"),"small"));
+  card.append(node("p","Reported data categories: "+r.data_categories.join(", ").replaceAll("_"," ")));
+  const sources=node("ul");for(const s of r.sources)sources.append(node("li",s.source_name+" · "+s.source_reference));
+  card.append(node("strong","Sources"),sources,node("strong","Suggested actions"));
+  const actions=node("ul");for(const a of r.claim_actions)actions.append(node("li",a.title+": "+a.steps.join(" ")));
+  card.append(actions,node("p","Individual record inclusion: not confirmed.","note"));host.append(card);
+ }
+}
+async function runIncidentRecheck(){
+ const button=$("recheck-incidents");button.disabled=true;
+ try{
+  const result=await api("/v1/exposure-reports/recheck",{method:"POST",body:JSON.stringify({})});
+  msg($("login-message"),"Re-check saved: "+result.report_count+" current claim(s), "+result.new_count+" new, "+result.changed_count+" changed, "+result.not_currently_observed_count+" not currently observed.","success");
+  await Promise.all([loadReports(),loadFixList(),loadIncidentHistory()]);
+ }catch(err){msg($("login-message"),err.message,"error")}
+ finally{button.disabled=false}
+}
+async function loadIncidentHistory(){
+ const host=$("incident-history"),summary=$("incident-history-summary");host.replaceChildren();
+ let d;try{d=await api("/v1/exposure-reports/history")}
+ catch(err){summary.textContent=err.status===428?"Fresh verification is required before viewing re-check history.":err.message;host.append(node("p","Unlock report details to view history.","sub"));return}
+ if(!d.snapshots.length){summary.textContent="No re-checks saved yet. Choose Re-check now to create your first baseline snapshot.";host.append(node("p","Your first check establishes a baseline for future comparisons.","sub"));return}
+ const latest=d.snapshots[0];
+ summary.textContent=latest.report_count+" matched incident claim(s) in the latest snapshot · "+latest.new_count+" new · "+latest.changed_count+" changed · "+latest.not_currently_observed_count+" no longer observed in this check.";
+ for(const snapshot of d.snapshots){
+  const card=node("article",undefined,"row");
+  card.append(node("h3",new Date(snapshot.captured_at).toLocaleString()));
+  card.append(node("p",snapshot.report_count+" matched · "+snapshot.new_count+" new · "+snapshot.changed_count+" changed · "+snapshot.continuing_count+" continuing · "+snapshot.not_currently_observed_count+" not currently observed","small"));
+  if(snapshot.changes&&snapshot.changes.length){
+   const list=node("ul");
+   for(const change of snapshot.changes){
+    const label=change.status.replaceAll("_"," ");
+    const extra=change.changed_fields&&change.changed_fields.length?" · changed: "+change.changed_fields.join(", "):"";
+    list.append(node("li",(change.organisation||"Incident")+" · "+(change.service||"service")+" · "+label+extra));
+   }
+   card.append(list);
+  }
+  host.append(card);
+ }
+}
 $("reauth-send").addEventListener("click",async()=>{try{const [profile_id,identifier_id]= $("reauth-identifier").value.split("|");const result=await api("/v1/exposure-reports/reauth-challenges",{method:"POST",body:JSON.stringify({profile_id,identifier_id,identifier_value:$("reauth-value").value.trim()})});window.reauthChallengeId=result.challenge_id;$("reauth-code-panel").classList.remove("hidden");if(result.development_code)$("reauth-code").value=result.development_code;msg($("reauth-message"),result.development_code?"Development code: "+result.development_code:"A fresh code has been sent.","success")}catch(err){msg($("reauth-message"),err.message,"error")}});
-$("reauth-verify").addEventListener("click",async()=>{try{await api("/v1/exposure-reports/reauth-challenges/"+window.reauthChallengeId+"/verify",{method:"POST",body:JSON.stringify({code:$("reauth-code").value.replace(/\D/g,"")})});$("reauth-panel").classList.add("hidden");$("reauth-code-panel").classList.add("hidden");msg($("reauth-message"),"Report access refreshed for five minutes.","success");await loadReports()}catch(err){msg($("reauth-message"),err.message,"error")}});
-$("refresh-reports").addEventListener("click",()=>loadReports().then(loadFixList).catch(err=>msg($("login-message"),err.message,"error")));\n$("refresh-fix-list").addEventListener("click",()=>loadFixList().catch(err=>msg($("login-message"),err.message,"error")));
+$("reauth-verify").addEventListener("click",async()=>{try{await api("/v1/exposure-reports/reauth-challenges/"+window.reauthChallengeId+"/verify",{method:"POST",body:JSON.stringify({code:$("reauth-code").value.replace(/\D/g,"")})});$("reauth-panel").classList.add("hidden");$("reauth-code-panel").classList.add("hidden");msg($("reauth-message"),"Report access refreshed for five minutes.","success");await loadReports();await loadIncidentHistory()}catch(err){msg($("reauth-message"),err.message,"error")}});
+$("recheck-incidents").addEventListener("click",runIncidentRecheck);
+$("refresh-reports").addEventListener("click",()=>loadReports().then(loadFixList).then(loadIncidentHistory).catch(err=>msg($("login-message"),err.message,"error")));\n$("refresh-fix-list").addEventListener("click",()=>loadFixList().catch(err=>msg($("login-message"),err.message,"error")));
 api("/v1/auth/session").then(refresh).catch(()=>{$("session").textContent="Not signed in";$("login-card").classList.remove("hidden")});
 </script>
 </body>

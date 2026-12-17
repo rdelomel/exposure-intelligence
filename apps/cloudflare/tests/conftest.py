@@ -104,6 +104,7 @@ def worker(monkeypatch):
     sys.modules.pop("identity_index_api", None)
     sys.modules.pop("org_query_api", None)
     sys.modules.pop("org_claim_code_api", None)
+    sys.modules.pop("customer_incident_history_api", None)
     sys.modules.pop("public_breach_report_poller", None)
     sys.modules.pop("exposure_review_api", None)
     sys.modules.pop("exposure_source_health_api", None)
