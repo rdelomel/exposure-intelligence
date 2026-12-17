@@ -683,7 +683,7 @@ async def current_session(request: Request):
         raise unauthenticated
     db, now = d1(), datetime.now(timezone.utc)
     row = await db.prepare(
-        """SELECT s.id, s.account_id, s.absolute_expires_at FROM sessions s JOIN accounts a ON a.id = s.account_id
+        """SELECT s.id, s.account_id, s.absolute_expires_at, s.reauthenticated_at FROM sessions s JOIN accounts a ON a.id = s.account_id
            WHERE s.token_digest = ? AND s.revoked_at IS NULL AND a.status = 'active'
              AND s.idle_expires_at > ? AND s.absolute_expires_at > ?"""
     ).bind(session_digest(_secret(), token), now.isoformat(), now.isoformat()).first()
@@ -693,7 +693,25 @@ async def current_session(request: Request):
     await db.prepare(
         "UPDATE sessions SET last_seen_at = ?, idle_expires_at = ? WHERE id = ?"
     ).bind(now.isoformat(), idle.isoformat(), row["id"]).run()
-    return {"session_id": row["id"], "account_id": row["account_id"]}
+    return {"session_id": row["id"], "account_id": row["account_id"], "reauthenticated_at": row["reauthenticated_at"]}
+
+
+def require_recent_reauthentication(session: dict) -> None:
+    try:
+        verified_at = datetime.fromisoformat(session["reauthenticated_at"]) if session.get("reauthenticated_at") else None
+        now = datetime.now(timezone.utc)
+        recent = bool(
+            verified_at
+            and verified_at <= now + timedelta(minutes=1)
+            and now - verified_at <= REPORT_REAUTH_VALIDITY
+        )
+    except (TypeError, ValueError):
+        recent = False
+    if not recent:
+        raise HTTPException(
+            status_code=428,
+            detail="Fresh email or phone verification is required before viewing exposure details",
+        )
 
 
 async def get_owned_profile(db, profile_id: str, account_id: str):
@@ -1176,6 +1194,7 @@ async def test_webz_connector(
 ):
     """One-shot Webz.io diagnostic. Results are returned minimally and never persisted."""
     require_same_origin(request)
+    require_recent_reauthentication(session)
     secret = getattr(worker_env, "WEBZ_API_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Webz.io API secret is not configured")
@@ -1524,6 +1543,7 @@ async def create_investigation(
     payload: InvestigationRequest, request: Request, session=Depends(current_session)
 ):
     require_same_origin(request)
+    require_recent_reauthentication(session)
     secret = getattr(worker_env, "IDENTIFIER_HMAC_KEY", None)
     if not secret:
         raise HTTPException(status_code=503, detail="Service configuration incomplete")
@@ -2134,6 +2154,7 @@ async def read_identity_profile(profile_id: str, session=Depends(current_session
 async def read_investigation(
     investigation_id: str, request: Request, session=Depends(current_session)
 ):
+    require_recent_reauthentication(session)
     db = d1()
     row = await get_owned_investigation(db, investigation_id, session["account_id"])
     if row["expires_at"] and row["expires_at"] <= now_iso():
