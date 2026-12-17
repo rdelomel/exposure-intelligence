@@ -303,15 +303,19 @@ async def redeem_org_claim_code(
     if not re.fullmatch(r"[0-9a-f-]{36}", code_id):
         raise HTTPException(status_code=404, detail="Claim code is invalid or unavailable")
     row = await db.prepare(
-        """UPDATE org_claim_codes SET attempts=attempts+1
-           WHERE code_id=? AND redeemed_at IS NULL AND expires_at>? AND attempts<?
-           RETURNING code_id,registration_id,incident_id,code_digest,identifier_kind,
-                     identifier_binding_digest,bound_identifier_id,categories_json,notification_reference,expires_at"""
+        """SELECT code_id,registration_id,incident_id,code_digest,identifier_kind,
+                  identifier_binding_digest,bound_identifier_id,categories_json,
+                  notification_reference,expires_at
+           FROM org_claim_codes
+           WHERE code_id=? AND redeemed_at IS NULL AND expires_at>? AND attempts<?"""
     ).bind(code_id, now.isoformat(), MAX_CODE_ATTEMPTS).first()
     if not row:
         raise HTTPException(status_code=404, detail="Claim code is invalid or unavailable")
     supplied_code_digest = _digest("org-claim-code", code_id + ":" + token)
     if not hmac.compare_digest(supplied_code_digest, row["code_digest"]):
+        await db.prepare(
+            "UPDATE org_claim_codes SET attempts=attempts+1 WHERE code_id=? AND attempts<? AND redeemed_at IS NULL"
+        ).bind(code_id, MAX_CODE_ATTEMPTS).run()
         raise HTTPException(status_code=404, detail="Claim code is invalid or unavailable")
 
     identifier = await db.prepare(
