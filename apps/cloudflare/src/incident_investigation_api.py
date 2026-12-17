@@ -334,7 +334,7 @@ async def claim_task(task_id: str, payload: ClaimRequest, authorization: str | N
     _auth(authorization)
     db = worker_env.DB
     row = await db.prepare(
-        "SELECT task_id,status,attempts FROM incident_research_tasks WHERE task_id=?"
+        "SELECT task_id,status,attempts,source_ids_json,channel FROM incident_research_tasks WHERE task_id=?"
     ).bind(task_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Research task not found")
