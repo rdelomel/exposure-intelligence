@@ -266,6 +266,20 @@ def test_telegram_incident_research_source_is_registered_approved_but_disabled(w
     assert worker.db.scalar("SELECT COUNT(*) FROM source_assessments") == 1
 
 
+def _approve_ai_assessment_fixture(worker, source_id):
+    now = datetime.now(timezone.utc).isoformat()
+    worker.db.conn.execute(
+        """INSERT INTO incident_source_ai_assessments
+           (assessment_id,source_id,generated_at,model,assessment_status,recommendation,
+            risk_level,summary,findings_json,proposed_scope_json,excluded_data_json,
+            unknowns_json,citations_json,reviewed_by,reviewed_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        ("ai-assessment-fixture-" + source_id, source_id, now, "test-model", "approved",
+         "approve", "low", "Human-approved fixture assessment for activation regression testing.",
+         "[]", "[]", "[]", "[]", "[]", "account:test-admin", now),
+    )
+
+
 def test_telegram_source_activation_is_separate_and_audited(worker):
     auth = headers(worker)
     response = worker.client.post(
@@ -273,6 +287,7 @@ def test_telegram_source_activation_is_separate_and_audited(worker):
         json=telegram_registration(), headers=auth,
     )
     source_id = response.json()["source_id"]
+    _approve_ai_assessment_fixture(worker, source_id)
     activated = worker.client.post(
         f"/internal/v1/source-governance/incident-research-sources/{source_id}/activate",
         json={"reviewer_id": "operator-1", "reviewer_note": "Bot admin and channel scope confirmed; begin new-post metadata monitoring."},
