@@ -319,13 +319,14 @@ def test_telegram_source_rejects_non_channel_or_non_telegram_urls(worker):
     assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
 
 
-def test_telegram_admin_form_has_distinct_terms_url_and_review_checkbox_ids():
+def test_telegram_admin_form_is_minimal_ai_assessment_intake():
     from pathlib import Path
 
     admin_html = Path(__file__).parents[1] / "public" / "admin.html"
     content = admin_html.read_text(encoding="utf-8")
     assert 'id="tg-terms-url"' in content
-    assert 'id="tg-terms-reviewed"' in content
     assert 'id="tg-terms"' not in content
+    assert 'id="tg-basis"' not in content
+    assert 'id="tg-terms-reviewed"' not in content
     assert 'terms_url:v("terms-url")' in content
-    assert 'terms_reviewed:c("terms-reviewed")' in content
+    assert 'Register for AI assessment' in content
