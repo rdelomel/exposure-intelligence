@@ -179,12 +179,12 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
 
     correlation = hashlib.sha256(b"one public incident cluster").hexdigest()
     claims = [
-        ("public-source-a", "ref-a", ["contact_information", "personal_information_claimed"]),
-        ("public-source-a", "ref-a-repeat", ["contact_information"]),
-        ("public-source-b", "ref-b", ["contact_information"]),
-        ("unapproved-source", "ref-unapproved", ["authentication_data_claimed"]),
+        ("public-source-a", "ref-a", ["contact_information", "personal_information_claimed"], 65),
+        ("public-source-a", "ref-a-repeat", ["contact_information"], 65),
+        ("public-source-b", "ref-b", ["contact_information"], 65),
+        ("unapproved-source", "ref-unapproved", ["authentication_data_claimed"], 100),
     ]
-    for index, (source_id, reference, categories) in enumerate(claims):
+    for index, (source_id, reference, categories, score) in enumerate(claims):
         claim_id = hashlib.sha256(f"claim-{index}".encode()).hexdigest()
         worker.db.conn.execute(
             """INSERT INTO exposure_claims
@@ -195,10 +195,11 @@ def test_account_to_incident_report_preserves_honest_match_semantics(worker):
                 corroborating_references_json,summary,first_observed_at,last_observed_at,
                 created_at,updated_at)
                VALUES (?,?,?,'public_disclosure',?,?,?,?,'Example Organisation',
-                       '[\"example.com\"]',NULL,NULL,?,'new',65,'moderate','[]','[]',
+                       '[\"example.com\"]',NULL,NULL,?,'new',?,?,'[]','[]',
                        'Public incident claim','2026-12-17','2026-12-17','2026-12-17','2026-12-17')""",
             (claim_id, correlation, source_id, reference, hashlib.sha256(reference.encode()).hexdigest(),
-             "2026-12-17", "2026-12-10", json.dumps(categories)))
+             "2026-12-17", "2026-12-10", json.dumps(categories), score,
+             "high" if score >= 80 else "moderate" if score >= 55 else "low"))
         worker.db.conn.execute(
             "INSERT INTO exposure_claim_domains (claim_id,domain) VALUES (?,?)",
             (claim_id, "example.com"))
