@@ -104,6 +104,7 @@ async function refresh(){
  $("login-card").classList.add("hidden");$("dashboard").classList.remove("hidden");
  await Promise.all([loadProfiles(),loadServices(),loadReports()]);
  await loadFixList();
+ await loadIncidentHistory();
  return me;
 }
 $("login-form").addEventListener("submit",async e=>{e.preventDefault();msg($("login-message"),"Sending code…");try{const d=await api("/v1/auth/login-challenges",{method:"POST",body:JSON.stringify({email:$("login-email").value.trim()})});loginChallenge=d.challenge_id;$("login-code-panel").classList.remove("hidden");if(d.development_code)$("login-code").value=d.development_code;msg($("login-message"),d.development_code?"Development code ready.":"If this address can receive a code, one has been sent.");}catch(err){msg($("login-message"),err.message,"error")}});
@@ -189,9 +190,9 @@ async function loadIncidentHistory(){
  }
 }
 $("reauth-send").addEventListener("click",async()=>{try{const [profile_id,identifier_id]= $("reauth-identifier").value.split("|");const result=await api("/v1/exposure-reports/reauth-challenges",{method:"POST",body:JSON.stringify({profile_id,identifier_id,identifier_value:$("reauth-value").value.trim()})});window.reauthChallengeId=result.challenge_id;$("reauth-code-panel").classList.remove("hidden");if(result.development_code)$("reauth-code").value=result.development_code;msg($("reauth-message"),result.development_code?"Development code: "+result.development_code:"A fresh code has been sent.","success")}catch(err){msg($("reauth-message"),err.message,"error")}});
-$("reauth-verify").addEventListener("click",async()=>{try{await api("/v1/exposure-reports/reauth-challenges/"+window.reauthChallengeId+"/verify",{method:"POST",body:JSON.stringify({code:$("reauth-code").value.replace(/\D/g,"")})});$("reauth-panel").classList.add("hidden");$("reauth-code-panel").classList.add("hidden");msg($("reauth-message"),"Report access refreshed for five minutes.","success");await loadReports()}catch(err){msg($("reauth-message"),err.message,"error")}});
+$("reauth-verify").addEventListener("click",async()=>{try{await api("/v1/exposure-reports/reauth-challenges/"+window.reauthChallengeId+"/verify",{method:"POST",body:JSON.stringify({code:$("reauth-code").value.replace(/\D/g,"")})});$("reauth-panel").classList.add("hidden");$("reauth-code-panel").classList.add("hidden");msg($("reauth-message"),"Report access refreshed for five minutes.","success");await loadReports();await loadIncidentHistory()}catch(err){msg($("reauth-message"),err.message,"error")}});
 $("recheck-incidents").addEventListener("click",runIncidentRecheck);
-$("refresh-reports").addEventListener("click",()=>loadReports().then(loadFixList).catch(err=>msg($("login-message"),err.message,"error")));$("refresh-reports").addEventListener("click",()=>loadReports().then(loadFixList).then(loadIncidentHistory).catch(err=>msg($("login-message"),err.message,"error")));\n$("refresh-fix-list").addEventListener("click",()=>loadFixList().catch(err=>msg($("login-message"),err.message,"error")));
+$("refresh-reports").addEventListener("click",()=>loadReports().then(loadFixList).then(loadIncidentHistory).catch(err=>msg($("login-message"),err.message,"error")));\n$("refresh-fix-list").addEventListener("click",()=>loadFixList().catch(err=>msg($("login-message"),err.message,"error")));
 api("/v1/auth/session").then(refresh).catch(()=>{$("session").textContent="Not signed in";$("login-card").classList.remove("hidden")});
 </script>
 </body>
