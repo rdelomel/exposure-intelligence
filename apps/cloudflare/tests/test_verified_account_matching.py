@@ -206,3 +206,45 @@ def test_customer_can_delete_all_declared_services(worker):
     deleted = worker.client.delete("/v1/account-services")
     assert deleted.status_code == 200
     assert worker.client.get("/v1/account-services").json()["services"] == []
+
+def test_exposure_report_details_require_fresh_step_up_code(worker):
+    profile = _profile(worker, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    session = worker.client.get("/v1/auth/session").json()
+    session_id = worker.db.conn.execute(
+        "SELECT id FROM sessions WHERE account_id=? ORDER BY created_at DESC LIMIT 1",
+        (session["account_id"],),
+    ).fetchone()["id"]
+    worker.db.conn.execute(
+        "UPDATE sessions SET reauthenticated_at=? WHERE id=?",
+        ("2000-01-01T00:00:00+00:00", session_id),
+    )
+    locked = worker.client.get("/v1/exposure-reports")
+    assert locked.status_code == 428
+
+    identifier = profile["identifiers"][0]
+    challenge = worker.client.post("/v1/exposure-reports/reauth-challenges", json={
+        "profile_id": profile["id"],
+        "identifier_id": identifier["id"],
+        "identifier_value": EMAIL,
+    })
+    assert challenge.status_code == 200, challenge.text
+    code = challenge.json()["development_code"]
+    verified = worker.client.post(
+        f"/v1/exposure-reports/reauth-challenges/{challenge.json()['challenge_id']}/verify",
+        json={"code": code},
+    )
+    assert verified.status_code == 200, verified.text
+    unlocked = worker.client.get("/v1/exposure-reports")
+    assert unlocked.status_code == 200, unlocked.text
+
+
+def test_report_step_up_rejects_unverified_or_mismatched_identifier(worker):
+    profile = _profile(worker, phone=None)
+    identifier = profile["identifiers"][0]
+    response = worker.client.post("/v1/exposure-reports/reauth-challenges", json={
+        "profile_id": profile["id"],
+        "identifier_id": identifier["id"],
+        "identifier_value": "other@example.test",
+    })
+    assert response.status_code == 403
