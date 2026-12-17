@@ -124,6 +124,8 @@ def validate_assessment(value: str, citation_urls: set[str]) -> dict:
             not isinstance(item, str) or not 3 <= len(item) <= 400 for item in raw
         ):
             raise ValueError(f"Invalid {field}")
+        if any(_contains_personal_identifier(item) for item in raw):
+            raise ValueError(f"{field} contains a personal identifier")
         arrays[field] = raw
     return {
         "summary": parsed["summary"], "recommendation": parsed["recommendation"],
