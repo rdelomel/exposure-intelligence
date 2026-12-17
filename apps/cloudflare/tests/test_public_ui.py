@@ -127,6 +127,8 @@ def test_verified_exposure_dashboard_is_linked_and_uses_private_account_routes()
         "/v1/identity-verification/",
         "/v1/account-services",
         "/v1/exposure-reports",
+        "/v1/exposure-reports/reauth-challenges",
+        "fresh verification required",
         "not confirmed",
     ):
         assert phrase.lower() in ACCOUNT.lower(), phrase
