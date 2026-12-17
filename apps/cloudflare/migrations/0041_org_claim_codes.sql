@@ -39,3 +39,11 @@ CREATE TABLE IF NOT EXISTS org_claim_redemptions (
 );
 CREATE INDEX IF NOT EXISTS idx_org_claim_redemptions_account
     ON org_claim_redemptions(account_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS org_claim_redemption_attempts (
+    attempt_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_claim_attempts_account
+    ON org_claim_redemption_attempts(account_id, created_at);
