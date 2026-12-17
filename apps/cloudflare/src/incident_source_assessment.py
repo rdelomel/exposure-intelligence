@@ -18,6 +18,12 @@ TOPICS = {
     "privacy_risk", "retention", "security", "jurisdiction", "attribution",
 }
 STATUSES = {"verified", "inferred", "unknown", "contradicted"}
+_EMAIL_PATTERN = re.compile(r"\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", re.IGNORECASE)
+_PHONE_PATTERN = re.compile(r"(?<!\\w)(?:\\+?61|0)4\\d{8}(?!\\w)|(?<!\\d)\\d{10,15}(?!\\d)")
+
+
+def _contains_personal_identifier(value: str) -> bool:
+    return bool(_EMAIL_PATTERN.search(value) or _PHONE_PATTERN.search(value))
 
 
 def _now() -> str:
@@ -89,6 +95,8 @@ def validate_assessment(value: str, citation_urls: set[str]) -> dict:
         raise ValueError("Unsupported risk level")
     if not isinstance(parsed["summary"], str) or not 20 <= len(parsed["summary"]) <= 1200:
         raise ValueError("AI assessment summary is outside the permitted length")
+    if _contains_personal_identifier(parsed["summary"]):
+        raise ValueError("AI assessment summary contains a personal identifier")
     if not isinstance(parsed["findings"], list) or len(parsed["findings"]) > 12:
         raise ValueError("Invalid AI findings")
     findings = []
@@ -99,8 +107,12 @@ def validate_assessment(value: str, citation_urls: set[str]) -> dict:
             raise ValueError("Invalid AI finding classification")
         if not isinstance(item["finding"], str) or not 10 <= len(item["finding"]) <= 600:
             raise ValueError("AI finding text is outside the permitted length")
+        if _contains_personal_identifier(item["finding"]):
+            raise ValueError("AI finding contains a personal identifier")
         if not isinstance(item["caveat"], str) or len(item["caveat"]) > 400:
             raise ValueError("AI finding caveat is outside the permitted length")
+        if _contains_personal_identifier(item["caveat"]):
+            raise ValueError("AI finding caveat contains a personal identifier")
         urls = item["evidence_urls"]
         if not isinstance(urls, list) or len(urls) > 5 or any(url not in citation_urls for url in urls):
             raise ValueError("AI finding references evidence that was not returned by web search")
