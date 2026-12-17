@@ -450,10 +450,14 @@ def test_admin_source_independence_review_is_audited_and_never_enables_source(wo
     assert denied.status_code == 403
 
     worker.env.EI_ADMIN_ACCOUNT_IDS = account_id
+    # The shared TestClient fixture supplies Origin by default; remove it to
+    # exercise a genuinely absent Origin header on this request.
+    worker.client.headers.pop("Origin", None)
     no_origin = worker.client.post(
         "/v1/admin/sources/pending-independence/independence",
         json={"independence_group":"publisher-a","reviewed":True})
     assert no_origin.status_code == 403
+    worker.client.headers["Origin"] = "https://testserver"
 
     reviewed = worker.client.post(
         "/v1/admin/sources/pending-independence/independence",
