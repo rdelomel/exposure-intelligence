@@ -16,21 +16,7 @@ def telegram_registration():
         "channel_name": "Telegram · Aussie Breach Watch",
         "source_url": "https://t.me/AussieBreachWatch",
         "terms_url": "https://telegram.org/tos",
-        "permission_basis": "Channel administrator explicitly authorised the bot to read new public posts and process metadata for incident research.",
-        "retention_policy": "Metadata only; no message bodies, attachments, credentials or personal data retained.",
-        "attribution_template": "{publisher} · {title} · {source_reference}",
-        "reviewer_note": "Verified channel ownership, bot access and the permitted metadata-only scope.",
         "review_due_at": (datetime.now(timezone.utc) + timedelta(days=90)).isoformat(),
-        "permission_access": True,
-        "permission_collection": True,
-        "permission_processing": True,
-        "permission_retention": True,
-        "terms_reviewed": True,
-        "privacy_reviewed": True,
-        "provenance_reviewed": True,
-        "retention_reviewed": True,
-        "security_reviewed": True,
-        "jurisdiction_reviewed": True,
     }
 
 
