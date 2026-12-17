@@ -61,3 +61,46 @@ def test_org_query_registration_migration_is_disabled_by_default(worker):
     columns = {r["name"] for r in worker.db.conn.execute("PRAGMA table_info(org_query_registrations)")}
     assert {"domain_verified_at", "approval_status", "enabled", "incident_id"} <= columns
     assert worker.db.scalar("SELECT COUNT(*) FROM org_query_registrations") == 0
+
+
+
+def test_org_query_admin_routes_require_fresh_five_minute_step_up(worker):
+    from datetime import datetime, timedelta, timezone
+    import org_query_api
+
+    worker.env.EI_ADMIN_ACCOUNT_IDS = "admin-account"
+    worker.main.app.dependency_overrides[org_query_api.current_session] = lambda: {
+        "session_id": "admin-session",
+        "account_id": "admin-account",
+        "reauthenticated_at": None,
+    }
+    missing = worker.client.get("/v1/admin/org-query/registrations")
+    assert missing.status_code == 403
+    assert missing.json()["detail"] == "Fresh verification required"
+
+    stale_at = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
+    worker.main.app.dependency_overrides[org_query_api.current_session] = lambda: {
+        "session_id": "admin-session",
+        "account_id": "admin-account",
+        "reauthenticated_at": stale_at,
+    }
+    stale = worker.client.get("/v1/admin/org-query/registrations")
+    assert stale.status_code == 403
+
+    future_at = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+    worker.main.app.dependency_overrides[org_query_api.current_session] = lambda: {
+        "session_id": "admin-session",
+        "account_id": "admin-account",
+        "reauthenticated_at": future_at,
+    }
+    future = worker.client.get("/v1/admin/org-query/registrations")
+    assert future.status_code == 403
+
+    worker.main.app.dependency_overrides[org_query_api.current_session] = lambda: {
+        "session_id": "admin-session",
+        "account_id": "admin-account",
+        "reauthenticated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    allowed = worker.client.get("/v1/admin/org-query/registrations")
+    assert allowed.status_code == 200
+    assert allowed.json()["registrations"] == []

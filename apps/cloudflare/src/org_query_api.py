@@ -129,10 +129,24 @@ async def current_session(request: Request):
     return {"session_id": row["id"], "account_id": row["account_id"], "reauthenticated_at": row["reauthenticated_at"]}
 
 
+def _recent_step_up(session: dict) -> None:
+    value = session.get("reauthenticated_at")
+    if not value:
+        raise HTTPException(status_code=403, detail="Fresh verification required")
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=403, detail="Fresh verification required") from None
+    now = _now()
+    if stamp.tzinfo is None or now - stamp > timedelta(minutes=5) or stamp > now:
+        raise HTTPException(status_code=403, detail="Fresh verification required")
+
+
 async def require_admin(session=Depends(current_session)):
     allowed = {v.strip() for v in str(getattr(worker_env, "EI_ADMIN_ACCOUNT_IDS", "") or "").split(",") if v.strip()}
     if not allowed or session["account_id"] not in allowed:
         raise HTTPException(status_code=403, detail="Administrator access required")
+    _recent_step_up(session)
     return session
 
 
