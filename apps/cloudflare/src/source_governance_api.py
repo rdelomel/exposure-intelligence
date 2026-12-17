@@ -316,7 +316,7 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
             discovery_method,discovery_notes,assessment_status,proposed_identifier_kinds_json,
             proposed_purposes_json,created_at,updated_at)
            VALUES (?,?,?,'community',?,?, 'operator_submitted',?,'pending_review','[]',?,?,?)"""
-    ).bind(candidate_id, payload.display_name, channel_name, payload.display_name,
+    ).bind(candidate_id, payload.display_name, channel_name, None,
            payload.source_url, "Registered for AI source permission assessment.", purposes, now, now).run()
     await db.prepare(
         """INSERT INTO source_assessments
@@ -342,7 +342,7 @@ async def register_incident_research_source(payload: IncidentResearchSourceRegis
                    'Telegram Bot API; new public channel posts only; metadata-only; no history or backfill',
                    ?,?,?, 'Public Telegram channel', 'Cloudflare D1 metadata store', ?,?,NULL,?,?,?)"""
     ).bind(
-        source_id, payload.display_name, channel_name, payload.display_name,
+        source_id, payload.display_name, channel_name, None,
         "Community Telegram source awaiting AI-assisted permission review.",
         purposes, pending_basis, terms_url, payload.source_url,
         pending_retention, attribution, due, now, now,
