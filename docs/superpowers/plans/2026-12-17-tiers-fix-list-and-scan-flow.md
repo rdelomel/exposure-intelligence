@@ -4,7 +4,7 @@
 
 **Goal:** A signed-in person with verified identifiers and declared services gets an honest, tiered exposure report, a prioritised fix list they can tick off, and a re-check that shows progress.
 
-**Architecture:** Build on the matcher already on `main` (`account_exposure_api.py`, PR #66). Extract report building into a function, label each report with an evidence tier, run it through `risk_interpretation` with a severity cap, and persist the resulting actions as a per-account checklist plus one snapshot per explicit re-check. UI is updated on the existing pages.
+**Architecture:** Build on the matcher already on `main` (`account_exposure_api.py`, PR #66). First preserve broad public-claim categories and repair category-specific remediation. Add a separate pure `claim_interpretation.py` module with its own broad-category rules and hard severity/action caps; do not call or modify `risk_interpretation`. Then label reports with evidence tiers and persist claim actions as a per-account checklist plus one snapshot per explicit re-check. UI is updated on the existing pages.
 
 **Tech Stack:** Cloudflare Python Worker, FastAPI, D1, pytest with `FakeD1` and the stubbed `workers` module (`apps/cloudflare/tests/conftest.py`), plain HTML/JS.
 
@@ -15,20 +15,22 @@
 - Base on current `main` (after PR #66). The older plan `2026-12-14-scan-and-fix-list.md` is superseded.
 - Synthetic data only; no real provider adapter, crawler or stolen-data handling.
 - No raw identifiers in logs or DB; checklist and snapshot rows hold playbook action ids, risk ids and severities only, never service names or domains.
-- Evidence tiers: T1 account declared + incident corroborated; T2 = T1 + claimed categories; T3 is reserved (interface only, nothing produces it yet). T1/T2 are "possible" and capped at severity `medium`; never `critical` or `high`.
+- Evidence tiers: T1 = account declared + approved public incident claim associated with the declared service domain; T2 = T1 + broad claimed categories; T3 is reserved (interface only, nothing produces it yet). T1/T2 are possible claims, not confirmed individual matches. Their separate claim interpretation is capped at severity `medium`; no action has priority 1. A single source is not described as corroborated.
 - Wording: never "probably affected", "your data was found", or "dark web" in API copy or UI. Reports keep `individual_record_inclusion: "not_confirmed"`. No ads on results pages.
 - Exposure detail needs a fresh step-up code (`require_recent_reauthentication(session)`, 5 minutes). Foreign objects return 404. State-changing routes call `require_same_origin(request)`.
 - Tests: `cd apps/cloudflare && python3 -m pytest tests -q`; extra `TestClient`s must send `Origin: https://testserver`.
-- Next migrations are `0038` and later. Commits end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` and `Claude-Session: https://claude.ai/code/session_01LsETy4GLWyKtQsrARAu1QK`.
+- Next migrations: `0038` adds source independence groups; `0039` creates checklist and snapshot tables. Do not add fabricated Claude co-author or session trailers to commits.
 
 ## Review Focus
 
 1. A verified email that belongs to another account cannot be used through the Webz diagnostic, and the provider is not called (Task 0).
-2. A report whose categories are only `unknown` is T1, produces no risk above `low`, and is never labelled T3 (Task 1).
-3. Declared service with no claims: empty report, empty today list, copy "No public incident reports found for the services you declared. This is not a guarantee." never "safe" (Tasks 1 and 4).
+2. Broad claim categories are preserved without mapping to specific personal-data classes; a report with only `unknown` is T1 (Task 1).
+3. Every subset of the nine broad categories stays at or below medium severity, has no priority-1 action, and emits no specific personal-data risk or action (Task 1).
+4. A single-source leak-site claim is labelled `single_source`, never corroborated or independent; separate source IDs sharing an independence group are `multiple_sources` (Task 1).
+5. Declared service with no claims: empty report, empty today list, copy "No public incident reports found for the services you declared. This is not a guarantee." never "safe" (Tasks 1 and 4).
 4. Removing a declared service resolves its checklist items on the next re-check without deleting ticked ones (Task 2).
 5. Reading the checklist without a fresh step-up returns 428; another account's item id returns 404 and changes nothing (Task 2).
-6. Checklist and snapshot rows contain no service name or domain (Tasks 2 and 3).
+7. Checklist and snapshot rows contain no service name or domain (Tasks 2 and 3).
 
 ---
 
@@ -46,18 +48,29 @@
 ### Task 1: Evidence tiers and interpretation
 
 **Files:**
-- Modify: `apps/cloudflare/src/account_exposure_api.py`, `apps/cloudflare/src/risk_interpretation.py`
-- Test: `apps/cloudflare/tests/test_evidence_tiers.py`
+- Modify: `apps/cloudflare/src/account_exposure_api.py`, `apps/cloudflare/src/source_governance_api.py` (or the current source-registration module)
+- Create: `apps/cloudflare/src/claim_interpretation.py`
+- Test: `apps/cloudflare/tests/test_evidence_tiers.py`, `apps/cloudflare/tests/test_claim_interpretation.py`
+- Migration: `apps/cloudflare/migrations/0038_source_independence_groups.sql`
 
 **Interfaces:**
 - Produces:
   - `async def build_reports(db, account_id: str) -> list[dict]`: the report-building body of `list_exposure_reports`, extracted with no behaviour change (the route keeps its step-up check and calls this).
-  - `def evidence_tier(report: dict) -> str` returning `"T1"` when categories are only `["unknown"]`, else `"T2"`.
-  - `def reports_to_findings(reports: list[dict]) -> list[dict]`: one finding per report with `source_name=organisation`, `source_reference=<correlation key or organisation+date>`, `confidence=100`, `data_classes=categories`, `breach_date=claimed_incident_date`, `source_type="public_claim"`.
-  - `interpret(findings, today=None, severity_cap: str | None = None) -> dict` in `risk_interpretation.py`: when `severity_cap` is set, any risk or action priority above that severity is lowered to it, each risk gets `"possibility": "possible"`, and `overall` respects the cap.
-  - `/v1/exposure-reports` response gains per-report `evidence_tier` and top-level `interpretation` (from `interpret(..., severity_cap="medium")`). Existing `remediation` field stays unchanged.
+  - Preserve the claim pipeline's broad `DATA_CATEGORIES` through report grouping; do not pass them through `normalise_data_classes`. Fix `_remediation` to recognise the broad keys.
+  - `def evidence_tier(report: dict) -> str` returning `"T1"` when categories are only `["unknown"]`, else `"T2"`. T1 does not require corroboration.
+  - `source_registry.independence_group`: migration backfills existing rows to `source_id`; registration defaults new rows to their own `source_id` unless an administrator explicitly assigns a reviewed group.
+  - `corroboration` is `single_source` for one source ID; `multiple_sources` for multiple IDs in one independence group; `independent_publishers` only when at least two distinct reviewed independence groups are represented.
+  - `def interpret_claims(reports: list[dict], today=None) -> dict` in `claim_interpretation.py`: pure rules over broad categories only. Output uses `claim_confidence`, `match_basis="customer_declared_service_domain"`, `individual_record_inclusion="not_confirmed"`, and `possibility="possible"`. It has no `accounts` list and no `matched` wording. `MAX_CLAIM_SEVERITY="medium"` is enforced as a final clamp; claim action priority is never 1.
+  - `risk_interpretation.py` remains unchanged. Do not create `reports_to_findings`, do not pass claim confidence as match confidence, and do not add a severity-cap parameter to the existing interpreter.
+  - `/v1/exposure-reports` response gains per-report `evidence_tier` and `corroboration`, plus top-level `interpretation` from `interpret_claims`. Existing specific-investigation behaviour is untouched.
 
-- [ ] **Step 1: Write failing tests**: `test_unknown_only_report_is_t1`, `test_known_categories_report_is_t2`, `test_no_report_is_labelled_t3`, `test_t1_t2_interpretation_never_exceeds_medium` (use a report with `government_id` and `password`, assert `overall` is `medium` or lower and no risk has severity `high` or `critical`), `test_empty_reports_have_empty_actions`, `test_interpret_without_cap_is_unchanged` (existing rules still reach `critical`), `test_extracted_build_reports_matches_route_output`.
+- [ ] **Step 1: Write failing tests first for the live bug**: `test_matcher_preserves_broad_categories`, `test_claim_and_specific_vocabularies_do_not_overlap`, and `_remediation` coverage for every broad category. Confirm existing output currently collapses every public claim category to `unknown`.
+- [ ] **Step 2: Add source independence migration and registration defaults**. Backfill `independence_group=source_id`; application code uses `source_id` fallback for any legacy null.
+- [ ] **Step 3: Add claim interpretation tests**: `test_unknown_only_report_is_t1`, `test_known_categories_report_is_t2`, `test_no_report_is_labelled_t3`, `test_every_category_subset_stays_capped` (all 512 subsets of the nine categories; never above medium and no priority 1), `test_broad_categories_never_emit_specific_risks_or_actions`, `test_all_categories_together_still_no_identity_fraud_kit`, `test_organisation_only_categories_create_no_customer_actions`, `test_output_contains_no_specific_class_names`, `test_single_source_is_not_labelled_corroborated`, `test_low_band_claim_gets_notice_action_only`, and `test_claim_interpretation_uses_claim_confidence_not_match_confidence`.
+- [ ] **Step 4: Extract** `build_reports`; run the full suite, expect all existing tests pass.
+- [ ] **Step 5: Implement** `evidence_tier`, `claim_interpretation.interpret_claims`, the category-preservation fix and `_remediation` keys, and add `evidence_tier`, `corroboration` and `interpretation` to the route response. Do not alter `risk_interpretation`.
+- [ ] **Step 6: Run** the full suite, including existing specific-class interpretation tests; expected all pass unchanged.
+- [ ] **Step 7: Commit** `Add evidence tiers and separate claim interpretation`.
 - [ ] **Step 2: Run** `python3 -m pytest tests/test_evidence_tiers.py -q`. Expected: FAIL.
 - [ ] **Step 3: Extract** `build_reports`; run the full suite, expect all existing tests pass unchanged.
 - [ ] **Step 4: Implement** `evidence_tier`, `reports_to_findings`, `severity_cap`, and add `evidence_tier` and `interpretation` to the route response.
@@ -67,7 +80,7 @@
 ### Task 2: Persistent checklist, re-check and progress
 
 **Files:**
-- Create: `apps/cloudflare/migrations/0038_action_items_and_snapshots.sql`, `apps/cloudflare/src/checklist.py`, `apps/cloudflare/tests/test_checklist.py`
+- Create: `apps/cloudflare/migrations/0039_action_items_and_snapshots.sql`, `apps/cloudflare/src/checklist.py`, `apps/cloudflare/tests/test_checklist.py`
 - Modify: `apps/cloudflare/src/main.py` (include router and extend `expire_results`)
 
 **Interfaces:**
