@@ -292,3 +292,27 @@ A later secret-detection stage would be a separate design requiring explicit
 source/purpose approval, transient scanning in a trusted worker, immediate
 redaction and strict tests proving that no secret value or snippet reaches
 logs, the control plane, D1 or user-facing reports.
+
+
+## Redacted-only secret detection core (offline utility)
+
+`secret_scanner.py` is a standalone, in-memory pattern detector intended for
+future explicitly authorised public-source scanning. It has no network,
+filesystem, logging or persistence code. It accepts text supplied by a caller
+and returns only a detector category and 1-based line number. It never returns
+a matched value, surrounding text, filename, URL or content snippet.
+
+The initial detector set covers selected AWS access-key identifiers, GitHub
+tokens, Slack tokens, Google API keys, Stripe live secret keys, private-key
+PEM headers and credential-like assignments. It is intentionally not a
+complete secret scanner and can produce false positives or miss formats.
+Placeholders are excluded. Input is bounded to 1 MB, pathological long lines
+are skipped, and output is capped at 100 findings.
+
+This utility is not connected to any live source, Gist fetch, repository scan,
+queue submission or database. Do not wire it to a collector until the source
+and purpose have been separately approved and the integration proves that
+source content is discarded immediately and only redacted findings leave the
+scanner process. Never log scanner input, exception text containing input,
+matched values or snippets. The returned line number is a triage locator,
+not permission to fetch or retain surrounding source.
