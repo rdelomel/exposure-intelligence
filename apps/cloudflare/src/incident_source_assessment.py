@@ -154,7 +154,7 @@ async def generate_assessment(source_id: str, authorization: str | None = None) 
     if int(source["enabled"]) == 1:
         raise HTTPException(status_code=409, detail="Suspend collection before generating a new source assessment")
     existing_assessment = await db.prepare(
-        "SELECT assessment_id FROM incident_source_ai_assessments WHERE source_id=? LIMIT 1"
+        "SELECT assessment_id FROM incident_source_ai_assessments WHERE source_id=? AND assessment_status='pending' LIMIT 1"
     ).bind(source_id).first()
     if existing_assessment:
         raise HTTPException(status_code=409, detail="A source assessment already exists; review the current tile")
