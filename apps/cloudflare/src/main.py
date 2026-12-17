@@ -1010,7 +1010,7 @@ async def admin_source_intelligence(session=Depends(require_admin)):
     research_sources = (await db.prepare(
         """SELECT source_id,display_name,channel_name,operator_name,source_type,source_url,
                   permission_status,enabled,permitted_purposes_json,permission_basis,terms_url,
-                  retention_policy,last_reviewed_at,review_due_at,created_at
+                  retention_policy,attribution_template,collection_method,last_reviewed_at,review_due_at,created_at
            FROM source_registry
            WHERE source_type='community' AND permitted_purposes_json LIKE '%incident_research%'
            ORDER BY enabled DESC,display_name LIMIT 100"""
