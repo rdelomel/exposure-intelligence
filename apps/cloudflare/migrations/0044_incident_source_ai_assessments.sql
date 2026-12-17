@@ -19,5 +19,7 @@ CREATE TABLE incident_source_ai_assessments (
     reviewed_by TEXT,
     reviewed_at TEXT
 );
-CREATE UNIQUE INDEX idx_incident_source_ai_assessments_source
-    ON incident_source_ai_assessments(source_id);
+CREATE INDEX idx_incident_source_ai_assessments_latest
+    ON incident_source_ai_assessments(source_id, generated_at DESC);
+CREATE UNIQUE INDEX idx_incident_source_ai_assessments_one_pending
+    ON incident_source_ai_assessments(source_id) WHERE assessment_status='pending';
