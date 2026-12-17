@@ -262,7 +262,9 @@ async def decide_assessment(source_id: str, payload: dict, reviewer_id: str,
     _auth(authorization)
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,99}", source_id):
         raise HTTPException(status_code=422, detail="Invalid source ID")
-    if not isinstance(payload, dict) or set(payload) != {"decision"} or payload["decision"] not in {"approved", "rejected"}:
+    if (not isinstance(payload, dict) or set(payload) != {"decision"}
+            or not isinstance(payload.get("decision"), str)
+            or payload["decision"] not in {"approved", "rejected"}):
         raise HTTPException(status_code=422, detail="Decision must be approved or rejected")
     if not isinstance(reviewer_id, str) or not reviewer_id.startswith("account:"):
         raise HTTPException(status_code=403, detail="Administrator identity is required")
