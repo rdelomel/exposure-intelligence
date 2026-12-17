@@ -444,7 +444,7 @@ async def get_customer_fix_list(session=Depends(_current_session)):
         "completed_count": completed_count,
         "progress_percent": round(completed_count * 100 / len(items)) if items else 0,
         "retention_days": 90,
-        "coverage_note": "This checklist reflects currently matched public incident claims and suggested actions. It is not a complete inventory of incidents or proof that an individual record was included.",
+        "coverage_note": "This checklist reflects currently matched public incident claims and suggested actions. It is not a complete inventory of incidents; it is not proof that an individual record was included.",
     }
 
 
