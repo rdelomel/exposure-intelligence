@@ -595,6 +595,14 @@ function showError(message) {
   heading.textContent = "Something went wrong";
   const body = document.createElement("p");
   body.className = "error";
+  if (/fresh email or phone verification/i.test(String(message))) {
+    body.textContent = "For your privacy, this check needs a fresh one-time code. Open your dashboard and complete the step-up verification before viewing exposure details.";
+    const link = document.createElement("a");
+    link.href = "/account.html";
+    link.textContent = "Open my exposure dashboard";
+    result.append(heading, body, link);
+    return;
+  }
   if (/verified on your own identity profile|only verified email and phone/i.test(String(message))) {
     body.textContent = "Before checking an email or mobile, add it to your private dashboard and verify that you control it. This prevents searches against someone else's unverified details.";
     const link = document.createElement("a");
