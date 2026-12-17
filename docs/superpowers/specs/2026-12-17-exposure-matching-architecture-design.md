@@ -1,7 +1,14 @@
 # Exposure matching architecture (design)
 
-Status: draft for Remi's approval. Supersedes the build order in `2026-12-14-scan-and-fix-list-design.md`; that spec's goals still stand.
+Status: approved in principle by Remi (with the five amendments below, now folded in). Supersedes the build order in `2026-12-14-scan-and-fix-list-design.md`; that spec's goals still stand.
 Not legal advice. Items marked "counsel" need a lawyer before any real dataset is accepted.
+
+## Already built on `main` (as of PR #66, 2026-12-17)
+- Webz diagnostic now needs a fresh step-up code and an email verified on the caller's own profile; account and identifier rate limits.
+- Verified email/phone profiles (E.164 for AU mobiles), declared services (`/v1/account-services`) and `/v1/exposure-reports` matching declared domains to public claims. Output always says `individual_record_inclusion: not_confirmed`.
+- Synthetic-only HMAC ingestion runner (no network, no filesystem) and a signed synthetic import endpoint; real mode is blocked.
+- Not built: evidence-tier labels, integration with `risk_interpretation`, persistent checklist and progress, one-page scan flow, coverage wording, `org_query`, `org_claim_code`. Remaining gap in tests: no test that a verified email belonging to another account cannot be used through Webz.
+- Deployment: the PR #66 head showed a failing Cloudflare Workers Build check. Resolve before relying on `main` in production.
 
 ## Intent
 Tell Australians something genuinely useful about their exposure: which of their accounts were involved in a corroborated incident, what was likely taken, whether their own record is confirmed, and what to do. Not a list of breached companies, and not a copy of HIBP.
@@ -28,9 +35,11 @@ Tell Australians something genuinely useful about their exposure: which of their
 |---|---|---|
 | T1 | Account declared + incident corroborated | "You have an account with X. X reported an incident." |
 | T2 | T1 + claimed categories | "…involving emails and dates of birth. We can't confirm your record was included." |
-| T3 | Record confirmed by a C mode | "X confirms your record was included." (or "X says you are not in its affected list", never "you are safe") |
+| T3 | An organisation or authorised supplier reports inclusion via a C mode | "X reports that your record was included." (or "X says you are not in its affected list", never "you are safe") |
 
-Interpretation rules (`risk_interpretation`) treat T1/T2 as "possible": soft tasks only, never critical. Only T3 may drive critical or high risk from that incident.
+A signed response proves which organisation made the statement, not that the statement is correct; wording attributes it to the organisation.
+
+Evidence tier is separate from risk severity. T1/T2 are "possible exposure": soft tasks only. T3 makes a high or critical assessment *eligible*; the actual severity still depends on the categories involved, incident age and remediation already done (`risk_interpretation`).
 
 ## Supplier modes (layer C)
 Each source declares one mode. Default is `claims_only`.
@@ -45,16 +54,17 @@ Each source declares one mode. Default is `claims_only`.
 
 ### org_query (organisation-side matching)
 The organisation answers "is this person in your affected list?" and we never hold the list.
-- Registration: the organisation must map to a layer A corroborated incident for a domain it controls (verified out of band). It receives a per-incident matching key and registers an HTTPS endpoint and a signing key. No corroborated incident, no registration; this stops anyone self-registering to harvest checks.
-- Request (signed by us): keyed token `HMAC(org_key, normalised verified identifier)`, incident id, nonce, consent record id. No raw identifier leaves us. One identifier kind per check (email or phone).
-- Consent: the person sees the organisation's name and what is sent before each check, and can decline.
+- Registration requires all of: verified control of the relevant domain; evidence linking the organisation to a layer A corroborated incident; confirmation that it is authorised to answer affected-person checks for that incident; and a named representative with an audit trail. Domain control alone is not enough (it would let a domain owner claim authority over an unrelated incident). Approval is a human decision recorded in the audit log.
+- Keys: a separate matching key per organisation and per incident, domain-separated by identifier kind and purpose. Registers an HTTPS endpoint and a signing key. No arbitrary or redirecting URLs.
+- Request (signed by us): keyed token `HMAC(org_incident_key, kind-separated normalised verified identifier)`, incident id, request id, timestamp, nonce, consent record id. Replay protection on both sides. No raw identifier leaves us. One identifier kind per check.
+- Consent: the token is pseudonymous, not anonymous. The organisation can compare it with its own records and may identify the customer. The consent screen says the organisation will receive a check from this person, names it, and lets them decline.
 - Response (signed, strict schema): `affected | not_found | unknown`, optional category list from our controlled vocabulary, optional notification reference. Never URLs or HTML. TTL bounded.
 - Limits: per-organisation and per-person volume caps, timeout, circuit breaker (PR #8 controls), uniform timing. `not_found` is shown as the organisation's statement, never as proof of safety.
 - The organisation learns only that a person it already holds checked; it cannot enumerate other users.
 - Later option: OPRF/PSI so the organisation learns nothing about the identifier.
 
 ### org_claim_code (notification companion)
-The organisation notifies affected people itself and includes a single-use code or link. We hold no list; we hold digests of unredeemed codes. Redeeming a code on a verified account records T3 for that incident only. We mint codes via an authenticated API, or accept signed tokens.
+The organisation notifies affected people itself and includes a single-use code or link. We hold no list; we hold keyed digests of unredeemed codes. Codes are high entropy, single-use, time-limited and guess-rate-limited, and bound to the incident and, where the organisation supplies it, to the verified identifier the notification went to, so a forwarded code cannot be redeemed by someone else. Redeeming a code on a verified account records T3 for that incident only. We mint codes via an authenticated API, or accept signed tokens.
 
 ### org_hashed_list
 The organisation hashes its affected list locally with a per-incident key and uploads tags only. We never see raw identifiers. We hold personal information (tags), so this is gated like `authorised_dataset`.
@@ -71,13 +81,14 @@ Transient ingestion of a lawfully supplied dataset: extract identifiers in memor
 - Re-verify when an identifier changes. Account has shared-inbox and reassigned-number caveats in the UI copy.
 - Admin routes cannot look up identifiers. The existing `/v1/sources/webz/test` route violates this today (any signed-in account, any email) and must be gated or removed first.
 
-## What gets built before any real dataset
-1. Account declarations and the account-to-incident matcher with T1 to T3 tiers and wording (synthetic incidents).
-2. Fix list, checklist and progress (existing plan tasks 1 and 2).
-3. One-page scan flow and honest coverage wording (existing plan tasks 3 and 4).
-4. org_query contract (OpenAPI), request signing/verification, consent screen, and a mock organisation server in tests.
-5. org_claim_code mint and redeem.
-6. Ingestion skeleton for `org_hashed_list` and `authorised_dataset` on synthetic data, behind the technical gate.
+## What gets built before any real dataset (approved order)
+0. Close out Webz: add the cross-account ownership test, resolve the failing Workers Build, deploy. (Gate is merged; this is verification.)
+1. Evidence tiers and wording on the existing matcher; feed matches into `risk_interpretation` with T1/T2 as "possible"; T3 interface only.
+2. Persistent fix list, checklist and progress; one-page scan flow and honest coverage wording.
+3. `org_query`: OpenAPI contract, signed request/response with replay protection, organisation registration workflow, consent screen, mock organisation server in tests.
+4. `org_claim_code`: issuance, identifier binding, redemption, single-use protection.
+5. Extend the existing synthetic ingestion skeleton to `org_hashed_list` and `authorised_dataset` provenance and two-approver gate. Real datasets stay rejected.
+No new crawler sources until step 2 is done.
 
 ## Constraints
 Cloudflare Python Worker, FastAPI, D1; synthetic data only; no raw identifiers in logs or DB; tests per existing conventions; retention for results 90 days for tier and checklist rows (no identifiers), tags per source retention policy set before activation.
