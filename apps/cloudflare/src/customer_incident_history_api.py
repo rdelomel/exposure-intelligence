@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 import account_exposure_api
+from atomic_limits import insert_if_under_limit
 
 router = APIRouter()
 RETENTION = timedelta(days=90)
@@ -118,11 +119,6 @@ async def create_incident_recheck(request: Request, session=Depends(account_expo
     await db.prepare(
         "DELETE FROM customer_incident_snapshots WHERE account_id=? AND expires_at<=?"
     ).bind(account_id, now_s).run()
-    daily = await db.prepare(
-        "SELECT COUNT(*) AS n FROM customer_incident_snapshots WHERE account_id=? AND captured_at>?"
-    ).bind(account_id, (now - timedelta(days=1)).isoformat()).first()
-    if int(daily["n"] or 0) >= MAX_RECHECKS_PER_DAY:
-        raise HTTPException(status_code=429, detail="Daily re-check limit reached. Try again later.")
     previous_row = await db.prepare(
         """SELECT reports_json FROM customer_incident_snapshots
            WHERE account_id=? AND expires_at>? ORDER BY captured_at DESC LIMIT 1"""
@@ -139,21 +135,28 @@ async def create_incident_recheck(request: Request, session=Depends(account_expo
     summary = _summary(current)
     snapshot_id = str(uuid4())
     expires_at = (now + RETENTION).isoformat()
-    await db.prepare(
+    inserted = await insert_if_under_limit(
+        db,
         """INSERT INTO customer_incident_snapshots
            (snapshot_id,account_id,captured_at,report_count,new_count,changed_count,
             continuing_count,not_currently_observed_count,independent_publishers_count,
             low_confidence_count,moderate_confidence_count,high_confidence_count,
             reports_json,changes_json,expires_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
-    ).bind(
-        snapshot_id, account_id, now_s, summary["report_count"],
-        change_counts["new"], change_counts["changed"], change_counts["continuing"],
-        change_counts["not_currently_observed"], summary["independent_publishers_count"],
-        summary["low_confidence_count"], summary["moderate_confidence_count"],
-        summary["high_confidence_count"], json.dumps(current, separators=(",", ":")),
-        json.dumps(changes, separators=(",", ":")), expires_at,
-    ).run()
+           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?""",
+        (
+            snapshot_id, account_id, now_s, summary["report_count"],
+            change_counts["new"], change_counts["changed"], change_counts["continuing"],
+            change_counts["not_currently_observed"], summary["independent_publishers_count"],
+            summary["low_confidence_count"], summary["moderate_confidence_count"],
+            summary["high_confidence_count"], json.dumps(current, separators=(",", ":")),
+            json.dumps(changes, separators=(",", ":")), expires_at,
+        ),
+        "SELECT COUNT(*) FROM customer_incident_snapshots WHERE account_id=? AND captured_at>?",
+        (account_id, (now - timedelta(days=1)).isoformat()),
+        MAX_RECHECKS_PER_DAY,
+    )
+    if not inserted:
+        raise HTTPException(status_code=429, detail="Daily re-check limit reached. Try again later.")
     await db.prepare(
         """INSERT INTO audit_events
            (id,event_type,account_id,object_type,object_id,detail,created_at)

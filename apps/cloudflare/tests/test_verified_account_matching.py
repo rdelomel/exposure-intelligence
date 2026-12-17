@@ -730,3 +730,35 @@ def test_customer_incident_recheck_requires_fresh_step_up(worker):
     )
     locked = worker.client.post("/v1/exposure-reports/recheck", json={})
     assert locked.status_code == 428
+
+
+def test_recheck_daily_limit_is_atomic_and_enforced(worker):
+    import customer_incident_history_api as history
+
+    _seed_fix_list_claim(worker)
+    profile = _profile(worker, email=EMAIL, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    _step_up(worker, profile, profile["identifiers"][0], EMAIL)
+
+    statements = []
+    real_prepare = worker.db.prepare
+
+    def spy(sql):
+        statements.append(sql)
+        # Simulate a concurrent request landing between any standalone count and insert.
+        if "COUNT(*)" in sql and "customer_incident_snapshots" in sql and "INSERT" not in sql:
+            worker.db.conn.execute("DELETE FROM customer_incident_snapshots WHERE 0")
+        return real_prepare(sql)
+
+    worker.db.prepare = spy
+    try:
+        for _ in range(history.MAX_RECHECKS_PER_DAY):
+            assert worker.client.post("/v1/exposure-reports/recheck", json={}).status_code == 200
+        blocked = worker.client.post("/v1/exposure-reports/recheck", json={})
+    finally:
+        worker.db.prepare = real_prepare
+    assert blocked.status_code == 429
+    assert worker.db.scalar("SELECT COUNT(*) FROM customer_incident_snapshots") == history.MAX_RECHECKS_PER_DAY
+    # The count and the insert are one statement: no standalone count precedes the insert.
+    assert not [s for s in statements if "COUNT(*)" in s and "customer_incident_snapshots" in s and "INSERT" not in s]
+    assert any("INSERT INTO customer_incident_snapshots" in s and "COUNT(*)" in s for s in statements)
