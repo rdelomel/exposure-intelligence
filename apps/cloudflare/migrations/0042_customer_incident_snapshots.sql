@@ -21,3 +21,10 @@ CREATE INDEX IF NOT EXISTS idx_customer_incident_snapshots_account_time
     ON customer_incident_snapshots(account_id, captured_at DESC);
 CREATE INDEX IF NOT EXISTS idx_customer_incident_snapshots_expiry
     ON customer_incident_snapshots(expires_at);
+
+-- Snapshots may be removed by retention or account deletion, but never rewritten.
+CREATE TRIGGER IF NOT EXISTS trg_customer_incident_snapshots_immutable
+BEFORE UPDATE ON customer_incident_snapshots
+BEGIN
+    SELECT RAISE(ABORT, 'customer incident snapshots are immutable');
+END;
