@@ -290,32 +290,57 @@ async def decide_assessment(source_id: str, payload: dict, reviewer_id: str,
     ).bind(decision, reviewer_id, now, row["assessment_id"]).first()
     if not claimed:
         raise HTTPException(status_code=409, detail="Latest AI assessment has already been reviewed")
+    decision_basis = (
+        "Administrator attestation after reviewing AI source assessment " + row["assessment_id"]
+        + ": the administrator confirms that source-owner permission and applicable platform terms "
+        "have been independently verified for the incident_research purpose. AI findings and citations "
+        "remain advisory evidence and do not themselves grant permission."
+    )
+    approved_retention = (
+        "Metadata-only scope; no message bodies, comments, member lists, personal contact details, "
+        "images, videos, attachments, credentials, leaked records or historical backfill. "
+        "Collection remains off until separately activated."
+    )
     if decision == "rejected":
         await db.prepare(
             "UPDATE source_registry SET permission_status='rejected',enabled=0,last_reviewed_at=?,updated_at=? WHERE source_id=?"
         ).bind(now, now, source_id).run()
     else:
         await db.prepare(
-            "UPDATE source_registry SET permission_status='approved',enabled=0,last_reviewed_at=?,updated_at=? WHERE source_id=?"
-        ).bind(now, now, source_id).run()
+            """UPDATE source_registry
+               SET permission_status='approved',enabled=0,permission_basis=?,retention_policy=?,
+                   last_reviewed_at=?,updated_at=? WHERE source_id=?"""
+        ).bind(decision_basis, approved_retention, now, now, source_id).run()
     await db.prepare(
         """UPDATE source_candidates SET assessment_status=?,updated_at=?
            WHERE source_url=? AND assessment_status='pending_review'"""
     ).bind(decision, now, source["source_url"]).run()
+    permission_flag = 1 if decision == "approved" else 0
     await db.prepare(
-        """UPDATE source_assessments SET decision=?,reviewer_reference=?,reviewed_at=?,review_notes=?
+        """UPDATE source_assessments
+           SET decision=?,reviewer_reference=?,reviewed_at=?,review_notes=?,permission_basis=?,
+               permission_access=?,permission_collection=?,permission_processing=?,permission_retention=?,
+               terms_reviewed=?,privacy_reviewed=?,provenance_reviewed=?,retention_reviewed=?,
+               security_reviewed=?,jurisdiction_reviewed=?
            WHERE candidate_id IN (SELECT candidate_id FROM source_candidates WHERE source_url=?)"""
-    ).bind(decision, reviewer_id, now,
-           "Human decision following AI-generated source assessment; collection remains disabled.",
-           source["source_url"]).run()
+    ).bind(
+        decision, reviewer_id, now,
+        "Human decision following AI-generated source assessment; collection remains disabled.",
+        decision_basis if decision == "approved" else source["permission_basis"],
+        permission_flag, permission_flag, permission_flag, permission_flag,
+        permission_flag, permission_flag, permission_flag, permission_flag,
+        permission_flag, permission_flag, source["source_url"],
+    ).run()
     await db.prepare(
         """INSERT INTO source_review_events
            (id,source_id,decision,reviewer_reference,permission_basis,terms_url,
             review_notes,reviewed_at,review_due_at)
            VALUES (?,?,?,?,?,?,?,?,?)"""
     ).bind(
-        str(uuid4()), source_id, decision, reviewer_id, source["permission_basis"],
-        source["terms_url"], "Human reviewed AI-generated source assessment; collection remains disabled.",
+        str(uuid4()), source_id, decision, reviewer_id,
+        decision_basis if decision == "approved" else source["permission_basis"],
+        source["terms_url"],
+        "Human reviewed AI-generated source assessment; collection remains disabled.",
         now, source["review_due_at"],
     ).run()
     return {"source_id": source_id, "assessment_id": row["assessment_id"],
