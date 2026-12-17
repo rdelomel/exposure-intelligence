@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from workers import env as worker_env, fetch
 
-from source_discovery_api import _auth, _safe_public_https_url, _extract_responses_text, _extract_chat_completion_text
+from source_discovery_api import _safe_public_https_url, _extract_responses_text, _extract_chat_completion_text
 
 TOPICS = {
     "source_identity", "operator_control", "public_access", "platform_terms",
@@ -143,8 +143,7 @@ def validate_assessment(value: str, citation_urls: set[str]) -> dict:
     }
 
 
-async def generate_assessment(source_id: str, authorization: str | None = None) -> dict:
-    _auth(authorization)
+async def generate_assessment(source_id: str) -> dict:
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,99}", source_id):
         raise HTTPException(status_code=422, detail="Invalid source ID")
     db = worker_env.DB
@@ -291,9 +290,7 @@ async def generate_assessment(source_id: str, authorization: str | None = None) 
     }
 
 
-async def decide_assessment(source_id: str, payload: dict, reviewer_id: str,
-                            authorization: str | None = None) -> dict:
-    _auth(authorization)
+async def decide_assessment(source_id: str, payload: dict, reviewer_id: str) -> dict:
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,99}", source_id):
         raise HTTPException(status_code=422, detail="Invalid source ID")
     if (not isinstance(payload, dict) or set(payload) != {"decision"}
