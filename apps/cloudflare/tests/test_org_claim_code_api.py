@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 import json
 import uuid
 
-import org_claim_code_api
 
 
 def _seed_registration(worker, *, enabled=False):
@@ -51,6 +50,7 @@ def test_claim_code_schema_is_disabled_by_default(worker):
 
 
 def test_claim_code_activation_requires_approved_verified_registration(worker):
+    import org_claim_code_api
     admin_id = _seed_registration(worker, enabled=False)
     worker.main.app.dependency_overrides[org_claim_code_api.require_admin] = lambda: _admin_session(admin_id)
     response = worker.client.post(
@@ -62,6 +62,7 @@ def test_claim_code_activation_requires_approved_verified_registration(worker):
 
 
 def test_claim_code_issue_and_redeem_is_bound_single_use_and_metadata_only(worker):
+    import org_claim_code_api
     admin_id = _seed_registration(worker, enabled=True)
     admin_session = _admin_session(admin_id)
     worker.main.app.dependency_overrides[org_claim_code_api.require_admin] = lambda: admin_session
@@ -126,6 +127,7 @@ def test_claim_code_issue_and_redeem_is_bound_single_use_and_metadata_only(worke
 
 
 def test_claim_code_rejects_unverified_or_wrong_account_identifier(worker):
+    import org_claim_code_api
     admin_id = _seed_registration(worker, enabled=True)
     worker.main.app.dependency_overrides[org_claim_code_api.require_admin] = lambda: _admin_session(admin_id)
     issued = worker.client.post(
