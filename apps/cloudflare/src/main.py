@@ -1277,6 +1277,7 @@ async def test_webz_connector(
         # No HTTP response means the request did not demonstrably reach Webz.io.
         # Refund the local diagnostic slot so runtime/transport failures do not exhaust it.
         await release_rate_limit(db, account_key)
+        await release_rate_limit(db, identifier_bucket)
         # Do not expose exception text: it may contain the URL and API token.
         await audit(
             db, "webz_test_completed", account_id=session["account_id"],
