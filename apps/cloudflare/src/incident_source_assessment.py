@@ -152,6 +152,8 @@ async def generate_assessment(source_id: str, authorization: str | None = None) 
         purposes = []
     if source["source_type"] != "community" or "incident_research" not in purposes:
         raise HTTPException(status_code=422, detail="Only registered incident-research community sources can be assessed")
+    if int(source["enabled"]) == 1:
+        raise HTTPException(status_code=409, detail="Suspend collection before generating a new source assessment")
     if not _safe_public_https_url(source["source_url"]) or not _safe_public_https_url(source["terms_url"]):
         raise HTTPException(status_code=422, detail="Source and terms must be public HTTPS URLs")
 
