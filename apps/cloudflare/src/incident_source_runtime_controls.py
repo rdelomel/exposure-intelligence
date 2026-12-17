@@ -79,7 +79,7 @@ async def claim_source(db, source_id: str, task_id: str, now: datetime | None = 
         if lease_until and lease_until > now_s:
             return False
         # Exactly one concurrent task can acquire the half-open probe.
-        probe_until = _iso(now.replace(microsecond=0) + __import__("datetime").timedelta(seconds=HALF_OPEN_LEASE_SECONDS))
+        probe_until = _iso(now.replace(microsecond=0) + timedelta(seconds=HALF_OPEN_LEASE_SECONDS))
         won = await db.prepare(
             """UPDATE incident_source_runtime
                SET half_open_task_id=?,half_open_until=?,updated_at=?
@@ -87,7 +87,7 @@ async def claim_source(db, source_id: str, task_id: str, now: datetime | None = 
                  AND circuit_opened_at<=? AND (half_open_until IS NULL OR half_open_until<=?)
                RETURNING source_id"""
         ).bind(task_id, probe_until, now_s, source_id,
-               _iso(now - __import__("datetime").timedelta(seconds=CIRCUIT_COOLDOWN_SECONDS)),
+               _iso(now - timedelta(seconds=CIRCUIT_COOLDOWN_SECONDS)),
                now_s).first()
         if not won:
             return False
