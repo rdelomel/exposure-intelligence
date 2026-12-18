@@ -255,3 +255,38 @@ def test_source_runtime_budget_counters_are_global_per_source_and_window(worker)
         assert not asyncio.run(controls.claim_source(worker.db, "budget-source", "budget-task-2", now))
     finally:
         controls.SOURCE_HOURLY_TASK_LIMIT = original
+
+
+
+def test_approved_but_inactive_telegram_source_never_receives_a_task(worker):
+    """Synthetic safety check: approval alone must not dispatch Telegram collection."""
+    import incident_investigation_api as incidents
+
+    observation_id = seed_report(worker)
+    seed_source(
+        worker, "telegram-source", "community", "Public Telegram",
+        "https://t.me/synthetic_channel",
+    )
+    worker.db.conn.execute(
+        "UPDATE source_registry SET enabled=0 WHERE source_id='telegram-source'"
+    )
+    worker.env.EI_INCIDENT_RESEARCH_ENABLED = "true"
+
+    result = asyncio.run(incidents.create_from_report(observation_id))
+
+    assert result["status"] == "candidate"
+    assert result["tasks_queued"] == 0
+    telegram_task = worker.db.conn.execute(
+        "SELECT status,error_code,source_ids_json FROM incident_research_tasks WHERE channel='public_telegram'"
+    ).fetchone()
+    # A skipped row is deliberately retained for auditability; it must not be queued.
+    assert telegram_task is not None
+    assert telegram_task["status"] == "skipped"
+    assert telegram_task["error_code"] == "no_approved_sources"
+    assert telegram_task["source_ids_json"] == "[]"
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM incident_research_tasks WHERE channel='public_telegram' AND status='queued'"
+    ) == 0
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM exposure_claims"
+    ) == 0
