@@ -32,7 +32,7 @@ SKEW = timedelta(minutes=5)
 STATUSES = {"affected", "not_found", "unknown"}
 _RESPONSE_FIELDS = {
     "request_id", "incident_id", "nonce", "status", "categories",
-    "notification_reference", "issued_at", "expires_at",
+    "notification_reference", "confirmed_classes", "issued_at", "expires_at",
 }
 _REF = re.compile(r"[A-Za-z0-9._:-]{1,120}")
 
@@ -113,7 +113,8 @@ def response_message(request_id: str, issued_at: str, nonce: str, body: bytes) -
     ).encode()
 
 
-def parse_response(raw: bytes, headers, *, expected: dict, public_keys: list[bytes], allowed_categories: set[str]) -> dict:
+def parse_response(raw: bytes, headers, *, expected: dict, public_keys: list[bytes],
+                   allowed_categories: set[str], allowed_classes: set[str] = frozenset()) -> dict:
     """Validate a signed organisation response. Raises OrgQueryError on any deviation."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -144,10 +145,16 @@ def parse_response(raw: bytes, headers, *, expected: dict, public_keys: list[byt
         or any(not isinstance(c, str) or c not in allowed_categories for c in categories)
     ):
         raise OrgQueryError("bad categories")
+    classes = data.get("confirmed_classes", [])
+    if (
+        not isinstance(classes, list) or len(classes) > 21
+        or any(not isinstance(c, str) or c not in allowed_classes for c in classes)
+    ):
+        raise OrgQueryError("bad confirmed classes")
     reference = data.get("notification_reference")
     if reference is not None and not (isinstance(reference, str) and _REF.fullmatch(reference)):
         raise OrgQueryError("bad reference")
-    if data["status"] != "affected" and (categories or reference):
+    if data["status"] != "affected" and (categories or reference or classes):
         raise OrgQueryError("details only allowed for affected")
     try:
         issued = datetime.fromisoformat(str(data["issued_at"]).replace("Z", "+00:00"))
@@ -175,6 +182,7 @@ def parse_response(raw: bytes, headers, *, expected: dict, public_keys: list[byt
         raise OrgQueryError("signature invalid")
     return {
         "status": data["status"], "categories": sorted(set(categories)),
+        "confirmed_classes": sorted(set(classes)),
         "notification_reference": reference, "expires_at": expires.isoformat(),
     }
 
@@ -221,7 +229,7 @@ async def read_capped(response, limit: int = MAX_RESPONSE_BYTES) -> bytes:
 
 async def call_organisation(registration: dict, *, request_id: str, kind: str, normalised: str,
                             consent_id: str, public_keys: list[bytes], allowed_categories: set[str],
-                            on_nonce=None) -> dict:
+                            allowed_classes: set[str] = frozenset(), on_nonce=None) -> dict:
     body, headers, nonce, _ = build_request(
         registration, request_id=request_id, kind=kind, normalised=normalised, consent_id=consent_id
     )
@@ -241,5 +249,5 @@ async def call_organisation(registration: dict, *, request_id: str, kind: str, n
     return parse_response(
         raw, {k.lower(): v for k, v in dict(response.headers).items()},
         expected={"request_id": request_id, "incident_id": registration["incident_id"], "nonce": nonce},
-        public_keys=public_keys, allowed_categories=allowed_categories,
+        public_keys=public_keys, allowed_categories=allowed_categories, allowed_classes=allowed_classes,
     )

@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
 
 from atomic_limits import insert_if_under_limit
+from org_confirmation import ORG_ATTRIBUTED_CLASSES
 from org_signed_requests import decode_public_key, verify_signed_request
 from org_common import (
     constant_time_equals, current_session, digest as _digest, now as _now, secret as _secret,
@@ -101,6 +102,15 @@ class SignedIssueInput(BaseModel):
     recipient_binding: RecipientBinding
     categories: list[str] = Field(default_factory=list, max_length=9)
     notification_reference: str | None = Field(default=None, max_length=120)
+    # Specific classes the organisation explicitly states (controlled vocabulary). Never inferred from categories.
+    confirmed_classes: list[str] = Field(default_factory=list, max_length=21)
+
+    @field_validator("confirmed_classes")
+    @classmethod
+    def validate_confirmed_classes(cls, values: list[str]) -> list[str]:
+        if any(value not in ORG_ATTRIBUTED_CLASSES for value in values):
+            raise ValueError("Unsupported confirmed data class")
+        return sorted(set(values))
 
     @field_validator("notification_reference")
     @classmethod
@@ -275,11 +285,11 @@ async def issue_org_claim_code(request: Request):
         db,
         """INSERT INTO org_claim_codes
            (code_id,registration_id,incident_id,code_digest,identifier_kind,binding_tag_digest,
-            categories_json,notification_reference,request_id,key_id,expires_at,created_at)
-           SELECT ?,?,?,?,?,?,?,?,?,?,?,?""",
+            categories_json,confirmed_classes_json,notification_reference,request_id,key_id,expires_at,created_at)
+           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?""",
         (
             code_id, registration_id, registration["incident_id"], code_digest, kind, tag_digest,
-            json.dumps(payload.categories), payload.notification_reference, payload.request_id,
+            json.dumps(payload.categories), json.dumps(payload.confirmed_classes), payload.notification_reference, payload.request_id,
             registration["key_id"], expires.isoformat(), now.isoformat(),
         ),
         "SELECT COUNT(*) FROM org_claim_codes WHERE registration_id=? AND created_at>=?",
@@ -322,7 +332,7 @@ async def redeem_org_claim_code(
         raise HTTPException(status_code=404, detail="Claim code is invalid or unavailable")
     row = await db.prepare(
         """SELECT code_id,registration_id,incident_id,code_digest,identifier_kind,
-                  binding_tag_digest,categories_json,
+                  binding_tag_digest,categories_json,confirmed_classes_json,
                   notification_reference,expires_at
            FROM org_claim_codes
            WHERE code_id=? AND redeemed_at IS NULL AND expires_at>? AND attempts<?"""
@@ -391,12 +401,12 @@ async def redeem_org_claim_code(
     await db.prepare(
         """INSERT INTO org_claim_redemptions
            (redemption_id,code_id,account_id,registration_id,incident_id,
-            organisation_name,categories_json,notification_reference,evidence_tier,
-            created_at,expires_at)
-           VALUES (?,?,?,?,?,?,?,?, 'T3',?,?)"""
+            organisation_name,categories_json,confirmed_classes_json,notification_reference,
+            evidence_tier,created_at,expires_at)
+           VALUES (?,?,?,?,?,?,?,?,?, 'T3',?,?)"""
     ).bind(
         redemption_id, code_id, account_id, row["registration_id"], row["incident_id"],
-        registration["organisation_name"], row["categories_json"],
+        registration["organisation_name"], row["categories_json"], row["confirmed_classes_json"],
         row["notification_reference"], redeemed_at, expires.isoformat(),
     ).run()
     await _audit(db, "org_claim_code_redeemed", account_id, redemption_id, "organisation_reported_inclusion")
@@ -407,6 +417,7 @@ async def redeem_org_claim_code(
         "organisation": registration["organisation_name"],
         "organisation_statement": "The organisation reports that your record was included.",
         "categories": json.loads(row["categories_json"] or "[]"),
+        "confirmed_classes": json.loads(row["confirmed_classes_json"] or "[]"),
         "notification_reference": row["notification_reference"],
         "individual_record_inclusion": "organisation_reported",
         "expires_at": expires.isoformat(),
@@ -418,14 +429,17 @@ async def redeem_org_claim_code(
 async def list_org_claim_redemptions(session=Depends(current_session)):
     _recent_step_up(session)
     rows = (await worker_env.DB.prepare(
-        """SELECT redemption_id,incident_id,organisation_name,categories_json,
+        """SELECT redemption_id,incident_id,organisation_name,categories_json,confirmed_classes_json,
                   notification_reference,evidence_tier,created_at,expires_at
            FROM org_claim_redemptions WHERE account_id=? AND expires_at>?
            ORDER BY created_at DESC LIMIT 50"""
     ).bind(session["account_id"], _now().isoformat()).all()).results
     return {
         "redemptions": [
-            {**dict(row), "categories": json.loads(row["categories_json"] or "[]")}
+            {k: v for k, v in dict(row).items() if k != "confirmed_classes_json"} | {
+                "categories": json.loads(row["categories_json"] or "[]"),
+                "confirmed_classes": json.loads(row["confirmed_classes_json"] or "[]"),
+            }
             for row in rows
         ],
         "count": len(rows),
