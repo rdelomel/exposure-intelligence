@@ -18,8 +18,9 @@ router = APIRouter()
 RETENTION = timedelta(days=90)
 MAX_RECHECKS_PER_DAY = 10
 MAX_HISTORY = 30
+NEUTRAL_LABEL = "A previously observed incident claim"
 _COMPARE_FIELDS = (
-    "service", "organisation", "claimed_incident_date", "evidence_tier",
+    "claimed_incident_date", "evidence_tier",
     "claim_confidence_band", "distinct_source_count", "corroboration",
     "data_categories",
 )
@@ -38,12 +39,13 @@ def _same_origin(request: Request) -> None:
 
 
 def _snapshot_report(report: dict) -> dict:
-    """Keep only customer-safe, minimal fields; omit source references and raw content."""
+    """Keep only opaque ids, comparison states and counts.
+
+    No service names, service domains or organisation names are stored; display
+    names are resolved at read time from the live view (see _present).
+    """
     return {
         "report_id": str(report.get("report_id") or ""),
-        "service": str(report.get("service") or "")[:120],
-        "service_domain": str(report.get("service_domain") or "")[:253],
-        "organisation": str(report.get("organisation") or "")[:180],
         "claimed_incident_date": report.get("claimed_incident_date"),
         "evidence_tier": report.get("evidence_tier", "T1"),
         "claim_confidence_band": report.get("claim_confidence_band", "low"),
@@ -53,8 +55,37 @@ def _snapshot_report(report: dict) -> dict:
             str(value)[:80] for value in (report.get("data_categories") or [])
             if isinstance(value, str)
         })[:30],
-        "last_observed_at": report.get("last_observed_at"),
     }
+
+
+_STORED_REPORT_FIELDS = (
+    "report_id", "claimed_incident_date", "evidence_tier", "claim_confidence_band",
+    "distinct_source_count", "corroboration", "data_categories",
+)
+_STORED_CHANGE_FIELDS = ("status", "report_id", "changed_fields", "note")
+
+
+def _display_map(live_reports: list[dict]) -> dict[str, dict]:
+    return {
+        str(item.get("report_id")): {
+            "organisation": str(item.get("organisation") or "")[:180],
+            "service": str(item.get("service") or "")[:120],
+        }
+        for item in live_reports if item.get("report_id")
+    }
+
+
+def _present(items: list, fields: tuple, display: dict[str, dict]) -> list[dict]:
+    """Whitelist stored fields and attach display names only if currently resolvable."""
+    out = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        clean = {key: item[key] for key in fields if key in item}
+        names = display.get(str(item.get("report_id")))
+        clean["display"] = dict(names) if names else {"label": NEUTRAL_LABEL}
+        out.append(clean)
+    return out
 
 
 def _changes(previous: list[dict] | None, current: list[dict]) -> tuple[list[dict], dict[str, int]]:
@@ -64,8 +95,7 @@ def _changes(previous: list[dict] | None, current: list[dict]) -> tuple[list[dic
     counts = {"new": 0, "changed": 0, "continuing": 0, "not_currently_observed": 0}
     if previous is None:
         for item in current:
-            changes.append({"status": "baseline", "report_id": item["report_id"],
-                            "organisation": item["organisation"], "service": item["service"]})
+            changes.append({"status": "baseline", "report_id": item["report_id"]})
         return changes, counts
     for report_id, item in new.items():
         if report_id not in old:
@@ -80,7 +110,6 @@ def _changes(previous: list[dict] | None, current: list[dict]) -> tuple[list[dic
             counts[status] += 1
         changes.append({
             "status": status, "report_id": report_id,
-            "organisation": item["organisation"], "service": item["service"],
             "changed_fields": changed_fields,
         })
     for report_id, item in old.items():
@@ -88,8 +117,6 @@ def _changes(previous: list[dict] | None, current: list[dict]) -> tuple[list[dic
             counts["not_currently_observed"] += 1
             changes.append({
                 "status": "not_currently_observed", "report_id": report_id,
-                "organisation": item.get("organisation", ""),
-                "service": item.get("service", ""),
                 "note": "This claim was not present in the latest check. This does not establish that the incident was resolved.",
             })
     return changes, counts
@@ -174,7 +201,7 @@ async def create_incident_recheck(request: Request, session=Depends(account_expo
         "changed_count": change_counts["changed"],
         "continuing_count": change_counts["continuing"],
         "not_currently_observed_count": change_counts["not_currently_observed"],
-        "changes": changes,
+        "changes": _present(changes, _STORED_CHANGE_FIELDS, _display_map(live["reports"])),
         "retention_days": RETENTION.days,
         "scope_note": "This re-check evaluates currently available approved public incident claims. It does not initiate source polling or confirm individual record inclusion.",
     }
@@ -183,7 +210,8 @@ async def create_incident_recheck(request: Request, session=Depends(account_expo
 @router.get("/v1/exposure-reports/history")
 async def get_incident_recheck_history(session=Depends(account_exposure_api._current_session)):
     # The live report function enforces fresh step-up and keeps the same privacy boundary.
-    await account_exposure_api.list_exposure_reports(session)
+    live = await account_exposure_api.list_exposure_reports(session)
+    display = _display_map(live["reports"])
     now_s = _iso()
     rows = await account_exposure_api.worker_env.DB.prepare(
         """SELECT snapshot_id,captured_at,report_count,new_count,changed_count,
@@ -203,6 +231,8 @@ async def get_incident_recheck_history(session=Depends(account_exposure_api._cur
             except (TypeError, ValueError):
                 item[field.removesuffix("_json")] = []
                 item.pop(field, None)
+        item["reports"] = _present(item.get("reports"), _STORED_REPORT_FIELDS, display)
+        item["changes"] = _present(item.get("changes"), _STORED_CHANGE_FIELDS, display)
         snapshots.append(item)
     return {
         "snapshots": snapshots,
