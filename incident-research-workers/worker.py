@@ -44,7 +44,7 @@ def request(url, method="GET", payload=None, headers=None, timeout=20):
     global TASK_REQUESTS
     body = json.dumps(payload).encode() if payload is not None else None
     h = {"Accept":"application/json, application/rss+xml, application/atom+xml, application/xml",
-         "User-Agent":"ExposureIntelligenceIncidentWorker/1.0"}
+         "User-Agent":"ExposureIntelligence-TelegramWorker/1.0"}
     if body is not None: h["Content-Type"] = "application/json"
     if headers: h.update(headers)
     for attempt in range(MAX_TASK_RETRIES + 1):
