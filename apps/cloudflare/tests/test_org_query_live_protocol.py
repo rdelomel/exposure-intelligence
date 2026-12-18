@@ -406,3 +406,21 @@ def test_check_fails_closed_if_global_switch_turned_off_in_flight(live, monkeypa
     monkeypatch.setattr(live.client, "fetch", fetch_then_switch_off)
     assert _check(live).status_code == 502
     assert live.worker.db.conn.execute("SELECT status FROM org_query_checks").fetchone()[0] == "failed"
+
+def test_confirmed_classes_from_org_are_controlled_and_stored_separately(live):
+    live.org.override = {"confirmed_classes": ["password", "email_address"], "categories": ["contact_information"]}
+    body = _check(live).json()
+    assert body["confirmed_classes"] == ["email_address", "password"]
+    assert body["categories"] == ["contact_information"]
+    assert json.loads(live.worker.db.scalar("SELECT confirmed_classes_json FROM org_query_checks")) == ["email_address", "password"]
+
+
+@pytest.mark.parametrize("override", [
+    {"confirmed_classes": ["authentication_data_claimed"]},   # broad category is not a specific class
+    {"confirmed_classes": ["session_token"]},                  # technical class not attributable
+    {"confirmed_classes": ["password"], "status": "not_found"},
+    {"confirmed_classes": "password"},
+])
+def test_invalid_confirmed_classes_are_rejected(live, override):
+    live.org.override = override
+    assert _check(live).status_code == 502

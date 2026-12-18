@@ -14,7 +14,7 @@ Any authentication failure returns the same 401.
 
 ## Endpoints
 - `POST /v1/org/claim-codes/binding-key` (body `{}`): returns the tag key for your registration and incident.
-- `POST /v1/org/claim-codes`: `{request_id, recipient_binding: {kind, tag}, categories?, notification_reference?}`.
+- `POST /v1/org/claim-codes`: `{request_id, recipient_binding: {kind, tag}, categories?, confirmed_classes?, notification_reference?}`.
   `tag = hex(HMAC-SHA256(binding_key, "<kind>:<normalised identifier>"))`; email is trimmed and lowercased,
   phone is `+` and E.164 digits (AU `04…` becomes `+614…`). Never send the raw identifier.
   Returns a single-use code (30 days). Include it in your own notification to the recipient.
@@ -23,3 +23,12 @@ Any authentication failure returns the same 401.
 ## Redemption
 The recipient signs in, re-verifies, then enters the code and their own email or phone. The identifier must be
 verified on their account and match your tag. Failures return one response and use up one of five attempts on the code.
+
+## Stating what was involved
+`categories` are broad (e.g. `contact_information`) and are never treated as specific data. If you want the
+person's guidance to reflect specific information, state it explicitly in `confirmed_classes`, from:
+email_address, phone_number, full_name, date_of_birth, physical_address, password, username,
+security_questions, government_id, drivers_licence, passport, medicare_number, tax_file_number,
+bank_account, payment_card, employment, family_details, health. Only list classes you have confirmed for
+that recipient. Without `confirmed_classes` the person sees general guidance only. The same field is allowed
+in `org_query` answers (affected only).
