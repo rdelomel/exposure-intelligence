@@ -2285,6 +2285,9 @@ async def expire_results(db):
               OR (redeemed_at IS NOT NULL AND redeemed_at <= ?)"""
     ).bind(now_s, (now - timedelta(days=90)).isoformat()).run()
     await db.prepare(
+        "DELETE FROM org_request_nonces WHERE expires_at <= ?"
+    ).bind(now_s).run()
+    await db.prepare(
         "DELETE FROM org_claim_redemption_attempts WHERE created_at <= ?"
     ).bind((now - timedelta(days=1)).isoformat()).run()
 
