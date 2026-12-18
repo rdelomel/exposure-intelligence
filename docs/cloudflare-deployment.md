@@ -32,7 +32,7 @@ In Cloudflare Dashboard, open **Workers & Pages > exposure-intelligence > Settin
 - Repository: `rdelomel/exposure-intelligence`
 - Production branch: `main`
 - Root directory: `/`
-- Build command: `uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
+- Build command: `uv run --group dev pytest -q apps/cloudflare/tests && uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
 - Deploy command: `uv run pywrangler deploy`
 
 The configured build command applies pending migrations before deployment. The current migration set on `main` is `0001` through `0044`. Migration `0016` creates the metadata-only intelligence identifier index, exposure events, data-point assertions and evidence references. Migration `0017` adds the disabled Tor research kill switch, explicit onion target registry, bounded collection run telemetry and metadata-only incident observations. Migration `0018` adds the explicit start path, which is validated against each target's approved path prefixes. It seeds no onion targets and leaves the global collector disabled with the kill switch engaged. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
@@ -54,7 +54,7 @@ Production smoke tests already completed: `/health/live` and `/health/ready` ret
 - D1 rate-limit consumption is a single conditional UPSERT.
 - Application audit events contain opaque IDs and event codes, not raw identifiers, codes or findings.
 - Development verification codes are never returned unless both development gates are enabled and the destination is a synthetic fixture.
-- Real email/SMS delivery is not configured. Unknown providers fail closed.
+- Brevo email verification is configured and was smoke-tested. SMS is not configured. Unknown delivery providers fail closed.
 
 ## Observability
 
@@ -82,7 +82,7 @@ Before onboarding real users or processing real exposure data:
 6. Verify migrations against the remote D1 ledger. Do not infer remote migration state from the repository or a GitHub test run.
 7. Do not merge or deploy organisation-matching PRs #91–#94 until their migration-number collision and security findings are resolved.
 
-Do not add a production environment block pointing at the development D1 database. Wrangler bindings and variables are environment-specific and non-inheritable. See the official [Wrangler environment documentation](https://developers.cloudflare.com/workers/wrangler/environments/).
+Do not repoint the production Worker at a development D1 database. Wrangler environment bindings and variables are environment-specific and non-inheritable. See the official [Wrangler environment documentation](https://developers.cloudflare.com/workers/wrangler/environments/).
 
 ## Known limitations
 
@@ -111,7 +111,7 @@ Migration `0016_intelligence_repository.sql` adds the first metadata-only intell
 
 **Remote migration status:** migrations 0016–0018 are committed, but their application to the remote D1 database must be confirmed from the D1 migration ledger before the NAS bridge is used. The configured Workers Build command applies pending migrations before deployment; do not assume a GitHub test run proves a Cloudflare deployment or migration succeeded. Migration `0027_owned_synthetic_research_fixture.sql` adds one disabled target for the repository-owned synthetic onion fixture; it does not approve or enable that target.
 
-Cloudflare Containers are not yet configured in `wrangler.jsonc`. The current application remains a Python Worker. Container deployment requires a Durable Object class and Container configuration; validate Python Worker interoperability and the Workers Builds image-build path before adding these bindings. The project owner does not have local Docker, so do not make a local-Docker deployment step a prerequisite. The bounded metadata-only crawler core is in `apps/cloudflare/src/tor_research_collector.py`, with transport-independent tests in `apps/cloudflare/tests/test_tor_research_collector.py`. The NAS Tor collector has passed a three-page synthetic fixture test through the isolated SOCKS sidecar. The Python Worker control-plane API and NAS host bridge are now implemented, but remote deployment and D1 persistence still require verification. No onion target is seeded; the global kill switch remains engaged. No automated collection schedule is enabled. No FireIntel adapter is enabled.
+Cloudflare Containers are not yet configured in `wrangler.jsonc`. The current application remains a Python Worker. Container deployment requires a Durable Object class and Container configuration; validate Python Worker interoperability and the Workers Builds image-build path before adding these bindings. The bounded metadata-only crawler core is in `apps/cloudflare/src/tor_research_collector.py`, with transport-independent tests in `apps/cloudflare/tests/test_tor_research_collector.py`. The NAS Tor collector has passed a three-page synthetic fixture test through the isolated SOCKS sidecar. The Python Worker control-plane API and NAS host bridge are now implemented, but remote deployment and D1 persistence still require verification. Only the disabled, repository-owned synthetic fixture target is seeded; no external onion targets are approved. The global kill switch remains engaged. No automated collection schedule is enabled. No FireIntel adapter is enabled.
 
 Cloudflare documentation:
 - [Containers configuration](https://developers.cloudflare.com/containers/configuration/wrangler/)
