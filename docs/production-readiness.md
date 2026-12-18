@@ -4,7 +4,7 @@
 
 ## 1. Application and identity assurance
 
-- [x] Passwordless development authentication and server-side sessions.
+- [x] Passwordless email authentication and server-side sessions; development verification codes are disabled in the production configuration.
 - [x] Account-level object authorisation for profiles and investigations.
 - [x] Same-origin validation for state-changing browser routes.
 - [x] Atomic rate-limit consumption.
