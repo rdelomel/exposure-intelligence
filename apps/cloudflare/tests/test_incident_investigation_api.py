@@ -276,8 +276,16 @@ def test_approved_but_inactive_telegram_source_never_receives_a_task(worker):
 
     assert result["status"] == "candidate"
     assert result["tasks_queued"] == 0
+    telegram_task = worker.db.conn.execute(
+        "SELECT status,error_code,source_ids_json FROM incident_research_tasks WHERE channel='public_telegram'"
+    ).fetchone()
+    # A skipped row is deliberately retained for auditability; it must not be queued.
+    assert telegram_task is not None
+    assert telegram_task["status"] == "skipped"
+    assert telegram_task["error_code"] == "no_approved_sources"
+    assert telegram_task["source_ids_json"] == "[]"
     assert worker.db.scalar(
-        "SELECT COUNT(*) FROM incident_research_tasks WHERE channel='public_telegram'"
+        "SELECT COUNT(*) FROM incident_research_tasks WHERE channel='public_telegram' AND status='queued'"
     ) == 0
     assert worker.db.scalar(
         "SELECT COUNT(*) FROM exposure_claims"
