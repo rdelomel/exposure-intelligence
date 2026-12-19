@@ -245,6 +245,37 @@ def test_kill_switch_blocks_requests_approvals_imports_and_the_synthetic_import(
     assert _import(worker, request_id).status_code == 200
 
 
+def test_resume_rejection_keeps_ingestion_halted_and_audits_the_decision(worker):
+    _setup_run(worker)
+    _admin(worker, "admin-c")
+    halted = worker.client.post("/v1/admin/identity-ingestion/halt",
+                                json={"halted": True, "reason": "Incident response requires immediate halt"})
+    assert halted.status_code == 200
+    created = worker.client.post("/v1/admin/identity-ingestion/resume-requests",
+                                 json={"reason": "Request resumption after incident review"})
+    assert created.status_code == 200
+    resume_id = created.json()["request_id"]
+
+    _admin(worker, "admin-a")
+    rejected = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "reject", "note": NOTE})
+    assert rejected.status_code == 200 and rejected.json()["status"] == "rejected"
+    _admin(worker, "admin-b")
+    later_approval = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE})
+    assert later_approval.status_code == 409
+    assert worker.db.scalar("SELECT halted FROM identity_ingestion_controls") == 1
+    assert worker.db.scalar(
+        "SELECT status FROM identity_ingestion_resume_requests WHERE request_id=?", resume_id) == "rejected"
+    events = worker.db.conn.execute(
+        "SELECT event_type,account_id FROM audit_events WHERE object_type='identity_ingestion' ORDER BY rowid"
+    ).fetchall()
+    assert ("ingestion_resume_requested", "admin-c") in [tuple(row) for row in events]
+    assert ("ingestion_resume_rejected", "admin-a") in [tuple(row) for row in events]
+
+
 def test_environment_kill_switch_and_missing_control_row_fail_closed(worker):
     _, request_id = _setup_run(worker)
     _approve(worker, request_id, "admin-a"); _approve(worker, request_id, "admin-b")
