@@ -22,6 +22,7 @@ from workers import env as worker_env
 import org_query_client
 from atomic_limits import insert_if_under_limit
 from org_claim_code_api import ALLOWED_CATEGORIES, _identifier_fingerprint, _normalise
+from org_confirmation import ORG_ATTRIBUTED_CLASSES
 from org_common import (
     constant_time_equals, current_session, now as _now, recent_step_up as _recent_step_up,
     require_admin, same_origin as _same_origin,
@@ -334,7 +335,8 @@ async def _run_check(payload: CheckInput, request: Request, session) -> dict:
         result = await org_query_client.call_organisation(
             registration, request_id=check_id, kind=payload.identifier_kind, normalised=normalised,
             consent_id=payload.consent_id, public_keys=await _active_keys(db, registration["registration_id"]),
-            allowed_categories=set(ALLOWED_CATEGORIES), on_nonce=remember_nonce,
+            allowed_categories=set(ALLOWED_CATEGORIES), allowed_classes=set(ORG_ATTRIBUTED_CLASSES),
+            on_nonce=remember_nonce,
         )
     except org_query_client.OrgQueryError:
         result = None
@@ -357,11 +359,12 @@ async def _run_check(payload: CheckInput, request: Request, session) -> dict:
                    "Your identifier and any organisation response were not stored; only a record that a check was attempted is kept for one day.",
         )
     recorded = await db.prepare(
-        """UPDATE org_query_checks SET status=?,categories_json=?,notification_reference=?,
+        """UPDATE org_query_checks SET status=?,categories_json=?,confirmed_classes_json=?,notification_reference=?,
                evidence_tier=?,completed_at=?,expires_at=?
            WHERE check_id=? AND status='pending' RETURNING check_id"""
     ).bind(
-        result["status"], json.dumps(result["categories"]), result["notification_reference"],
+        result["status"], json.dumps(result["categories"]), json.dumps(result["confirmed_classes"]),
+        result["notification_reference"],
         "T3" if result["status"] == "affected" else None, done.isoformat(), result["expires_at"], check_id,
     ).first()
     if not recorded:
@@ -376,7 +379,8 @@ def _present(check_id: str, organisation: str, incident_id: str, result: dict) -
         "status": result["status"],
         "evidence_tier": "T3" if result["status"] == "affected" else None,
         "organisation_statement": STATEMENTS[result["status"]],
-        "categories": result["categories"], "notification_reference": result["notification_reference"],
+        "categories": result["categories"], "confirmed_classes": result.get("confirmed_classes", []),
+        "notification_reference": result["notification_reference"],
         "expires_at": result["expires_at"],
     }
 
@@ -385,7 +389,7 @@ def _present(check_id: str, organisation: str, incident_id: str, result: dict) -
 async def list_org_query_checks(session=Depends(current_session)):
     _recent_step_up(session)
     rows = (await worker_env.DB.prepare(
-        """SELECT c.check_id,c.incident_id,c.status,c.categories_json,c.notification_reference,
+        """SELECT c.check_id,c.incident_id,c.status,c.categories_json,c.confirmed_classes_json,c.notification_reference,
                   c.expires_at,r.organisation_name
            FROM org_query_checks c JOIN org_query_registrations r ON r.registration_id=c.registration_id
            WHERE c.account_id=? AND c.status IN ('affected','not_found','unknown') AND c.expires_at>?
@@ -394,6 +398,7 @@ async def list_org_query_checks(session=Depends(current_session)):
     return {"checks": [
         _present(r["check_id"], r["organisation_name"], r["incident_id"], {
             "status": r["status"], "categories": json.loads(r["categories_json"] or "[]"),
+            "confirmed_classes": json.loads(r["confirmed_classes_json"] or "[]"),
             "notification_reference": r["notification_reference"], "expires_at": r["expires_at"],
         }) for r in rows
     ]}

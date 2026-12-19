@@ -359,3 +359,20 @@ def test_issuance_rate_limit_is_atomic_per_registration(worker):
     finally:
         org_claim_code_api.MAX_CODES_PER_REGISTRATION_HOUR = original
     assert codes == [200, 200, 429]
+
+
+def test_confirmed_classes_are_structured_controlled_and_carried_to_redemption(worker):
+    _seed_registration(worker, enabled=True)
+    signer = OrgSigner(worker)
+    _customer(worker, "customer-account", "alice@example.test")
+    # Broad claim categories are not specific classes and are refused in that field.
+    bad, _ = _issue(worker, signer, confirmed_classes=["authentication_data_claimed"])
+    assert bad.status_code == 422
+    technical, _ = _issue(worker, signer, confirmed_classes=["session_token"])
+    assert technical.status_code == 422
+    issued, _ = _issue(worker, signer, confirmed_classes=["passport", "full_name"])
+    assert issued.status_code == 200, issued.text
+    _as(worker, "customer-account")
+    redeemed = _redeem(worker, issued.json()["code"])
+    assert redeemed.status_code == 200
+    assert redeemed.json()["confirmed_classes"] == ["full_name", "passport"]

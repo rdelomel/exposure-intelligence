@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env, fetch
 
+from org_confirmation import ORG_ATTRIBUTED_CLASSES
 from org_common import (
     constant_time_equals, current_session, digest as _digest, now as _now,
     recent_step_up as _recent_step_up, require_admin, same_origin as _same_origin,
@@ -147,6 +148,7 @@ async def org_query_contract():
             "request_id": "same request UUID", "incident_id": "same incident key", "nonce": "same nonce",
             "status": "affected | not_found | unknown",
             "categories": "optional, affected only, controlled broad-category list",
+            "confirmed_classes": "optional, affected only, specific classes you explicitly state, from: " + ", ".join(sorted(ORG_ATTRIBUTED_CLASSES)),
             "notification_reference": "optional, affected only, opaque reference [A-Za-z0-9._:-]{1,120}",
             "issued_at": "UTC ISO-8601 within 5 minutes of receipt", "expires_at": "UTC ISO-8601, at most 30 days after issued_at",
         },
