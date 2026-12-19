@@ -206,7 +206,42 @@ def test_kill_switch_blocks_requests_approvals_imports_and_the_synthetic_import(
     assert worker.client.post("/internal/v1/identity-index/synthetic-import",
                               headers={"Authorization": "Bearer " + TOKEN}, json=synthetic).status_code == 423
     assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
-    worker.client.post("/v1/admin/identity-ingestion/halt", json={"halted": False, "reason": "Drill finished, resuming"})
+
+    # The legacy single-admin resume path is explicitly refused.
+    direct_resume = worker.client.post(
+        "/v1/admin/identity-ingestion/halt",
+        json={"halted": False, "reason": "Attempted single-admin resume"})
+    assert direct_resume.status_code == 409
+    assert worker.db.scalar("SELECT halted FROM identity_ingestion_controls") == 1
+
+    # The requester cannot approve; one approval is insufficient; a repeated identity is rejected.
+    _admin(worker, "admin-c")
+    created = worker.client.post("/v1/admin/identity-ingestion/resume-requests",
+                                 json={"reason": "Incident drill completed; request controlled resumption"})
+    assert created.status_code == 200, created.text
+    resume_id = created.json()["request_id"]
+    assert worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE}).status_code == 403
+
+    _admin(worker, "admin-a")
+    first = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE})
+    assert first.status_code == 200 and first.json()["status"] == "pending_approval"
+    assert worker.db.scalar("SELECT halted FROM identity_ingestion_controls") == 1
+    duplicate = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE})
+    assert duplicate.status_code == 409
+    assert worker.db.scalar("SELECT halted FROM identity_ingestion_controls") == 1
+
+    _admin(worker, "admin-b")
+    second = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE})
+    assert second.status_code == 200 and second.json()["status"] == "resumed"
+    assert worker.db.scalar("SELECT halted FROM identity_ingestion_controls") == 0
     assert _import(worker, request_id).status_code == 200
 
 
@@ -215,9 +250,15 @@ def test_environment_kill_switch_and_missing_control_row_fail_closed(worker):
     _approve(worker, request_id, "admin-a"); _approve(worker, request_id, "admin-b")
     worker.env.EI_INGESTION_KILL_SWITCH = "1"
     assert _import(worker, request_id).status_code == 423
+    assert worker.client.post("/v1/admin/identity-ingestion/resume-requests",
+                              json={"reason": "Try to resume with environment switch active"}).status_code == 423
     worker.env.EI_INGESTION_KILL_SWITCH = ""
     worker.db.conn.execute("DELETE FROM identity_ingestion_controls")
     assert _import(worker, request_id).status_code == 423
+    assert worker.client.post("/v1/admin/identity-ingestion/halt",
+                              json={"halted": True, "reason": "Attempt halt with missing row"}).status_code == 503
+    assert worker.client.post("/v1/admin/identity-ingestion/resume-requests",
+                              json={"reason": "Attempt resume with missing row"}).status_code == 503
 
 
 def test_real_sources_are_refused_unconditionally_and_by_schema(worker):
