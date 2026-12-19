@@ -261,7 +261,7 @@ async def decide_ingestion_resume(request_id: str, payload: DecisionInput, reque
     db = worker_env.DB
     now = _now()
     resume = await db.prepare(
-        "SELECT requested_by,status,expires_at FROM identity_ingestion_resume_requests WHERE request_id=?"
+        "SELECT requested_by,reason,status,expires_at FROM identity_ingestion_resume_requests WHERE request_id=?"
     ).bind(request_id).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume request not found")
