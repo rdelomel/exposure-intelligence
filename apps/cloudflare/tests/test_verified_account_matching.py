@@ -1,3 +1,4 @@
+from pathlib import Path
 import pytest
 
 from test_auth import login
@@ -797,5 +798,5 @@ def test_snapshots_store_no_service_or_organisation_names_and_resolve_at_read_ti
 
 
 def test_snapshot_minimisation_migration_clears_legacy_rows(worker):
-    sql = open("migrations/0045_snapshot_minimisation.sql").read()
+    sql = (Path(__file__).resolve().parents[1] / "migrations" / "0045_snapshot_minimisation.sql").read_text()
     assert "DELETE FROM customer_incident_snapshots" in sql

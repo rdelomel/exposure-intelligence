@@ -2,7 +2,7 @@
 
 def test_migration_0046_refuses_to_drop_tables_that_hold_rows_and_runs_when_empty():
     import sqlite3, pathlib
-    migrations = sorted(pathlib.Path("migrations").glob("*.sql"))
+    migrations = sorted((pathlib.Path(__file__).resolve().parents[1] / "migrations").glob("*.sql"))
     target = "0046_org_signed_claim_codes.sql"
     before = [m for m in migrations if m.name < target]
     def build():
@@ -27,8 +27,8 @@ def test_migration_0046_refuses_to_drop_tables_that_hold_rows_and_runs_when_empt
     db.execute("PRAGMA ignore_check_constraints=OFF")
     import pytest
     with pytest.raises(sqlite3.IntegrityError):
-        db.executescript((pathlib.Path("migrations") / target).read_text())
+        db.executescript(((pathlib.Path(__file__).resolve().parents[1] / "migrations") / target).read_text())
     assert db.execute("SELECT COUNT(*) FROM org_claim_codes").fetchone()[0] == 1  # nothing dropped
     empty = build()
-    empty.executescript((pathlib.Path("migrations") / target).read_text())
+    empty.executescript(((pathlib.Path(__file__).resolve().parents[1] / "migrations") / target).read_text())
     assert "binding_tag_digest" in [r[1] for r in empty.execute("PRAGMA table_info(org_claim_codes)")]
