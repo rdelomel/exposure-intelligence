@@ -2286,6 +2286,13 @@ async def expire_results(db):
            WHERE (redeemed_at IS NULL AND expires_at <= ?)
               OR (redeemed_at IS NOT NULL AND redeemed_at <= ?)"""
     ).bind(now_s, (now - timedelta(days=90)).isoformat()).run()
+    # Encrypt any contact still held in plaintext from before migration 0049 (no-op without the key).
+    try:
+        import org_query_api
+        from field_encryption import FieldEncryptionUnavailable
+        await org_query_api.migrate_plaintext_contacts(db)
+    except FieldEncryptionUnavailable:
+        pass
     # Organisation registrations: decided (rejected/closed) records go 12 months after the decision.
     # Approved, active registrations are never deleted by age; they are reviewed (next_review_at).
     # Never-verified pending registrations go 90 days after their DNS challenge expired.
