@@ -45,3 +45,17 @@ BEGIN
            ), updated_at=NEW.created_at
      WHERE control_id=1 AND halted=1;
 END;
+
+-- Reject decisions that arrive after another administrator has already made the
+-- request terminal. This closes the stale-read window before the approval INSERT.
+CREATE TRIGGER IF NOT EXISTS trg_ingestion_resume_approval_pending_only
+BEFORE INSERT ON identity_ingestion_resume_approvals
+WHEN NOT EXISTS (
+    SELECT 1 FROM identity_ingestion_resume_requests
+    WHERE request_id=NEW.request_id
+      AND status='pending_approval'
+      AND expires_at>NEW.created_at
+)
+BEGIN
+    SELECT RAISE(ABORT, 'resume request is no longer pending or has expired');
+END;
