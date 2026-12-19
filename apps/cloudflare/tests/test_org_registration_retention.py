@@ -50,6 +50,10 @@ def test_contact_is_encrypted_at_rest_listed_without_secrets_and_decrypted_only_
     row = _row(admin, rid)
     assert "security@example.com" not in json.dumps(row) and row["representative_email"] == "[encrypted]"
     assert row["representative_email_enc"].startswith("v1.")
+    # the representative's name is encrypted too, not just the email
+    assert row["representative_name"] == "[encrypted]" and row["representative_name_enc"].startswith("v1.")
+    assert "Security Officer" not in json.dumps(row) and "Security Officer" not in json.dumps(
+        admin.client.get("/v1/admin/org-query/registrations").json())
 
     listed = admin.client.get("/v1/admin/org-query/registrations").json()
     text = json.dumps(listed)
@@ -58,6 +62,7 @@ def test_contact_is_encrypted_at_rest_listed_without_secrets_and_decrypted_only_
 
     contact = admin.client.get(f"/v1/admin/org-query/registrations/{rid}/contact")
     assert contact.status_code == 200 and contact.json()["representative_email"] == "security@example.com"
+    assert contact.json()["representative_name"] == "Security Officer"
     assert admin.db.scalar("SELECT COUNT(*) FROM audit_events WHERE event_type='org_query_contact_viewed'") == 1
     assert "security@example.com" not in json.dumps(
         [dict(r) for r in admin.db.conn.execute("SELECT * FROM audit_events")])
@@ -141,7 +146,7 @@ def test_review_close_stops_everything_revokes_keys_and_purges_contact(admin):
     row = _row(admin, REG)
     assert (row["enabled"], row["claim_code_enabled"]) == (0, 0)
     assert row["closed_at"] and row["next_review_at"] is None and row["representative_email_enc"] is None
-    assert row["representative_name"] == "[removed]"
+    assert row["representative_name"] == "[removed]" and row["representative_name_enc"] is None
     assert admin.db.scalar("SELECT COUNT(*) FROM org_signing_keys WHERE status='active'") == 0
     again = admin.client.post(f"/v1/admin/org-query/registrations/{REG}/review", json={"outcome": "close", "note": NOTE})
     assert again.status_code == 409
@@ -195,3 +200,60 @@ def test_admin_list_is_paginated_without_overlap(admin):
     ids = [r["registration_id"] for page in (first, second, third) for r in page["registrations"]]
     assert ids == [f"page-{i}" for i in range(5)] and third["next_cursor"] is None
     assert admin.client.get("/v1/admin/org-query/registrations?cursor=bad").status_code == 422
+
+
+# ---- review findings 5-7: migration/re-entry cases ----------------------------------------------
+
+def _legacy_row(admin, rid, status, name="Legacy Person", email="legacy@example.com", closed=None):
+    admin.db.conn.execute(
+        """INSERT INTO org_query_registrations
+           (registration_id,organisation_name,domain,incident_id,endpoint_url,representative_name,
+            representative_email,authority_statement,domain_challenge_digest,domain_challenge_expires_at,
+            approval_status,enabled,created_at,updated_at,closed_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)""",
+        (rid, rid, rid + ".example.com", "d" * 64, f"https://api.{rid}.example.com/x", name, email,
+         "authority statement text long enough", "e" * 64, _iso(timedelta(days=1)), status,
+         _iso(timedelta(0)), _iso(timedelta(0)), closed),
+    )
+
+
+def test_migration_0049_does_not_destroy_existing_contacts_and_app_encrypts_them_in_place(admin):
+    sql = open("migrations/0049_org_registration_retention.sql").read()
+    assert "SET representative_email='[removed]'" not in sql  # no blanket redaction
+    for rid, status in (("legacy-pending", "pending"), ("legacy-approved", "approved"), ("legacy-rejected", "rejected")):
+        _legacy_row(admin, rid, status)
+    # before the app pass the pending and approved contacts are still intact (not lost by the migration)
+    assert _row(admin, "legacy-pending")["representative_email"] == "legacy@example.com"
+    result = admin.client.post("/v1/admin/org-query/contacts/migrate")
+    assert result.status_code == 200 and result.json() == {"migrated": 2, "remaining": 0}
+    for rid in ("legacy-pending", "legacy-approved"):
+        row = _row(admin, rid)
+        assert (row["representative_name"], row["representative_email"]) == ("[encrypted]", "[encrypted]")
+        assert "legacy@example.com" not in json.dumps(row) and "Legacy Person" not in json.dumps(row)
+        contact = admin.client.get(f"/v1/admin/org-query/registrations/{rid}/contact").json()
+        assert contact == {"representative_name": "Legacy Person", "representative_email": "legacy@example.com"}
+    # rejected rows are not migrated (they are purged by the retention sweep); idempotent re-run is a no-op
+    assert _row(admin, "legacy-rejected")["representative_email_enc"] is None
+    assert admin.client.post("/v1/admin/org-query/contacts/migrate").json() == {"migrated": 0, "remaining": 0}
+
+
+def test_contact_migration_without_key_changes_nothing(admin):
+    _legacy_row(admin, "legacy-pending", "pending")
+    admin.env.EI_FIELD_ENCRYPTION_KEY = ""
+    assert admin.client.post("/v1/admin/org-query/contacts/migrate").status_code == 503
+    assert _row(admin, "legacy-pending")["representative_email"] == "legacy@example.com"
+
+
+def test_pending_registration_can_reenter_contact_but_rejected_and_closed_cannot(admin):
+    _legacy_row(admin, "p1", "pending", name="[removed]", email="[removed]")
+    url = "/v1/admin/org-query/registrations/{}/contact"
+    body = {"representative_name": "New Person", "representative_email": "New@Example.com", "note": NOTE}
+    assert admin.client.post(url.format("p1"), json=body).status_code == 200
+    assert admin.client.get(url.format("p1")).json()["representative_email"] == "new@example.com"
+    assert "contact_entered" in admin.db.scalar(
+        "SELECT detail FROM audit_events WHERE event_type='org_query_contact_set'")
+    _legacy_row(admin, "r1", "rejected", name="[removed]", email="[removed]")
+    _legacy_row(admin, "c1", "approved", name="[removed]", email="[removed]", closed=_iso(timedelta(0)))
+    assert admin.client.post(url.format("r1"), json=body).status_code == 409
+    assert admin.client.post(url.format("c1"), json=body).status_code == 409
+    assert admin.client.post(url.format("missing"), json=body).status_code == 404

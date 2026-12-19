@@ -37,7 +37,7 @@ The earlier PostgreSQL/SQLAlchemy Docker scaffold remains as portable groundwork
 - Evidence tiers: T1 (declared account plus an approved public incident claim), T2 (plus broad claimed categories), T3 (an organisation reports the person's record was included: claim code or `org_query`). Only T3 can reach high or critical risk, and only through explicit organisation-stated data classes.
 - `org_query`: registration (independent corroboration, DNS proof, authority statement, human approval, separate admin activation), signed Ed25519 request and response with replay protection, per-person consent, caps and a circuit breaker. Contract at `GET /v1/org-query/contract`.
 - `org_claim_code`: organisation-signed issuance bound to a keyed tag; no administrator-entered recipient identifiers. See `docs/org-claim-code-signing.md`.
-- Retention: decided registrations deleted 12 months after the decision; approved registrations reviewed at least every 12 months and never auto-expired; representative contact encrypted and purged on rejection or closure.
+- Retention: decided registrations deleted 12 months after the decision; approved registrations reviewed at least every 12 months and never auto-expired; representative name and email both encrypted at rest and purged on rejection or closure.
 - Required Worker secrets for these features: `EI_ORG_QUERY_SIGNING_KEY`, `EI_FIELD_ENCRYPTION_KEY`, `ORG_QUERY_LIVE_ENABLED` (leave unset or `0` until approved).
 
 ## Security and privacy boundary
