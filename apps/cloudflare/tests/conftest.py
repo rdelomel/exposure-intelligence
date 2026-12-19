@@ -78,6 +78,7 @@ def worker(monkeypatch):
     env = SimpleNamespace(
         DB=FakeD1(),
         IDENTIFIER_HMAC_KEY="test-secret-test-secret-test-secret-00",
+        EI_FIELD_ENCRYPTION_KEY="field-key-field-key-field-key-field-key-00",
         ENVIRONMENT="development",
         ENABLE_DEV_VERIFICATION_CODES="true",
         ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS="true",
@@ -104,7 +105,11 @@ def worker(monkeypatch):
     sys.modules.pop("account_exposure_api", None)
     sys.modules.pop("identity_index_api", None)
     sys.modules.pop("org_common", None)
+    sys.modules.pop("field_encryption", None)
+    sys.modules.pop("org_signed_requests", None)
     sys.modules.pop("org_query_api", None)
+    sys.modules.pop("org_query_client", None)
+    sys.modules.pop("org_query_check_api", None)
     sys.modules.pop("org_claim_code_api", None)
     sys.modules.pop("customer_incident_history_api", None)
     sys.modules.pop("public_breach_report_poller", None)
