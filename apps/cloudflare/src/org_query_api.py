@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env, fetch
 
+from org_confirmation import ORG_ATTRIBUTED_CLASSES
 from org_common import (
     constant_time_equals, current_session, digest as _digest, now as _now,
     recent_step_up as _recent_step_up, require_admin, same_origin as _same_origin,
@@ -128,25 +129,36 @@ async def org_query_contract():
     return {
         "version": "org_query.v1",
         "purpose": "One consented, organisation-side check for a verified identifier against one approved incident.",
+        "authentication": {
+            "algorithm": "Ed25519",
+            "our_public_key": "GET /v1/org-query/public-key",
+            "request_headers": ["X-EI-Key-Id", "X-EI-Timestamp", "X-EI-Nonce", "X-EI-Signature"],
+            "request_signature_over": "EI-ORG-V1\\nPOST\\n<path>\\n<timestamp>\\n<nonce>\\n<sha256 hex of body>",
+            "response_signature_over": "EI-ORG-V1\\nRESPONSE\\n<request_id>\\n<issued_at>\\n<nonce>\\n<sha256 hex of body>",
+            "response_header": "X-EI-Signature (base64, signed with your registered key)",
+            "matching_key": "POST /v1/org/query/matching-key (organisation-signed)",
+        },
         "request": {
-            "request_id": "UUID", "incident_id": "64-character incident correlation key",
-            "identifier_kind": "email | phone", "token": "64-character keyed HMAC hex",
+            "version": "org_query.v1", "request_id": "UUID", "incident_id": "64-character incident correlation key",
+            "identifier_kind": "email | phone", "token": "hex HMAC-SHA256(matching_key, 'org-query:v1:<kind>:<normalised identifier>')",
             "timestamp": "UTC ISO-8601", "nonce": "high-entropy single-use value",
-            "consent_record_id": "server-issued consent receipt ID", "signature": "HMAC-SHA-256 hex",
+            "consent_record_id": "server-issued consent receipt ID",
         },
         "response": {
-            "request_id": "same request UUID", "incident_id": "same incident key",
-            "status": "affected | not_found | unknown", "categories": "optional controlled broad-category list",
-            "notification_reference": "optional opaque organisation reference",
-            "issued_at": "UTC ISO-8601", "expires_at": "UTC ISO-8601", "signature": "HMAC-SHA-256 hex",
+            "request_id": "same request UUID", "incident_id": "same incident key", "nonce": "same nonce",
+            "status": "affected | not_found | unknown",
+            "categories": "optional, affected only, controlled broad-category list",
+            "confirmed_classes": "optional, affected only, specific classes you explicitly state, from: " + ", ".join(sorted(ORG_ATTRIBUTED_CLASSES)),
+            "notification_reference": "optional, affected only, opaque reference [A-Za-z0-9._:-]{1,120}",
+            "issued_at": "UTC ISO-8601 within 5 minutes of receipt", "expires_at": "UTC ISO-8601, at most 30 days after issued_at",
         },
         "rules": [
             "One identifier kind and one incident per request.",
             "The raw identifier never leaves Exposure Intelligence.",
             "The token is pseudonymous, not anonymous; the organisation may identify the person by comparing it with records it already holds.",
-            "No URLs, HTML, arbitrary fields or redirects are accepted in responses.",
+            "Responses must be HTTP 200 application/json, at most 4096 bytes, with exactly the fields above. Redirects, URLs, HTML and extra fields are rejected.",
             "not_found is the organisation's statement, not proof of safety.",
-            "This contract is documented only; live checks remain disabled pending consent and replay-protection implementation.",
+            "Live checks run only when approved, domain-verified, administrator-activated, signed with a registered key, and the global switch is on.",
         ],
     }
 

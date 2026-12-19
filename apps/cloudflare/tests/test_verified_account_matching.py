@@ -1,3 +1,4 @@
+from pathlib import Path
 import pytest
 
 from test_auth import login
@@ -684,7 +685,8 @@ def test_customer_incident_rechecks_create_immutable_history_and_trend(worker):
     assert data["trend"][-1]["not_currently_observed_count"] == 1
     # The first snapshot remains a record of what was known at that time.
     oldest = data["snapshots"][-1]
-    assert oldest["reports"][0]["organisation"] == "Example Organisation"
+    assert "organisation" not in oldest["reports"][0]
+    assert oldest["reports"][0]["display"] == {"label": "A previously observed incident claim"}
     assert oldest["changes"][0]["status"] == "baseline"
     stored = worker.db.conn.execute(
         "SELECT reports_json FROM customer_incident_snapshots WHERE snapshot_id=?",
@@ -730,3 +732,71 @@ def test_customer_incident_recheck_requires_fresh_step_up(worker):
     )
     locked = worker.client.post("/v1/exposure-reports/recheck", json={})
     assert locked.status_code == 428
+
+
+def test_recheck_daily_limit_is_atomic_and_enforced(worker):
+    import customer_incident_history_api as history
+
+    _seed_fix_list_claim(worker)
+    profile = _profile(worker, email=EMAIL, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    _step_up(worker, profile, profile["identifiers"][0], EMAIL)
+
+    statements = []
+    real_prepare = worker.db.prepare
+
+    def spy(sql):
+        statements.append(sql)
+        # Simulate a concurrent request landing between any standalone count and insert.
+        if "COUNT(*)" in sql and "customer_incident_snapshots" in sql and "INSERT" not in sql:
+            worker.db.conn.execute("DELETE FROM customer_incident_snapshots WHERE 0")
+        return real_prepare(sql)
+
+    worker.db.prepare = spy
+    try:
+        for _ in range(history.MAX_RECHECKS_PER_DAY):
+            assert worker.client.post("/v1/exposure-reports/recheck", json={}).status_code == 200
+        blocked = worker.client.post("/v1/exposure-reports/recheck", json={})
+    finally:
+        worker.db.prepare = real_prepare
+    assert blocked.status_code == 429
+    assert worker.db.scalar("SELECT COUNT(*) FROM customer_incident_snapshots") == history.MAX_RECHECKS_PER_DAY
+    # The count and the insert are one statement: no standalone count precedes the insert.
+    assert not [s for s in statements if "COUNT(*)" in s and "customer_incident_snapshots" in s and "INSERT" not in s]
+    assert any("INSERT INTO customer_incident_snapshots" in s and "COUNT(*)" in s for s in statements)
+
+
+def test_snapshots_store_no_service_or_organisation_names_and_resolve_at_read_time(worker):
+    _seed_fix_list_claim(worker)
+    profile = _profile(worker, email=EMAIL, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    _step_up(worker, profile, profile["identifiers"][0], EMAIL)
+    created = worker.client.post("/v1/exposure-reports/recheck", json={})
+    assert created.status_code == 200, created.text
+    assert created.json()["changes"][0]["display"]["organisation"] == "Example Organisation"
+
+    rows = worker.db.conn.execute(
+        "SELECT reports_json,changes_json FROM customer_incident_snapshots"
+    ).fetchall()
+    assert rows
+    service = worker.db.conn.execute("SELECT service_name,service_domain FROM account_services").fetchone()
+    for row in rows:
+        blob = (row["reports_json"] + row["changes_json"]).lower()
+        assert "example organisation" not in blob
+        assert service["service_name"].lower() not in blob
+        assert service["service_domain"].lower() not in blob
+
+    live = worker.client.get("/v1/exposure-reports/history").json()
+    assert live["snapshots"][0]["reports"][0]["display"]["organisation"] == "Example Organisation"
+
+    # Deleting the declared service must not restore names from history.
+    worker.db.conn.execute("DELETE FROM account_services")
+    after = worker.client.get("/v1/exposure-reports/history").json()
+    shown = after["snapshots"][0]["reports"][0]
+    assert shown["display"] == {"label": "A previously observed incident claim"}
+    assert "example organisation" not in str(after).lower()
+
+
+def test_snapshot_minimisation_migration_clears_legacy_rows(worker):
+    sql = (Path(__file__).resolve().parents[1] / "migrations" / "0045_snapshot_minimisation.sql").read_text()
+    assert "DELETE FROM customer_incident_snapshots" in sql
