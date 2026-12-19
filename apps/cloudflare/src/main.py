@@ -26,6 +26,7 @@ from public_breach_report_api import router as public_breach_report_router
 from incident_investigation_api import router as incident_investigation_router
 from account_exposure_api import router as account_exposure_router
 from identity_index_api import router as identity_index_router
+from identity_ingestion_gate_api import router as identity_ingestion_gate_router
 from org_query_api import router as org_query_router
 from org_claim_code_api import router as org_claim_code_router
 from org_query_check_api import router as org_query_check_router
@@ -48,6 +49,7 @@ app.include_router(public_breach_report_router)
 app.include_router(incident_investigation_router)
 app.include_router(account_exposure_router)
 app.include_router(identity_index_router)
+app.include_router(identity_ingestion_gate_router)
 app.include_router(org_query_router)
 app.include_router(org_claim_code_router)
 app.include_router(org_query_check_router)

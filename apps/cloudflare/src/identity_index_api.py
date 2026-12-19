@@ -16,6 +16,8 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from workers import env as worker_env
 
+from identity_ingestion_gate_api import ensure_not_halted
+
 router = APIRouter()
 
 
@@ -91,6 +93,7 @@ async def import_synthetic_identity_index(
     authorization: str | None = Header(default=None),
 ):
     _authenticate(authorization)
+    await ensure_not_halted(worker_env.DB)
     if payload.primary_approver == payload.secondary_approver:
         raise HTTPException(status_code=422, detail="Two distinct approvers are required")
     if payload.index_entry_count != len(payload.index_entries):

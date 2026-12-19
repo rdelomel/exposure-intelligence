@@ -104,6 +104,7 @@ def worker(monkeypatch):
     sys.modules.pop("incident_investigation_api", None)
     sys.modules.pop("account_exposure_api", None)
     sys.modules.pop("identity_index_api", None)
+    sys.modules.pop("identity_ingestion_gate_api", None)
     sys.modules.pop("org_common", None)
     sys.modules.pop("field_encryption", None)
     sys.modules.pop("org_signed_requests", None)
