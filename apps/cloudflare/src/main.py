@@ -26,8 +26,10 @@ from public_breach_report_api import router as public_breach_report_router
 from incident_investigation_api import router as incident_investigation_router
 from account_exposure_api import router as account_exposure_router
 from identity_index_api import router as identity_index_router
+from identity_ingestion_gate_api import router as identity_ingestion_gate_router
 from org_query_api import router as org_query_router
 from org_claim_code_api import router as org_claim_code_router
+from org_query_check_api import router as org_query_check_router
 from customer_incident_history_api import router as customer_incident_history_router
 import source_discovery_api as source_discovery_module
 import source_governance_api as source_governance_module
@@ -47,8 +49,10 @@ app.include_router(public_breach_report_router)
 app.include_router(incident_investigation_router)
 app.include_router(account_exposure_router)
 app.include_router(identity_index_router)
+app.include_router(identity_ingestion_gate_router)
 app.include_router(org_query_router)
 app.include_router(org_claim_code_router)
+app.include_router(org_query_check_router)
 app.include_router(customer_incident_history_router)
 RESULT_TTL = timedelta(hours=4)
 PROFILE_TTL = timedelta(days=365)
@@ -2284,6 +2288,30 @@ async def expire_results(db):
            WHERE (redeemed_at IS NULL AND expires_at <= ?)
               OR (redeemed_at IS NOT NULL AND redeemed_at <= ?)"""
     ).bind(now_s, (now - timedelta(days=90)).isoformat()).run()
+    # Encrypt any contact still held in plaintext from before migration 0049 (no-op without the key).
+    try:
+        import org_query_api
+        from field_encryption import FieldEncryptionUnavailable
+        await org_query_api.migrate_plaintext_contacts(db)
+    except FieldEncryptionUnavailable:
+        pass
+    # Organisation registrations: decided (rejected/closed) records go 12 months after the decision.
+    # Approved, active registrations are never deleted by age; they are reviewed (next_review_at).
+    # Never-verified pending registrations go 90 days after their DNS challenge expired.
+    await db.prepare(
+        """DELETE FROM org_query_registrations
+           WHERE (approval_status='rejected' AND approved_at <= ?)
+              OR (closed_at IS NOT NULL AND closed_at <= ?)
+              OR (approval_status='pending' AND domain_verified_at IS NULL AND domain_challenge_expires_at <= ?)"""
+    ).bind(
+        (now - timedelta(days=365)).isoformat(), (now - timedelta(days=365)).isoformat(),
+        (now - timedelta(days=90)).isoformat(),
+    ).run()
+    await db.prepare("DELETE FROM org_query_consents WHERE expires_at <= ?").bind(now_s).run()
+    await db.prepare("DELETE FROM org_query_checks WHERE expires_at <= ?").bind(now_s).run()
+    await db.prepare(
+        "DELETE FROM org_request_nonces WHERE expires_at <= ?"
+    ).bind(now_s).run()
     await db.prepare(
         "DELETE FROM org_claim_redemption_attempts WHERE created_at <= ?"
     ).bind((now - timedelta(days=1)).isoformat()).run()

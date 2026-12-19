@@ -53,6 +53,23 @@ For a synthetic end-to-end import, configure the same temporary EI_DATASET_SIGNI
 
 The container itself has no network access; the host shell performs the separate HTTPS submission. Synthetic profile identifiers expire from the HMAC index after 30 days, while the account's own verified identifiers follow the 365-day profile retention period. The signing key and import token must be generated and stored through your secret-management process, never pasted into chat or committed. This is a synthetic smoke test only.
 
+## Gated ingestion modes (skeleton, synthetic data only)
+
+`org_hashed_list` (organisation supplies tags it computed with a per-incident key; raw identifiers are rejected) and `authorised_dataset` (supplier records are HMAC'd in memory) exist only as a tested skeleton. They accept synthetic data and nothing else: sources must start with `synthetic-`, every reference must be `fixture:`, and the schema allows only `data_origin='synthetic'`. A non-synthetic source returns 423 `real_ingestion_disabled` whatever the provenance says.
+
+Controls built and tested before any supplier is considered:
+
+- Provenance record with supplier, acquisition route, permission basis, retention, takedown terms, counsel reference and dataset SHA-256 (`POST /v1/admin/identity-ingestion/provenance`).
+- Run request bound to that digest, approved by two distinct administrators, neither the requester (`.../runs`, `.../runs/{id}/decision`). A rejection by anyone stops the run. Approvals expire after 24 hours.
+- Single-use signed import (`POST /internal/v1/identity-index/gated-import`): the signed output must match the approved run, digest, provenance and the two recorded approvers; the run is consumed atomically.
+- Revocation: any administrator can withdraw a pending or approved, unconsumed run (`.../runs/{id}/revoke`, audited); a revoked run cannot be imported.
+- Content check, not just labels: `authorised_dataset` rejects any raw email outside reserved test domains and any phone outside the ACMA fictional block (0491 570 xxx) with `non_synthetic_identifier`. `org_hashed_list` accepts 64-hex tags only. Index entries in an import must be 64-hex tags, so raw identifiers cannot be smuggled in.
+- Audit: provenance, request, each approval, full approval, revocation and import are all recorded with the acting account.
+- Global kill switch: `EI_INGESTION_KILL_SWITCH=1`, or `POST /v1/admin/identity-ingestion/halt` (D1 control row). It blocks requests, approvals and every import, including the synthetic one. A missing control row fails closed. It is checked again at execution, immediately before the run is consumed, so a halt issued after queueing or mid-verification still wins. The runner requires an explicit `halted=False`.
+- The runner module imports only hashlib, hmac, json, re, dataclasses and typing, and calls no I/O functions (tested).
+
+The real-data gate below is unchanged: none of this enables a real dataset.
+
 ## Real-data gate
 
 Real ingestion is not implemented and cannot be enabled with an environment variable. Before a future real-data path is considered, require:

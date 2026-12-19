@@ -16,6 +16,7 @@ from workers import env as worker_env
 
 from exposure_claim_pipeline import DATA_CATEGORIES, ClaimValidationError, normalise_domain
 from claim_interpretation import evidence_tier, interpret_claims
+from org_confirmation import STATEMENT as T3_STATEMENT, interpret_org_confirmation, max_severity
 
 router = APIRouter()
 SESSION_COOKIE = "__Host-ei_session"
@@ -345,17 +346,117 @@ async def list_exposure_reports(session=Depends(_current_session)):
             }
             report["claim_actions"] = interpret_claims([report])["actions"]
             reports.append(report)
+    for incident_id, record in (await _load_t3_records(db, session["account_id"])).items():
+        targets = [r for r in reports if r["report_id"] == incident_id]
+        if not targets:
+            orphan = _orphan_t3_report(record)
+            reports.append(orphan)
+            targets = [orphan]
+        for target in targets:
+            _apply_t3(target, record)
     reports.sort(key=lambda item: item["last_observed_at"] or "", reverse=True)
     await _reconcile_customer_fix_list(session["account_id"], reports[:200])
     return {
         "reports": reports[:200],
         "count": min(len(reports), 200),
-        "interpretation": interpret_claims(reports[:200]),
+        "interpretation": _combine_interpretation(reports[:200]),
         "methodology": (
             "Matches are based on customer-declared service domains and public incident claims. "
             "Distinct source count counts registered source IDs, not repeated posts. Distinct IDs are not necessarily independent publishers. "
             "Neither a domain match nor corroboration proves an individual record was included."
         ),
+    }
+
+
+async def _load_t3_records(db, account_id: str) -> dict[str, dict]:
+    """Organisation-reported inclusion for this account only, merged per incident.
+
+    Sources: redeemed claim codes and affected org_query answers. Raw identifiers are never involved.
+    """
+    now = _now_iso()
+    records: dict[str, dict] = {}
+
+    def add(source, incident_id, organisation, categories_json, classes_json, reference):
+        rec = records.setdefault(incident_id, {
+            "incident_id": incident_id, "organisation": organisation, "sources": set(),
+            "categories": set(), "confirmed_classes": set(), "notification_reference": None,
+        })
+        rec["sources"].add(source)
+        rec["categories"].update(json.loads(categories_json or "[]"))
+        rec["confirmed_classes"].update(json.loads(classes_json or "[]"))
+        rec["notification_reference"] = rec["notification_reference"] or reference
+
+    for row in (await db.prepare(
+        """SELECT incident_id,organisation_name,categories_json,confirmed_classes_json,notification_reference
+           FROM org_claim_redemptions WHERE account_id=? AND expires_at>?"""
+    ).bind(account_id, now).all()).results:
+        add("claim_code", row["incident_id"], row["organisation_name"], row["categories_json"],
+            row["confirmed_classes_json"], row["notification_reference"])
+    for row in (await db.prepare(
+        """SELECT c.incident_id,r.organisation_name,c.categories_json,c.confirmed_classes_json,c.notification_reference
+           FROM org_query_checks c JOIN org_query_registrations r ON r.registration_id=c.registration_id
+           WHERE c.account_id=? AND c.status='affected' AND c.evidence_tier='T3' AND c.expires_at>?"""
+    ).bind(account_id, now).all()).results:
+        add("org_query", row["incident_id"], row["organisation_name"], row["categories_json"],
+            row["confirmed_classes_json"], row["notification_reference"])
+    for rec in records.values():
+        rec["sources"] = sorted(rec["sources"])
+        rec["categories"] = sorted(rec["categories"])
+        rec["confirmed_classes"] = sorted(rec["confirmed_classes"])
+    return records
+
+
+def _apply_t3(report: dict, record: dict) -> None:
+    interp = interpret_org_confirmation(record)
+    report["evidence_tier"] = "T3"
+    report["organisation_confirmation"] = {
+        "statement": T3_STATEMENT, "sources": record["sources"],
+        "notification_reference": record["notification_reference"],
+        "confirmed_classes": interp["confirmed_classes"], "categories": record["categories"],
+    }
+    report["individual_record_inclusion"] = "reported_by_organisation"
+    report["customer_message"] = (
+        T3_STATEMENT + " Exposure Intelligence has not independently verified the organisation's records."
+    )
+    report["claim_actions"] = interp["actions"]
+    report["t3_interpretation"] = interp
+
+
+def _orphan_t3_report(record: dict) -> dict:
+    """A T3 incident the customer has no declared service for: built only from the organisation's statement."""
+    return {
+        "report_id": record["incident_id"], "service": "", "service_domain": "",
+        "organisation": record["organisation"], "claimed_incident_date": None, "last_observed_at": None,
+        "corroboration": {"status": "organisation_statement", "distinct_source_count": 0,
+                          "distinct_group_count": 0, "all_contributors_reviewed": False},
+        "data_categories": record["categories"] or ["unknown"], "sources": [], "source_confidence": [],
+        "claim_confidence": 0, "claim_confidence_band": "low", "distinct_source_count": 0,
+    }
+
+
+def _combine_interpretation(reports: list[dict]) -> dict:
+    base = interpret_claims([r for r in reports if r.get("evidence_tier") != "T3"])
+    t3 = [r["t3_interpretation"] for r in reports if r.get("evidence_tier") == "T3"]
+    if not t3:
+        return base
+    risks = {r["id"]: r for r in base["risks"]}
+    actions = {a["id"]: a for a in base["actions"]}
+    for interp in t3:
+        for risk in interp["risks"]:
+            current = risks.get(risk["id"])
+            if current is None or max_severity(current["severity"], risk["severity"]) != current["severity"]:
+                risks[risk["id"]] = risk
+        for action in interp["actions"]:
+            current = actions.get(action["id"])
+            if current is None or action["priority"] < current["priority"]:
+                actions[action["id"]] = action
+    overall = max_severity(base["overall"], *(i["overall"] for i in t3))
+    return {
+        **base, "kind": "claim_and_organisation_interpretation", "overall": overall,
+        "risks": sorted(risks.values(), key=lambda r: r["id"]),
+        "actions": sorted(actions.values(), key=lambda a: (a["priority"], a["id"])),
+        "individual_record_inclusion": "reported_by_organisation",
+        "organisation_reported_incidents": len(t3),
     }
 
 
@@ -379,7 +480,7 @@ async def _reconcile_customer_fix_list(account_id: str, reports: list[dict]) -> 
             continue
         for action in report.get("claim_actions", []):
             action_id = action.get("id")
-            if not isinstance(action_id, str) or not action_id.startswith("claim_"):
+            if not isinstance(action_id, str) or not action_id.startswith(("claim_", "t3_")):
                 continue
             active_keys.add((report_id, action_id))
             item_id = _keyed(
