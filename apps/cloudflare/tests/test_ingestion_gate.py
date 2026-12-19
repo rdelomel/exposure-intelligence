@@ -495,3 +495,61 @@ def test_kill_switch_flipped_during_execution_wins_before_the_run_is_consumed(wo
     assert worker.db.scalar("SELECT status FROM identity_ingestion_run_requests") == "approved"
     assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
     assert worker.db.scalar("SELECT COUNT(*) FROM identity_ingestion_runs") == 0
+
+
+def test_resume_terminal_transition_has_one_winner_and_keeps_control_consistent(worker):
+    _admin(worker, "admin-c")
+    assert worker.client.post("/v1/admin/identity-ingestion/halt",
+                              json={"halted": True, "reason": "Incident response requires immediate halt"}).status_code == 200
+    created = worker.client.post("/v1/admin/identity-ingestion/resume-requests",
+                                 json={"reason": "Request resumption after independent review"})
+    assert created.status_code == 200
+    resume_id = created.json()["request_id"]
+
+    _admin(worker, "admin-a")
+    first = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE})
+    assert first.status_code == 200 and first.json()["status"] == "pending_approval"
+
+    # Once the second approval atomically wins the pending -> resumed transition,
+    # a competing rejection cannot change the terminal request state.
+    _admin(worker, "admin-b")
+    second = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE})
+    assert second.status_code == 200 and second.json()["status"] == "resumed"
+
+    _admin(worker, "admin-d")
+    late_rejection = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "reject", "note": NOTE})
+    assert late_rejection.status_code == 409
+    assert worker.db.scalar(
+        "SELECT status FROM identity_ingestion_resume_requests WHERE request_id=?", resume_id) == "resumed"
+    assert worker.db.scalar("SELECT halted FROM identity_ingestion_controls WHERE control_id=1") == 0
+
+
+def test_resume_transition_fails_closed_if_control_row_disappears(worker):
+    _admin(worker, "admin-c")
+    assert worker.client.post("/v1/admin/identity-ingestion/halt",
+                              json={"halted": True, "reason": "Incident response requires immediate halt"}).status_code == 200
+    created = worker.client.post("/v1/admin/identity-ingestion/resume-requests",
+                                 json={"reason": "Request resumption after independent review"})
+    resume_id = created.json()["request_id"]
+
+    _admin(worker, "admin-a")
+    first = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE})
+    assert first.status_code == 200
+
+    worker.db.conn.execute("DELETE FROM identity_ingestion_controls WHERE control_id=1")
+    _admin(worker, "admin-b")
+    second = worker.client.post(
+        f"/v1/admin/identity-ingestion/resume-requests/{resume_id}/decision",
+        json={"decision": "approve", "note": NOTE})
+    assert second.status_code == 503
+    assert worker.db.scalar(
+        "SELECT status FROM identity_ingestion_resume_requests WHERE request_id=?", resume_id) == "pending_approval"
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_ingestion_controls") == 0
