@@ -21,3 +21,27 @@ CREATE TABLE IF NOT EXISTS identity_ingestion_resume_approvals (
 
 CREATE INDEX IF NOT EXISTS idx_ingestion_resume_requests_status
     ON identity_ingestion_resume_requests(status, expires_at);
+
+-- Couple the terminal resume transition to the global control update. SQLite executes
+-- the trigger in the same statement transaction, so a competing rejection cannot leave
+-- a resumed control with a rejected request (or vice versa).
+CREATE TRIGGER IF NOT EXISTS trg_ingestion_resume_request_resumed
+AFTER UPDATE OF status ON identity_ingestion_resume_requests
+WHEN OLD.status='pending_approval' AND NEW.status='resumed'
+BEGIN
+    SELECT CASE
+        WHEN NOT EXISTS (
+            SELECT 1 FROM identity_ingestion_controls
+            WHERE control_id=1 AND halted=1
+        )
+        THEN RAISE(ABORT, 'ingestion control missing or not halted')
+    END;
+    UPDATE identity_ingestion_controls
+       SET halted=0, reason=NEW.reason, updated_by=(
+               SELECT approver_account_id
+               FROM identity_ingestion_resume_approvals
+               WHERE request_id=NEW.request_id AND decision='approve'
+               ORDER BY created_at DESC LIMIT 1
+           ), updated_at=NEW.created_at
+     WHERE control_id=1 AND halted=1;
+END;
