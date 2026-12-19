@@ -179,6 +179,46 @@ def parse_response(raw: bytes, headers, *, expected: dict, public_keys: list[byt
     }
 
 
+async def read_capped(response, limit: int = MAX_RESPONSE_BYTES) -> bytes:
+    """Read at most `limit` bytes from the response stream; fail closed on anything larger.
+
+    Content-Length is only an early reject, never relied on. The body is read chunk by chunk
+    and the stream is cancelled as soon as the cap is exceeded. A response with no readable
+    stream is refused rather than buffered whole.
+    """
+    headers = {str(k).lower(): v for k, v in dict(getattr(response, "headers", {}) or {}).items()}
+    declared = headers.get("content-length")
+    if declared is not None:
+        try:
+            if int(declared) > limit:
+                raise OrgQueryError("response too large")
+        except ValueError:
+            raise OrgQueryError("bad content-length") from None
+    body = getattr(response, "body", None)
+    if body is None or not hasattr(body, "getReader"):
+        raise OrgQueryError("no streaming body")
+    reader = body.getReader()
+    received = bytearray()
+    try:
+        while True:
+            chunk = await reader.read()
+            if chunk.done:
+                break
+            value = chunk.value
+            received += bytes(value.to_py()) if hasattr(value, "to_py") else bytes(value)
+            if len(received) > limit:
+                raise OrgQueryError("response too large")
+    except OrgQueryError:
+        try:
+            await reader.cancel()
+        except Exception:
+            pass
+        raise
+    except Exception:
+        raise OrgQueryError("read failure") from None
+    return bytes(received)
+
+
 async def call_organisation(registration: dict, *, request_id: str, kind: str, normalised: str,
                             consent_id: str, public_keys: list[bytes], allowed_categories: set[str],
                             on_nonce=None) -> dict:
@@ -197,7 +237,7 @@ async def call_organisation(registration: dict, *, request_id: str, kind: str, n
         raise OrgQueryError("transport failure") from None
     if getattr(response, "status", 0) != 200 or getattr(response, "redirected", False):
         raise OrgQueryError("non-200 or redirect")
-    raw = (await response.bytes()) if hasattr(response, "bytes") else (await response.text()).encode()
+    raw = await read_capped(response)
     return parse_response(
         raw, {k.lower(): v for k, v in dict(response.headers).items()},
         expected={"request_id": request_id, "incident_id": registration["incident_id"], "nonce": nonce},

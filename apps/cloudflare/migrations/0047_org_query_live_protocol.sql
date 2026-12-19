@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS org_query_consents (
     identifier_kind TEXT NOT NULL CHECK (identifier_kind IN ('email','phone')),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
+    accepted_at TEXT,   -- set only by the explicit affirmative step; a presented consent is not consent
+    declined_at TEXT,
     used_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_org_query_consents_expiry ON org_query_consents(expires_at);

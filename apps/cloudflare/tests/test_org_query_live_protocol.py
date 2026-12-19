@@ -39,7 +39,7 @@ class MockOrg:
         Ed25519PublicKey.from_public_bytes(public).verify(base64.b64decode(headers["x-ei-signature"]), message)
         request = json.loads(body)
         if self.mode == "redirect":
-            return SimpleNamespace(status=302, redirected=True, headers={}, bytes=_async(b""))
+            return SimpleNamespace(status=302, redirected=True, headers={}, body=_stream(b""))
         if self.mode == "down":
             raise RuntimeError("connection refused")
         now = datetime.now(timezone.utc)
@@ -57,10 +57,33 @@ class MockOrg:
         )
         if self.mode == "bad_signature":
             signature = Ed25519PrivateKey.generate().sign(b"x")
-        return SimpleNamespace(
-            status=200, redirected=False, bytes=_async(raw),
-            headers={"content-type": "application/json", "x-ei-signature": base64.b64encode(signature).decode()},
-        )
+        payload = raw if self.mode not in ("oversize", "declared_oversize") else raw + b" " * 6000
+        self.last_body = _stream(payload)
+        headers_out = {"content-type": "application/json", "x-ei-signature": base64.b64encode(signature).decode()}
+        if self.mode == "declared_oversize":
+            headers_out["content-length"] = str(len(payload))
+        return SimpleNamespace(status=200, redirected=False, body=self.last_body, headers=headers_out)
+
+
+def _stream(raw, chunk=512):
+    """A ReadableStream-like body: getReader().read() yields chunks; cancel() records the abort."""
+    state = SimpleNamespace(offset=0, cancelled=False, reads=0)
+
+    class Reader:
+        async def read(self):
+            state.reads += 1
+            if state.offset >= len(raw):
+                return SimpleNamespace(done=True, value=None)
+            part = raw[state.offset:state.offset + chunk]
+            state.offset += chunk
+            return SimpleNamespace(done=False, value=part)
+
+        async def cancel(self):
+            state.cancelled = True
+
+    stream = SimpleNamespace(getReader=lambda: Reader())
+    stream.state = state
+    return stream
 
 
 def _async(value):
@@ -90,6 +113,8 @@ def live(worker, monkeypatch):
 def _check(live, email=EMAIL, kind="email"):
     consent = live.worker.client.post("/v1/org-query/consents", json={"registration_id": REG, "identifier_kind": kind})
     assert consent.status_code == 200, consent.text
+    accepted = live.worker.client.post(f"/v1/org-query/consents/{consent.json()['consent_id']}/accept")
+    assert accepted.status_code == 200, accepted.text
     return live.worker.client.post(
         "/v1/org-query/checks",
         json={"consent_id": consent.json()["consent_id"], "identifier_kind": kind, "identifier": email},
@@ -142,12 +167,15 @@ def test_check_requires_unused_unexpired_consent(live):
     assert r.status_code == 404
     consent = live.worker.client.post("/v1/org-query/consents", json={"registration_id": REG, "identifier_kind": "email"}).json()
     body = {"consent_id": consent["consent_id"], "identifier_kind": "email", "identifier": EMAIL}
+    assert live.worker.client.post("/v1/org-query/checks", json=body).status_code == 404  # presented, not accepted
+    assert live.worker.client.post(f"/v1/org-query/consents/{consent['consent_id']}/accept").status_code == 200
     assert live.worker.client.post("/v1/org-query/checks", json=body).status_code == 200
     assert live.worker.client.post("/v1/org-query/checks", json=body).status_code == 404  # single use
     expired = live.worker.client.post("/v1/org-query/consents", json={"registration_id": REG, "identifier_kind": "email"}).json()
     live.worker.db.conn.execute("UPDATE org_query_consents SET expires_at=? WHERE consent_id=?",
                                 ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(), expired["consent_id"]))
     body["consent_id"] = expired["consent_id"]
+    assert live.worker.client.post(f"/v1/org-query/consents/{expired['consent_id']}/accept").status_code == 404
     assert live.worker.client.post("/v1/org-query/checks", json=body).status_code == 404
     assert len(live.org.calls) == 1
     assert "pseudonymous" in consent["consent_text"] and "Example Organisation" in consent["consent_text"]
@@ -157,6 +185,7 @@ def test_other_accounts_consent_and_unverified_identifier_are_refused(live):
     _customer(live.worker, "other-account", "bob@example.test")
     consent = live.worker.client.post("/v1/org-query/consents", json={"registration_id": REG, "identifier_kind": "email"}).json()
     _as(live.worker, "other-account")
+    assert live.worker.client.post(f"/v1/org-query/consents/{consent['consent_id']}/accept").status_code == 404
     r = live.worker.client.post("/v1/org-query/checks", json={"consent_id": consent["consent_id"], "identifier_kind": "email", "identifier": "bob@example.test"})
     assert r.status_code == 404
     _as(live.worker, "customer-account")
@@ -183,7 +212,8 @@ def test_invalid_responses_are_rejected_and_record_nothing(live, override):
     live.org.override = override
     response = _check(live)
     assert response.status_code == 502
-    assert "Nothing was recorded" in response.json()["detail"]
+    assert "No answer was recorded" in response.json()["detail"] and "kept for one day" in response.json()["detail"]
+    assert "Nothing was recorded about you" not in response.json()["detail"]
     assert live.worker.db.scalar("SELECT status FROM org_query_checks") == "failed"
     assert live.worker.client.get("/v1/org-query/checks").json()["checks"] == []
 
@@ -276,3 +306,103 @@ def test_public_key_is_served_for_organisations_to_verify_requests(live):
     r = live.worker.client.get("/v1/org-query/public-key")
     assert r.status_code == 200 and r.json()["algorithm"] == "Ed25519"
     assert r.json()["public_key"] == live.client.our_public_key_b64()
+
+
+# ---- review findings 1-4 (regression tests) -------------------------------------------------
+
+def test_matching_key_withheld_when_global_switch_off(live):
+    live.worker.env.ORG_QUERY_LIVE_ENABLED = "0"
+    r = live.signer.post("/v1/org/query/matching-key", {})
+    assert r.status_code == 409 and "matching_key" not in r.text
+
+
+def test_matching_key_withheld_when_registration_not_activated(live):
+    live.worker.db.conn.execute("UPDATE org_query_registrations SET enabled=0")
+    r = live.signer.post("/v1/org/query/matching-key", {})
+    assert r.status_code == 409 and "matching_key" not in r.text
+
+
+def test_matching_key_withheld_when_not_approved_or_not_domain_verified(live):
+    live.worker.db.conn.execute("UPDATE org_query_registrations SET domain_verified_at=NULL")
+    assert live.signer.post("/v1/org/query/matching-key", {}).status_code in (401, 409)
+    live.worker.db.conn.execute("UPDATE org_query_registrations SET domain_verified_at=?,approval_status='pending'",
+                                (datetime.now(timezone.utc).isoformat(),))
+    assert live.signer.post("/v1/org/query/matching-key", {}).status_code in (401, 409)
+
+
+def test_matching_key_withheld_when_signing_key_revoked(live):
+    live.worker.db.conn.execute("UPDATE org_signing_keys SET status='revoked'")
+    r = live.signer.post("/v1/org/query/matching-key", {})
+    assert r.status_code in (401, 409) and "matching_key" not in r.text
+
+
+def _audit_events_unused():
+    pass
+
+
+def _audit_events(live):
+    return [r[0] for r in live.worker.db.conn.execute("SELECT event_type FROM audit_events ORDER BY rowid").fetchall()]
+
+
+def test_consent_is_only_presented_until_explicitly_accepted(live):
+    consent = live.worker.client.post("/v1/org-query/consents", json={"registration_id": REG, "identifier_kind": "email"}).json()
+    events = _audit_events(live)
+    assert "org_query_consent_presented" in events and "org_query_consent_given" not in events
+    body = {"consent_id": consent["consent_id"], "identifier_kind": "email", "identifier": EMAIL}
+    assert live.worker.client.post("/v1/org-query/checks", json=body).status_code == 404
+    assert live.org.calls == []
+    assert live.worker.client.post(f"/v1/org-query/consents/{consent['consent_id']}/accept").status_code == 200
+    assert "org_query_consent_given" in _audit_events(live)
+
+
+def test_declined_consent_makes_no_given_event_and_no_outbound_request(live):
+    consent = live.worker.client.post("/v1/org-query/consents", json={"registration_id": REG, "identifier_kind": "email"}).json()
+    cid = consent["consent_id"]
+    assert live.worker.client.post(f"/v1/org-query/consents/{cid}/decline").status_code == 200
+    events = _audit_events(live)
+    assert "org_query_consent_declined" in events and "org_query_consent_given" not in events
+    assert live.worker.client.post(f"/v1/org-query/consents/{cid}/accept").status_code == 404
+    assert live.worker.client.post("/v1/org-query/checks", json={"consent_id": cid, "identifier_kind": "email", "identifier": EMAIL}).status_code == 404
+    assert live.org.calls == []
+
+
+def test_oversized_response_is_cut_off_while_streaming(live):
+    live.org.mode = "oversize"
+    r = _check(live)
+    assert r.status_code == 502
+    assert live.org.last_body.state.cancelled is True
+    assert live.org.last_body.state.offset < 6000 + 500  # stopped near the cap, not after reading everything
+
+
+def test_declared_oversized_content_length_is_rejected_without_reading(live):
+    live.org.mode = "declared_oversize"
+    assert _check(live).status_code == 502
+    assert live.org.last_body.state.reads == 0
+
+
+def test_check_fails_closed_if_disabled_between_dispatch_and_persist(live, monkeypatch):
+    original = live.org.fetch
+
+    async def fetch_then_disable(*args, **kwargs):
+        response = await original(*args, **kwargs)
+        live.worker.db.conn.execute("UPDATE org_query_registrations SET enabled=0 WHERE registration_id=?", (REG,))
+        return response
+
+    monkeypatch.setattr(live.client, "fetch", fetch_then_disable)
+    r = _check(live)
+    assert r.status_code == 502
+    row = live.worker.db.conn.execute("SELECT status,categories_json,evidence_tier FROM org_query_checks").fetchone()
+    assert row[0] == "failed" and row[2] is None
+
+
+def test_check_fails_closed_if_global_switch_turned_off_in_flight(live, monkeypatch):
+    original = live.org.fetch
+
+    async def fetch_then_switch_off(*args, **kwargs):
+        response = await original(*args, **kwargs)
+        live.worker.env.ORG_QUERY_LIVE_ENABLED = "0"
+        return response
+
+    monkeypatch.setattr(live.client, "fetch", fetch_then_switch_off)
+    assert _check(live).status_code == 502
+    assert live.worker.db.conn.execute("SELECT status FROM org_query_checks").fetchone()[0] == "failed"
