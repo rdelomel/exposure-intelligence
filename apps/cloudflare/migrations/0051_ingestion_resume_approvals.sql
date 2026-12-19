@@ -42,7 +42,12 @@ BEGIN
                FROM identity_ingestion_resume_approvals
                WHERE request_id=NEW.request_id AND decision='approve'
                ORDER BY created_at DESC LIMIT 1
-           ), updated_at=NEW.created_at
+           ), updated_at=(
+               SELECT created_at
+               FROM identity_ingestion_resume_approvals
+               WHERE request_id=NEW.request_id AND decision='approve'
+               ORDER BY created_at DESC LIMIT 1
+           )
      WHERE control_id=1 AND halted=1;
 END;
 
