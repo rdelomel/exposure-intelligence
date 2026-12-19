@@ -90,6 +90,7 @@ class HaltInput(BaseModel):
     halted: bool
     reason: str = Field(min_length=10, max_length=500)
 
+
 class ResumeRequestInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reason: str = Field(min_length=10, max_length=500)
