@@ -11,7 +11,7 @@ This guide includes historical setup notes. The current root Wrangler configurat
 - Production smoke tests passed for `/health/live`, `/health/ready`, the homepage, authentication challenge/verification, session issuance, `/admin`, logout and session revocation.
 - A separate production D1 database has not been evidenced. Confirm whether this database contains any earlier development data before onboarding real users.
 - Wrangler observability has logs enabled with persistence, `invocation_logs=true`, 25% log sampling and 10% trace sampling. Application TTLs do not govern Cloudflare platform logs, traces or backups.
-- Main currently contains migrations `0001`–`0044`. Migration `0044_incident_source_ai_assessments.sql` is already present on `main`; do not reuse or renumber it. Draft organisation-matching PRs #91–#94 currently collide with this number and must be corrected before merge/deploy.
+- Main currently contains migrations `0001`–`0044`. Migration `0044_incident_source_ai_assessments.sql` is already present on `main`; do not reuse or renumber it. The reported draft stack has been renumbered sequentially: #91 `0045`–`0046`, #92 `0047`, #93 `0048`, #94 `0049`, and Task 8 PR #96 `0050`. These changes are still draft-only and have not been applied to remote D1.
 - Public advisory and public breach-report observations are not proof of individual inclusion. Organisation matching remains draft-only and is not enabled in production.
 
 The production smoke test is not a penetration test, privacy impact assessment, residency confirmation, or approval to ingest real personal/breach data.
@@ -80,7 +80,7 @@ Before onboarding real users or processing real exposure data:
 4. Review persistent invocation logs, platform retention, backups, access logging, alerting and incident response.
 5. Complete the independent security review, privacy impact assessment and legal/source-permission review.
 6. Verify migrations against the remote D1 ledger. Do not infer remote migration state from the repository or a GitHub test run.
-7. Do not merge or deploy organisation-matching PRs #91–#94 until their migration-number collision and security findings are resolved.
+7. Do not merge or deploy organisation-matching PRs #91–#94 or Task 8 PR #96 until the security findings, destructive-migration data-preservation preflight, full-stack validation and preview-runtime compatibility checks are resolved.
 
 Do not repoint the production Worker at a development D1 database. Wrangler environment bindings and variables are environment-specific and non-inheritable. See the official [Wrangler environment documentation](https://developers.cloudflare.com/workers/wrangler/environments/).
 
