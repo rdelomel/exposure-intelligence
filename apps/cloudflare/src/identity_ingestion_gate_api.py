@@ -277,43 +277,54 @@ async def decide_ingestion_resume(request_id: str, payload: DecisionInput, reque
     except Exception:
         raise HTTPException(status_code=409, detail="You have already decided on this resume request") from None
 
+    await _audit(db, "ingestion_resume_decision_recorded", session["account_id"], request_id,
+                 f"{payload.decision}:{payload.note}")
+
     if payload.decision == "reject":
-        await db.prepare(
+        rejected = await db.prepare(
             """UPDATE identity_ingestion_resume_requests SET status='rejected'
-               WHERE request_id=? AND status='pending_approval'"""
-        ).bind(request_id).run()
+               WHERE request_id=? AND status='pending_approval' AND expires_at>?
+               RETURNING request_id"""
+        ).bind(request_id, now.isoformat()).first()
+        if not rejected:
+            raise HTTPException(status_code=409, detail="Resume request was already decided or expired")
         await _audit(db, "ingestion_resume_rejected", session["account_id"], request_id, payload.note)
         return {"request_id": request_id, "status": "rejected"}
 
+    try:
+        # The conditional status transition is the single winner between competing decisions.
+        # A database trigger changes the control row in the same SQLite statement/transaction.
+        resumed = await db.prepare(
+            """UPDATE identity_ingestion_resume_requests SET status='resumed'
+               WHERE request_id=? AND status='pending_approval' AND expires_at>?
+                 AND (SELECT COUNT(DISTINCT approver_account_id)
+                      FROM identity_ingestion_resume_approvals
+                      WHERE request_id=? AND decision='approve') >= 2
+               RETURNING request_id"""
+        ).bind(request_id, now.isoformat(), request_id).first()
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="Resume transition could not safely update the ingestion control; ingestion remains fail-closed",
+        ) from None
+
+    if resumed:
+        await _audit(db, "ingestion_resumed", session["account_id"], "control",
+                     f"two_person_approval:{request_id}")
+        return {"request_id": request_id, "status": "resumed", "halted": False}
+
+    current = await db.prepare(
+        "SELECT status,expires_at FROM identity_ingestion_resume_requests WHERE request_id=?"
+    ).bind(request_id).first()
+    if not current or current["status"] != "pending_approval" or current["expires_at"] <= now.isoformat():
+        raise HTTPException(status_code=409, detail="Resume request was already decided or expired")
     approvals = await db.prepare(
         """SELECT COUNT(DISTINCT approver_account_id) AS total
            FROM identity_ingestion_resume_approvals
            WHERE request_id=? AND decision='approve'"""
     ).bind(request_id).first()
-    await _audit(db, "ingestion_resume_approval_recorded", session["account_id"], request_id, payload.note)
-    if int(approvals["total"]) < 2:
-        return {"request_id": request_id, "status": "pending_approval",
-                "approvals_received": int(approvals["total"]), "approvals_required": 2}
-
-    changed = await db.prepare(
-        """UPDATE identity_ingestion_controls SET halted=0,reason=?,updated_by=?,updated_at=?
-           WHERE control_id=1 AND halted=1 RETURNING control_id"""
-    ).bind(resume["reason"], session["account_id"], now.isoformat()).first()
-    if not changed:
-        control = await db.prepare(
-            "SELECT halted FROM identity_ingestion_controls WHERE control_id=1"
-        ).first()
-        if control is None:
-            raise HTTPException(status_code=503, detail="Ingestion control record is missing; ingestion remains fail-closed")
-        raise HTTPException(status_code=409, detail="Ingestion control is no longer halted")
-
-    await db.prepare(
-        """UPDATE identity_ingestion_resume_requests SET status='resumed'
-           WHERE request_id=? AND status='pending_approval'"""
-    ).bind(request_id).run()
-    await _audit(db, "ingestion_resumed", session["account_id"], "control",
-                 f"two_person_approval:{request_id}")
-    return {"request_id": request_id, "status": "resumed", "halted": False}
+    return {"request_id": request_id, "status": "pending_approval",
+            "approvals_received": int(approvals["total"]), "approvals_required": 2}
 
 
 @router.get("/v1/admin/identity-ingestion/status")
