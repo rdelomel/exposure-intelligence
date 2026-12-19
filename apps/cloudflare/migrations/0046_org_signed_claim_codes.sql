@@ -2,7 +2,17 @@
 -- Admin-entered recipient identifiers and per-customer identifier binding are removed.
 -- Codes are now issued by the organisation under a registered Ed25519 key and bound to a
 -- keyed tag the organisation computes itself, so issuance never looks up a customer.
--- The synthetic admin pilot tables are rebuilt; no real codes exist (synthetic data only).
+-- The admin pilot tables are rebuilt, which is destructive, so this migration refuses to run
+-- (fails closed, nothing is dropped) if either table holds any row. The operator must first run the
+-- read-only preflight in docs/migration-preflight.md, export anything that must be kept, and clear the
+-- tables deliberately. Existing admin-issued codes carry recipient-bound identifiers that the new design
+-- no longer accepts, so they cannot be migrated in place.
+DROP TABLE IF EXISTS _migration_preflight;
+CREATE TABLE _migration_preflight (ok INTEGER NOT NULL CHECK (ok = 1));
+INSERT INTO _migration_preflight (ok)
+SELECT CASE WHEN (SELECT COUNT(*) FROM org_claim_codes) + (SELECT COUNT(*) FROM org_claim_redemptions) = 0 THEN 1 ELSE 0 END;
+DROP TABLE _migration_preflight;
+
 DROP TABLE IF EXISTS org_claim_redemptions;
 DROP TABLE IF EXISTS org_claim_codes;
 
