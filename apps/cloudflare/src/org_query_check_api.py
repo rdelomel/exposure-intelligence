@@ -115,11 +115,11 @@ async def org_query_public_key():
 async def org_matching_key(request: Request):
     """Organisation-signed. Returns the per-organisation, per-incident matching key."""
     auth = await verify_signed_request(request, await request.body())
-    row = await worker_env.DB.prepare(
-        "SELECT registration_id,incident_id FROM org_query_registrations WHERE registration_id=?"
-    ).bind(auth["registration_id"]).first()
+    # The key lets its holder compute tokens offline, so it is released only while live matching
+    # is fully on: global switch, approved + domain-verified, admin-activated, active signing key.
+    row = await _live_registration(worker_env.DB, auth["registration_id"])
     if not row:
-        raise HTTPException(status_code=401, detail="Signed request rejected")
+        raise HTTPException(status_code=409, detail="Live organisation matching is not enabled")
     return {
         "matching_key": org_query_client.matching_key(row["registration_id"], row["incident_id"]),
         "algorithm": "HMAC-SHA256",
@@ -183,12 +183,43 @@ async def create_consent(payload: ConsentInput, request: Request, session=Depend
            VALUES (?,?,?,?,?,?)"""
     ).bind(consent_id, session["account_id"], payload.registration_id, payload.identifier_kind,
            now.isoformat(), (now + CONSENT_TTL).isoformat()).run()
-    await _audit(db, "org_query_consent_given", session["account_id"], consent_id, "consent_recorded")
+    await _audit(db, "org_query_consent_presented", session["account_id"], consent_id, "consent_presented")
     return {
-        "consent_id": consent_id, "expires_at": (now + CONSENT_TTL).isoformat(),
+        "consent_id": consent_id, "requires_acceptance": True, "expires_at": (now + CONSENT_TTL).isoformat(),
         "organisation": registration["organisation_name"],
         "consent_text": CONSENT_TEXT.format(organisation=registration["organisation_name"]),
     }
+
+
+@router.post("/v1/org-query/consents/{consent_id}/accept")
+async def accept_consent(consent_id: str, request: Request, session=Depends(current_session)):
+    """The explicit affirmative step, sent immediately before the check."""
+    _same_origin(request)
+    _recent_step_up(session)
+    now = _now()
+    row = await worker_env.DB.prepare(
+        """UPDATE org_query_consents SET accepted_at=?
+           WHERE consent_id=? AND account_id=? AND accepted_at IS NULL AND declined_at IS NULL
+             AND used_at IS NULL AND expires_at>? RETURNING consent_id"""
+    ).bind(now.isoformat(), consent_id, session["account_id"], now.isoformat()).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Consent is missing, used, declined or expired")
+    await _audit(worker_env.DB, "org_query_consent_given", session["account_id"], consent_id, "consent_accepted")
+    return {"consent_id": consent_id, "accepted": True}
+
+
+@router.post("/v1/org-query/consents/{consent_id}/decline")
+async def decline_consent(consent_id: str, request: Request, session=Depends(current_session)):
+    _same_origin(request)
+    now = _now()
+    row = await worker_env.DB.prepare(
+        """UPDATE org_query_consents SET declined_at=?,used_at=?
+           WHERE consent_id=? AND account_id=? AND accepted_at IS NULL AND declined_at IS NULL
+             AND used_at IS NULL RETURNING consent_id"""
+    ).bind(now.isoformat(), now.isoformat(), consent_id, session["account_id"]).first()
+    if row:
+        await _audit(worker_env.DB, "org_query_consent_declined", session["account_id"], consent_id, "consent_declined")
+    return {"consent_id": consent_id, "accepted": False}
 
 
 async def _breaker_allows(db, registration_id: str, now: datetime) -> bool:
@@ -249,7 +280,8 @@ async def _run_check(payload: CheckInput, request: Request, session) -> dict:
     account_id = session["account_id"]
     consent = await db.prepare(
         """UPDATE org_query_consents SET used_at=?
-           WHERE consent_id=? AND account_id=? AND used_at IS NULL AND expires_at>?
+           WHERE consent_id=? AND account_id=? AND accepted_at IS NOT NULL AND declined_at IS NULL
+             AND used_at IS NULL AND expires_at>?
            RETURNING registration_id,identifier_kind"""
     ).bind(now.isoformat(), payload.consent_id, account_id, now.isoformat()).first()
     if not consent or consent["identifier_kind"] != payload.identifier_kind:
@@ -307,13 +339,23 @@ async def _run_check(payload: CheckInput, request: Request, session) -> dict:
     except org_query_client.OrgQueryError:
         result = None
     done = _now()
+    # Fail closed if the feature or this registration was switched off while the call was in flight.
+    if result is not None and not await _live_registration(db, registration["registration_id"]):
+        result = None
+        aborted = True
+    else:
+        aborted = False
     await _breaker_record(db, registration["registration_id"], result is not None, done)
     if result is None:
         await db.prepare(
             "UPDATE org_query_checks SET status='failed',completed_at=? WHERE check_id=? AND status='pending'"
         ).bind(done.isoformat(), check_id).run()
-        await _audit(db, "org_query_check_completed", account_id, check_id, "failed")
-        raise HTTPException(status_code=502, detail="The organisation did not return a valid answer. Nothing was recorded about you.")
+        await _audit(db, "org_query_check_completed", account_id, check_id, "aborted_disabled" if aborted else "failed")
+        raise HTTPException(
+            status_code=502,
+            detail="No answer was recorded. The organisation did not return a valid answer, or checks were switched off. "
+                   "Your identifier and any organisation response were not stored; only a record that a check was attempted is kept for one day.",
+        )
     recorded = await db.prepare(
         """UPDATE org_query_checks SET status=?,categories_json=?,notification_reference=?,
                evidence_tier=?,completed_at=?,expires_at=?
