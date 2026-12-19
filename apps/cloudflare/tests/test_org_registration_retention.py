@@ -1,3 +1,4 @@
+from pathlib import Path
 import asyncio
 import json
 import uuid
@@ -218,7 +219,7 @@ def _legacy_row(admin, rid, status, name="Legacy Person", email="legacy@example.
 
 
 def test_migration_0049_does_not_destroy_existing_contacts_and_app_encrypts_them_in_place(admin):
-    sql = open("migrations/0049_org_registration_retention.sql").read()
+    sql = (Path(__file__).resolve().parents[1] / "migrations" / "0049_org_registration_retention.sql").read_text()
     assert "SET representative_email='[removed]'" not in sql  # no blanket redaction
     for rid, status in (("legacy-pending", "pending"), ("legacy-approved", "approved"), ("legacy-rejected", "rejected")):
         _legacy_row(admin, rid, status)
