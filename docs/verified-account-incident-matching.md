@@ -62,7 +62,10 @@ Controls built and tested before any supplier is considered:
 - Provenance record with supplier, acquisition route, permission basis, retention, takedown terms, counsel reference and dataset SHA-256 (`POST /v1/admin/identity-ingestion/provenance`).
 - Run request bound to that digest, approved by two distinct administrators, neither the requester (`.../runs`, `.../runs/{id}/decision`). A rejection by anyone stops the run. Approvals expire after 24 hours.
 - Single-use signed import (`POST /internal/v1/identity-index/gated-import`): the signed output must match the approved run, digest, provenance and the two recorded approvers; the run is consumed atomically.
-- Global kill switch: `EI_INGESTION_KILL_SWITCH=1`, or `POST /v1/admin/identity-ingestion/halt` (D1 control row). It blocks requests, approvals and every import, including the synthetic one. A missing control row fails closed. The runner requires an explicit `halted=False`.
+- Revocation: any administrator can withdraw a pending or approved, unconsumed run (`.../runs/{id}/revoke`, audited); a revoked run cannot be imported.
+- Content check, not just labels: `authorised_dataset` rejects any raw email outside reserved test domains and any phone outside the ACMA fictional block (0491 570 xxx) with `non_synthetic_identifier`. `org_hashed_list` accepts 64-hex tags only. Index entries in an import must be 64-hex tags, so raw identifiers cannot be smuggled in.
+- Audit: provenance, request, each approval, full approval, revocation and import are all recorded with the acting account.
+- Global kill switch: `EI_INGESTION_KILL_SWITCH=1`, or `POST /v1/admin/identity-ingestion/halt` (D1 control row). It blocks requests, approvals and every import, including the synthetic one. A missing control row fails closed. It is checked again at execution, immediately before the run is consumed, so a halt issued after queueing or mid-verification still wins. The runner requires an explicit `halted=False`.
 - The runner module imports only hashlib, hmac, json, re, dataclasses and typing, and calls no I/O functions (tested).
 
 The real-data gate below is unchanged: none of this enables a real dataset.

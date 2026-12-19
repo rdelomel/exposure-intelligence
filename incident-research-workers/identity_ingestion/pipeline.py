@@ -236,6 +236,27 @@ def _check_gate(mode: str, records, approval: GatedApproval, halted: bool) -> st
     return digest
 
 
+# Content-level synthetic check for authorised_dataset: labels alone are not trusted. Raw emails must use
+# a reserved/test domain (RFC 2606 / 6761) and phones must sit in the ACMA block reserved for fictional
+# use (0491 570 xxx). Anything else is treated as potentially real and rejected. (ACMA block per the
+# regulator's published drama-number list; confirm before relying on it.)
+_RESERVED_EMAIL_DOMAINS = re.compile(r"(?:^|\.)(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:test|invalid|example)|test|invalid|example)$")
+_FICTIONAL_PHONE = re.compile(r"^(?:\+?61|0)491570\d{3}$")
+
+
+def _require_synthetic_identifier(kind: str, raw) -> None:
+    if not isinstance(raw, str):
+        raise IngestionRejected("non_synthetic_identifier")
+    if kind == "email":
+        domain = raw.strip().lower().rpartition("@")[2]
+        if not domain or not _RESERVED_EMAIL_DOMAINS.search(domain):
+            raise IngestionRejected("non_synthetic_identifier")
+    else:
+        digits = re.sub(r"[\s()-]", "", raw)
+        if not _FICTIONAL_PHONE.fullmatch(digits):
+            raise IngestionRejected("non_synthetic_identifier")
+
+
 def _flags(record) -> set[str]:
     flags = record.get("data_classes", ["unknown"])
     if not isinstance(flags, list) or len(flags) > 20 or any(flag not in ALLOWED_FLAGS for flag in flags):
@@ -298,6 +319,7 @@ def run_gated_ingestion(mode: str, records: list[dict], approval: GatedApproval,
             raw = record.get(kind)
             if raw is None:
                 continue
+            _require_synthetic_identifier(kind, raw)
             key, version = key_provider.key_for(kind)
             if not key or not version:
                 raise IngestionRejected("key_unavailable")

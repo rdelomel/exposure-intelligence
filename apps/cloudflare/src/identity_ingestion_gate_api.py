@@ -174,8 +174,31 @@ async def decide_ingestion_run(request_id: str, payload: DecisionInput, request:
                   WHERE request_id=? AND decision='approve') >= 2
            RETURNING request_id"""
     ).bind(request_id, request_id).first()
-    await _audit(db, "ingestion_run_approved_by_one", session["account_id"], request_id, payload.note)
+    await _audit(db, "ingestion_run_approval_recorded", session["account_id"], request_id, payload.note)
+    if approved:
+        await _audit(db, "ingestion_run_fully_approved", session["account_id"], request_id, "two_distinct_approvers")
     return {"request_id": request_id, "status": "approved" if approved else "pending_approval"}
+
+
+class RevokeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    note: str = Field(min_length=20, max_length=1000)
+
+
+@router.post("/v1/admin/identity-ingestion/runs/{request_id}/revoke")
+async def revoke_ingestion_run(request_id: str, payload: RevokeInput, request: Request,
+                               session=Depends(require_admin)):
+    """Any administrator can withdraw a pending or approved (not yet consumed) run. Works while halted."""
+    _same_origin(request)
+    db = worker_env.DB
+    revoked = await db.prepare(
+        """UPDATE identity_ingestion_run_requests SET status='revoked'
+           WHERE request_id=? AND status IN ('pending_approval','approved') RETURNING request_id"""
+    ).bind(request_id).first()
+    if not revoked:
+        raise HTTPException(status_code=409, detail="Run is not revocable")
+    await _audit(db, "ingestion_run_revoked", session["account_id"], request_id, payload.note)
+    return {"request_id": request_id, "status": "revoked"}
 
 
 @router.post("/v1/admin/identity-ingestion/halt")
@@ -315,6 +338,9 @@ async def gated_import(request: Request, authorization: str | None = Header(defa
     if approvers != {payload.primary_approver, payload.secondary_approver} or len(approvers) != 2:
         raise HTTPException(status_code=409, detail="Approvers do not match the recorded approvals")
 
+    # Re-check the kill switch at the moment of execution, immediately before the run is consumed, so a
+    # halt issued after the request was queued or while this import was being verified still wins.
+    await ensure_not_halted(db)
     consumed = await db.prepare(
         """UPDATE identity_ingestion_run_requests SET status='consumed',consumed_at=?
            WHERE request_id=? AND status='approved' RETURNING request_id"""
@@ -343,6 +369,8 @@ async def gated_import(request: Request, authorization: str | None = Header(defa
                entry.incident_reference, entry.source_id, entry.source_reference,
                json.dumps(entry.data_flags), run["provenance_id"], now.isoformat(), expires))
     await db.batch(statements)
+    await _audit(db, "ingestion_run_imported", "system", payload.request_id,
+                 f"mode={payload.mode};entries={len(payload.index_entries)};approvers={payload.primary_approver},{payload.secondary_approver}")
     return {"status": "imported", "run_id": run_id, "mode": payload.mode,
             "index_entries_written": len(payload.index_entries), "raw_data_persisted": False,
             "real_ingestion_enabled": False, "expires_at": expires}

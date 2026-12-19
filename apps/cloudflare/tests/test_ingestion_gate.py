@@ -15,7 +15,7 @@ from identity_ingestion.pipeline import (
 
 TOKEN = "gated-import-token-" + "x" * 40
 SIGNING = "dataset-signing-test-key-" + "x" * 40
-RAW_RECORDS = [{"email": "Alice@Example.test", "phone": "0412 345 678",
+RAW_RECORDS = [{"email": "Alice@Example.test", "phone": "0491 570 006",
                 "data_classes": ["email_address", "phone_number"], "incident_reference": "fixture:incident-001"}]
 TAG_RECORDS = [
     {"identifier_kind": "email", "tag": "a" * 64, "key_version": "org-v1",
@@ -92,7 +92,7 @@ def test_org_hashed_list_accepts_tags_only_and_rejects_raw_identifiers():
 def test_authorised_dataset_emits_only_hmac_tags():
     out = run_gated_ingestion("authorised_dataset", RAW_RECORDS, approval("authorised_dataset", RAW_RECORDS), Keys(), halted=False)
     text = str(out)
-    for raw in ("Alice@Example.test", "alice@example.test", "0412 345 678", "+61412345678"):
+    for raw in ("Alice@Example.test", "alice@example.test", "0491 570 006", "+61491570006"):
         assert raw not in text
     assert out["raw_data_persisted"] is False and out["real_ingestion_enabled"] is False and out["data_origin"] == "synthetic"
 
@@ -172,7 +172,7 @@ def test_import_needs_two_distinct_non_requester_approvals(worker):
     assert tuple(run) == ("authorised_dataset", "synthetic", "completed", 0)
     assert _import(worker, request_id).status_code == 409                      # single use
     persisted = str([tuple(r) for r in worker.db.conn.execute("SELECT * FROM identity_exposure_index")]).lower()
-    assert "alice@example.test" not in persisted and "0412" not in persisted
+    assert "alice@example.test" not in persisted and "0491" not in persisted
 
 
 def test_rejection_by_any_approver_stops_the_run(worker):
@@ -270,3 +270,156 @@ def test_run_request_requires_provenance_digest_match(worker):
     r = worker.client.post("/v1/admin/identity-ingestion/runs", json={
         "mode": "authorised_dataset", "provenance_id": prov["provenance_id"], "dataset_sha256": "2" * 64})
     assert r.status_code == 422
+
+
+# ---- review hardening: real-data rejection, approvals, replay, kill-switch timing -------------------
+
+REAL_LOOKING = [
+    {"email": "jane.citizen@gmail.com"}, {"email": "someone@company.com.au"}, {"email": "x@example.test.evil.com"},
+    {"phone": "0412 345 678"}, {"phone": "+61 2 9374 4000"}, {"email": "ok@example.test", "phone": "0400 000 000"},
+]
+
+
+@pytest.mark.parametrize("identifiers", REAL_LOOKING)
+def test_runner_rejects_identifiers_that_look_real_whatever_the_labels_say(identifiers):
+    records = [{**identifiers, "data_classes": ["email_address"], "incident_reference": "fixture:incident-001"}]
+    with pytest.raises(IngestionRejected, match="non_synthetic_identifier"):
+        run_gated_ingestion("authorised_dataset", records, approval("authorised_dataset", records), Keys(), halted=False)
+
+
+def test_gated_import_endpoint_rejects_raw_identifiers_smuggled_into_index_entries(worker):
+    _, request_id = _setup_run(worker)
+    _approve(worker, request_id, "admin-a"); _approve(worker, request_id, "admin-b")
+    good = run_gated_ingestion("authorised_dataset", RAW_RECORDS, approval("authorised_dataset", RAW_RECORDS), Keys(), halted=False)
+    for smuggled in ("jane.citizen@gmail.com", "0412345678", "A" * 64, "a" * 63):
+        bad = {**good, "request_id": request_id,
+               "index_entries": [{**good["index_entries"][0], "identifier_hmac": smuggled}] + good["index_entries"][1:]}
+        r = worker.client.post("/internal/v1/identity-index/gated-import", headers={"Authorization": "Bearer " + TOKEN}, json=bad)
+        assert r.status_code == 422, (smuggled, r.text)
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
+
+
+def test_run_request_rejects_real_or_unknown_modes_and_unknown_provenance(worker):
+    prov, _ = _setup_run(worker)
+    digest = canonical_digest(RAW_RECORDS)
+    for mode in ("real", "synthetic", "licensed_feed", ""):
+        assert worker.client.post("/v1/admin/identity-ingestion/runs", json={
+            "mode": mode, "provenance_id": prov, "dataset_sha256": digest}).status_code == 422
+    assert worker.client.post("/v1/admin/identity-ingestion/runs", json={
+        "mode": "authorised_dataset", "provenance_id": "gated-does-not-exist", "dataset_sha256": digest}).status_code == 422
+    # a provenance row not created by the gated route (e.g. a real-source record) cannot be used
+    worker.db.conn.execute("UPDATE identity_ingestion_provenance SET source_id='real-supplier' WHERE provenance_id=?", (prov,))
+    assert worker.client.post("/v1/admin/identity-ingestion/runs", json={
+        "mode": "authorised_dataset", "provenance_id": prov, "dataset_sha256": digest}).status_code == 422
+
+
+@pytest.mark.parametrize("override", [
+    {"supplier_name": ""}, {"supplier_name": "x"}, {"acquisition_route": "short"}, {"takedown_terms": "none"},
+    {"counsel_reference": ""}, {"dataset_sha256": "nothex" * 11}, {"dataset_sha256": "A" * 64},
+    {"terms_url": "http://insecure.example.test"}, {"terms_url": "javascript:alert(1)"},
+    {"source_reference": "https://supplier.example/real-dump"}, {"source_reference": "fixture:"}, {"source_reference": ""},
+    {"unexpected_field": "x"},
+])
+def test_malformed_provenance_is_rejected_and_nothing_is_stored(worker, override):
+    _admin(worker, "admin-c")
+    body = {"supplier_name": "Fictional Supplier", "source_reference": "fixture:provenance-001",
+            "acquisition_route": "Fictional authorised supply route for tests",
+            "permission_basis": "Fictional permission basis for tests", "terms_url": "https://example.test/terms",
+            "retention_policy": "30 days", "takedown_terms": "Delete within 7 days of a takedown request",
+            "counsel_reference": "COUNSEL-TEST-1", "jurisdiction": "AU", "dataset_sha256": "0" * 64}
+    body.update(override)
+    assert worker.client.post("/v1/admin/identity-ingestion/provenance", json=body).status_code == 422
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_ingestion_provenance") == 0
+
+
+def test_same_identity_cannot_supply_both_approvals_even_via_different_requests_or_after_reject(worker):
+    _, request_id = _setup_run(worker)
+    assert _approve(worker, request_id, "admin-a").status_code == 200
+    assert _approve(worker, request_id, "admin-a").status_code == 409
+    assert _approve(worker, request_id, "admin-a", "reject").status_code == 409  # cannot flip own decision either
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_ingestion_run_approvals WHERE request_id=?", request_id) == 1
+    assert worker.db.scalar("SELECT status FROM identity_ingestion_run_requests") == "pending_approval"
+    assert _import(worker, request_id).status_code == 409
+
+
+def test_approvals_and_provenance_are_audited_with_the_acting_identity(worker):
+    prov, request_id = _setup_run(worker)
+    _approve(worker, request_id, "admin-a"); _approve(worker, request_id, "admin-b")
+    assert _import(worker, request_id).status_code == 200
+    rows = worker.db.conn.execute(
+        "SELECT event_type,account_id,object_id FROM audit_events WHERE object_type='identity_ingestion' ORDER BY rowid").fetchall()
+    events = [(r[0], r[1]) for r in rows]
+    assert ("ingestion_provenance_recorded", "admin-c") in events
+    assert ("ingestion_run_requested", "admin-c") in events
+    assert events.count(("ingestion_run_approval_recorded", "admin-a")) == 1
+    assert events.count(("ingestion_run_approval_recorded", "admin-b")) == 1
+    assert any(e[0] == "ingestion_run_fully_approved" for e in events)
+    assert any(e[0] == "ingestion_run_imported" for e in events)
+
+
+def test_revoked_approval_cannot_be_executed_and_revocation_is_audited(worker):
+    _, request_id = _setup_run(worker)
+    _approve(worker, request_id, "admin-a"); _approve(worker, request_id, "admin-b")
+    _admin(worker, "admin-a")
+    r = worker.client.post(f"/v1/admin/identity-ingestion/runs/{request_id}/revoke", json={"note": "Withdrawn: dataset digest needs re-review."})
+    assert r.status_code == 200 and r.json()["status"] == "revoked"
+    assert _import(worker, request_id).status_code == 409
+    assert worker.client.post(f"/v1/admin/identity-ingestion/runs/{request_id}/revoke", json={"note": "Withdrawn again, already revoked."}).status_code == 409
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
+    assert worker.db.scalar("SELECT COUNT(*) FROM audit_events WHERE event_type='ingestion_run_revoked'") == 1
+
+
+def test_expired_approval_cannot_be_executed_or_completed(worker):
+    _, request_id = _setup_run(worker)
+    _approve(worker, request_id, "admin-a")
+    past = "2020-01-01T00:00:00+00:00"
+    worker.db.conn.execute("UPDATE identity_ingestion_run_requests SET expires_at=?", (past,))
+    assert _approve(worker, request_id, "admin-b").status_code == 409          # cannot finish approving after expiry
+    worker.db.conn.execute("UPDATE identity_ingestion_run_requests SET expires_at=?, status='pending_approval'", ("2999-01-01T00:00:00+00:00",))
+    _approve(worker, request_id, "admin-b")
+    worker.db.conn.execute("UPDATE identity_ingestion_run_requests SET expires_at=?", (past,))
+    assert _import(worker, request_id).status_code == 409                       # approved, then expired
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
+
+
+def test_replay_of_a_successful_import_and_of_a_captured_payload_is_refused(worker):
+    _, request_id = _setup_run(worker)
+    _approve(worker, request_id, "admin-a"); _approve(worker, request_id, "admin-b")
+    out = run_gated_ingestion("authorised_dataset", RAW_RECORDS, approval("authorised_dataset", RAW_RECORDS), Keys(), halted=False)
+    payload = {**out, "request_id": request_id}
+    first = worker.client.post("/internal/v1/identity-index/gated-import", headers={"Authorization": "Bearer " + TOKEN}, json=payload)
+    assert first.status_code == 200
+    for _ in range(2):
+        again = worker.client.post("/internal/v1/identity-index/gated-import", headers={"Authorization": "Bearer " + TOKEN}, json=payload)
+        assert again.status_code == 409
+    # a fresh run request cannot reuse another run's approvals
+    _, second = _setup_run(worker)
+    assert _import(worker, second).status_code == 409
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_ingestion_runs") == 1
+
+
+def test_kill_switch_turned_on_between_queueing_and_execution_blocks_the_import(worker):
+    _, request_id = _setup_run(worker)                       # queued while running
+    _approve(worker, request_id, "admin-a"); _approve(worker, request_id, "admin-b")
+    worker.db.conn.execute("UPDATE identity_ingestion_controls SET halted=1")   # halted after queue + approval
+    r = _import(worker, request_id)
+    assert r.status_code == 423
+    assert worker.db.scalar("SELECT status FROM identity_ingestion_run_requests") == "approved"  # not consumed
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
+
+
+def test_kill_switch_flipped_during_execution_wins_before_the_run_is_consumed(worker, monkeypatch):
+    import identity_ingestion_gate_api as gate
+    _, request_id = _setup_run(worker)
+    _approve(worker, request_id, "admin-a"); _approve(worker, request_id, "admin-b")
+    real_now = gate._now
+
+    def flip_then_now():
+        worker.db.conn.execute("UPDATE identity_ingestion_controls SET halted=1")  # halt lands mid-verification
+        return real_now()
+
+    monkeypatch.setattr(gate, "_now", flip_then_now)
+    assert _import(worker, request_id).status_code == 423
+    assert worker.db.scalar("SELECT status FROM identity_ingestion_run_requests") == "approved"
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_exposure_index") == 0
+    assert worker.db.scalar("SELECT COUNT(*) FROM identity_ingestion_runs") == 0

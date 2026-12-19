@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS identity_ingestion_run_requests (
     dataset_sha256 TEXT NOT NULL CHECK (length(dataset_sha256) = 64),
     requested_by TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending_approval'
-        CHECK (status IN ('pending_approval','approved','rejected','consumed','expired')),
+        CHECK (status IN ('pending_approval','approved','rejected','revoked','consumed','expired')),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     consumed_at TEXT
