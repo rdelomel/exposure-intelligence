@@ -1,6 +1,21 @@
 # Cloudflare deployment
 
-This guide describes the current private development deployment. It is not a production deployment guide.
+This guide includes historical setup notes. The current root Wrangler configuration is production-configured; do not follow older development-only instructions below without checking the current-status notes first.
+
+## Current status — 18 December 2026
+
+- Worker: `exposure-intelligence` (`https://exposure-intelligence.rdelomel.workers.dev`).
+- D1 binding: `DB` → `exposure-intelligence-db` (database ID is declared in `wrangler.jsonc`; verify its jurisdiction in Cloudflare).
+- Root `wrangler.jsonc` declares `ENVIRONMENT=production`, `ENABLE_DEV_VERIFICATION_CODES=false`, and `DELIVERY_PROVIDER=brevo`.
+- Brevo email verification was smoke-tested successfully. This does not constitute a vendor privacy/contract review or a full production-readiness sign-off.
+- Production smoke tests passed for `/health/live`, `/health/ready`, the homepage, authentication challenge/verification, session issuance, `/admin`, logout and session revocation.
+- A separate production D1 database has not been evidenced. Confirm whether this database contains any earlier development data before onboarding real users.
+- Wrangler observability has logs enabled with persistence, `invocation_logs=true`, 25% log sampling and 10% trace sampling. Application TTLs do not govern Cloudflare platform logs, traces or backups.
+- Main currently contains migrations `0001`–`0044`. Migration `0044_incident_source_ai_assessments.sql` is already present on `main`; do not reuse or renumber it. The reported draft stack has been renumbered sequentially: #91 `0045`–`0046`, #92 `0047`, #93 `0048`, #94 `0049`, and Task 8 PR #96 `0050`. These changes are still draft-only and have not been applied to remote D1.
+- Public advisory and public breach-report observations are not proof of individual inclusion. Organisation matching remains draft-only and is not enabled in production.
+
+The production smoke test is not a penetration test, privacy impact assessment, residency confirmation, or approval to ingest real personal/breach data.
+
 
 ## Current resources
 
@@ -17,34 +32,20 @@ In Cloudflare Dashboard, open **Workers & Pages > exposure-intelligence > Settin
 - Repository: `rdelomel/exposure-intelligence`
 - Production branch: `main`
 - Root directory: `/`
-- Build command: `uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
+- Build command: `uv run --group dev pytest -q apps/cloudflare/tests && uv run pywrangler d1 migrations apply exposure-intelligence-db --remote`
 - Deploy command: `uv run pywrangler deploy`
 
-The build command applies pending migrations before deployment. The current migration set is `0001` through `0018`. Migration `0016` creates the metadata-only intelligence identifier index, exposure events, data-point assertions and evidence references. Migration `0017` adds the disabled Tor research kill switch, explicit onion target registry, bounded collection run telemetry and metadata-only incident observations. Migration `0018` adds the explicit start path, which is validated against each target's approved path prefixes. It seeds no onion targets and leaves the global collector disabled with the kill switch engaged. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
+The configured build command applies pending migrations before deployment. The current migration set on `main` is `0001` through `0044`. Migration `0016` creates the metadata-only intelligence identifier index, exposure events, data-point assertions and evidence references. Migration `0017` adds the disabled Tor research kill switch, explicit onion target registry, bounded collection run telemetry and metadata-only incident observations. Migration `0018` adds the explicit start path, which is validated against each target's approved path prefixes. It seeds no onion targets and leaves the global collector disabled with the kill switch engaged. Migration `0011` creates the governed source registry and review-event ledger, and seeds the synthetic fixture source. Only that synthetic source is enabled. Migration `0009` reclassifies legacy relationships that had been marked verified solely because both channels passed ownership challenges. Migration `0010` adds a non-destructive withdrawal timestamp so decision history is retained. Do not manually replay migrations that Cloudflare has already recorded.
 
-## Secrets and development variables
+## Secrets and runtime variables
 
 Create the Worker secret `IDENTIFIER_HMAC_KEY` using a cryptographically random value of at least 32 bytes. Never commit it or send it in chat.
 
-The root Wrangler configuration deliberately remains a private development environment:
-
-- `ENVIRONMENT=development`
-- `ENABLE_DEV_VERIFICATION_CODES=true`
-- `DELIVERY_PROVIDER=dev`
-
-The code path additionally restricts development code responses to synthetic destinations (reserved `.test` email addresses and the documented synthetic phone fixture). This configuration must not be copied into a public deployment.
+The root Wrangler configuration currently declares `ENVIRONMENT=production`, `ENABLE_DEV_VERIFICATION_CODES=false`, and `DELIVERY_PROVIDER=brevo`. Brevo email delivery was smoke-tested. Never expose secret values in Git or chat; verify required Worker secrets directly in Cloudflare.
 
 ## Access and smoke tests
 
-1. Keep Cloudflare Access enabled for the exact `workers.dev` hostname. Allow only the intended development account.
-2. Confirm `/health/live` and `/health/ready` work through Access.
-3. Sign in using a synthetic `.test` email address and the development code returned by the API.
-4. Create a profile with fictional identifiers only.
-5. Verify a synthetic email/phone channel if required for testing.
-6. Confirm that verifying two channels does not change a `same_person` relationship from `user_asserted`.
-7. Create and withdraw a relationship; confirm the withdrawal audit event.
-8. Submit `alice@example.test` and confirm the synthetic finding is returned.
-9. Confirm the result/profile expires after four hours and the scheduled cleanup removes expired records.
+Production smoke tests already completed: `/health/live` and `/health/ready` returned HTTP 200; homepage returned HTTP 200; unauthenticated session access returned HTTP 401 as expected; Brevo verification email arrived; verification issued an authenticated session; `/admin` was accessible to the authorised account; logout revoked the session and subsequent session access returned HTTP 401. These checks do not replace the outstanding security, privacy, data-location and operational gates in `production-readiness.md`.
 
 ## Security behaviour
 
@@ -53,11 +54,11 @@ The code path additionally restricts development code responses to synthetic des
 - D1 rate-limit consumption is a single conditional UPSERT.
 - Application audit events contain opaque IDs and event codes, not raw identifiers, codes or findings.
 - Development verification codes are never returned unless both development gates are enabled and the destination is a synthetic fixture.
-- Real email/SMS delivery is not configured. Unknown providers fail closed.
+- Brevo email verification is configured and was smoke-tested. SMS is not configured. Unknown delivery providers fail closed.
 
 ## Observability
 
-The Wrangler configuration keeps logs and traces enabled for development but samples them (25% logs, 10% traces) and disables automatic invocation logs. Do not add submitted identifiers, verification codes, finding text, cookies, tokens or source records to log messages.
+The current root Wrangler configuration enables persistent logs and invocation logs, with 25% log sampling and 10% trace sampling. Do not add submitted identifiers, verification codes, finding text, cookies, tokens or source records to log messages. Verify Cloudflare platform retention and inspect for sensitive payload capture before real-user use.
 
 Cloudflare platform logs, traces, backups and account-level retention are separate from the application's four-hour result TTL. Review those settings before any real-user pilot.
 
@@ -67,25 +68,26 @@ The Worker uses Smart Placement as a latency optimisation. It is **not** a data-
 
 The existing D1 database was created before this hardening pass. Confirm its actual location/jurisdiction in the Cloudflare dashboard and retain evidence of that setting. Do not infer D1 location from the Worker colo shown in a trace. If the required jurisdiction cannot be confirmed for the existing database, create a separate database with the appropriate supported location setting and migrate deliberately; do not point a production Worker at the development database.
 
-## Production is not configured
+## Production configuration and remaining gates
 
-There is currently no production Worker, production D1 database, production delivery provider or production Wrangler environment configured in this repository.
+A production Worker configuration and Brevo email delivery are present in root `wrangler.jsonc`; production smoke tests have succeeded. This is not evidence that a separate production D1 database exists or that the existing database is isolated from development data.
 
-Before creating one:
+Before onboarding real users or processing real exposure data:
 
-1. Provision a separate production Worker and D1 database. Wrangler environments do not inherit variables or bindings; repeat the required D1, asset, variable and trigger bindings explicitly.
-2. Set `ENVIRONMENT=production`, `ENABLE_DEV_VERIFICATION_CODES=false` (or omit it), and `DELIVERY_PROVIDER=null` until an approved delivery provider is integrated.
-3. Add the HMAC secret to the production Worker separately.
-4. Apply migrations to the production D1 database only after reviewing the target database ID and backup/recovery plan.
-5. Configure production domain, WAF, Access/authentication policy, alerting and observability independently.
-6. Verify data location, subprocessors, cross-border disclosures and retention before processing real identifiers.
+1. Confirm the D1 database ID and actual jurisdiction in Cloudflare; determine whether a clean, separate production database is required.
+2. Verify required Worker secrets are configured without exposing their values; keep development verification disabled.
+3. Review Brevo processing region, subprocessors, contractual terms and privacy disclosures. SMS is not configured.
+4. Review persistent invocation logs, platform retention, backups, access logging, alerting and incident response.
+5. Complete the independent security review, privacy impact assessment and legal/source-permission review.
+6. Verify migrations against the remote D1 ledger. Do not infer remote migration state from the repository or a GitHub test run.
+7. Do not merge or deploy organisation-matching PRs #91–#94 or Task 8 PR #96 until the security findings, destructive-migration data-preservation preflight, full-stack validation and preview-runtime compatibility checks are resolved.
 
-Do not add a production environment block pointing at the development D1 database. Wrangler bindings and variables are environment-specific and non-inheritable. See the official [Wrangler environment documentation](https://developers.cloudflare.com/workers/wrangler/environments/).
+Do not repoint the production Worker at a development D1 database. Wrangler environment bindings and variables are environment-specific and non-inheritable. See the official [Wrangler environment documentation](https://developers.cloudflare.com/workers/wrangler/environments/).
 
 ## Known limitations
 
-- Synthetic fixtures are the only enabled intelligence source.
-- No real email/SMS delivery, billing, subscriptions or ongoing monitoring.
+- Source registry and public intelligence workflows exist, but source approval, purpose scope and activation remain source-specific; do not infer that all sources are live.
+- Brevo email verification is configured; SMS, billing, subscriptions and paid persistent monitoring are not confirmed as implemented.
 - Profiles and investigations use ephemeral four-hour retention; paid/persistent profile retention is not implemented.
 - The current matcher is synchronous and intended only for small synthetic fixtures.
 - Cloudflare Access is a perimeter control and does not replace application authentication, account authorisation or a privacy/legal review.
@@ -109,7 +111,7 @@ Migration `0016_intelligence_repository.sql` adds the first metadata-only intell
 
 **Remote migration status:** migrations 0016–0018 are committed, but their application to the remote D1 database must be confirmed from the D1 migration ledger before the NAS bridge is used. The configured Workers Build command applies pending migrations before deployment; do not assume a GitHub test run proves a Cloudflare deployment or migration succeeded. Migration `0027_owned_synthetic_research_fixture.sql` adds one disabled target for the repository-owned synthetic onion fixture; it does not approve or enable that target.
 
-Cloudflare Containers are not yet configured in `wrangler.jsonc`. The current application remains a Python Worker. Container deployment requires a Durable Object class and Container configuration; validate Python Worker interoperability and the Workers Builds image-build path before adding these bindings. The project owner does not have local Docker, so do not make a local-Docker deployment step a prerequisite. The bounded metadata-only crawler core is in `apps/cloudflare/src/tor_research_collector.py`, with transport-independent tests in `apps/cloudflare/tests/test_tor_research_collector.py`. The NAS Tor collector has passed a three-page synthetic fixture test through the isolated SOCKS sidecar. The Python Worker control-plane API and NAS host bridge are now implemented, but remote deployment and D1 persistence still require verification. No onion target is seeded; the global kill switch remains engaged. No automated collection schedule is enabled. No FireIntel adapter is enabled.
+Cloudflare Containers are not yet configured in `wrangler.jsonc`. The current application remains a Python Worker. Container deployment requires a Durable Object class and Container configuration; validate Python Worker interoperability and the Workers Builds image-build path before adding these bindings. The bounded metadata-only crawler core is in `apps/cloudflare/src/tor_research_collector.py`, with transport-independent tests in `apps/cloudflare/tests/test_tor_research_collector.py`. The NAS Tor collector has passed a synthetic fixture test through the isolated SOCKS sidecar. The owned synthetic fixture round trip also passed with one page, one observation and `persisted=true`. This validates only the owned synthetic path; it does not authorise or validate collection from external onion targets. Only the disabled, repository-owned synthetic fixture target is seeded; no external onion targets are approved. The global kill switch remains engaged. No automated collection schedule is enabled. No FireIntel adapter is enabled.
 
 Cloudflare documentation:
 - [Containers configuration](https://developers.cloudflare.com/containers/configuration/wrangler/)
@@ -165,7 +167,7 @@ This is the first control-plane integration, not yet a continuously scheduled pr
 
 The dedicated `POST /internal/v1/research/fixture-runs` endpoint accepts only the fixed `nas-synthetic-fixture` target mapped to the enabled `synthetic-fixtures` registry record. It persists run telemetry and explicit incident metadata using the existing idempotent research tables. It deliberately does not consult or change the global Tor research switch because it cannot start a crawl; the caller runs the fixed, owned fixture locally and submits its result. The fixture target itself remains disabled and is never returned by the approved-target endpoint.
 
-After PR #31 is merged and the Workers Build has applied migration 0027 and deployed the endpoint, set the Worker secret `TOR_RESEARCH_INGEST_TOKEN` to a random value of at least 32 bytes. From a repository checkout on a machine with Docker Engine and Docker Compose v2, run:
+PR #31 is merged and the owned synthetic fixture endpoint has been deployed and smoke-tested. The following repeatable check is limited to the fixed synthetic fixture; it does not authorise or start an external collection target. Set the Worker secret `TOR_RESEARCH_INGEST_TOKEN` to a random value of at least 32 bytes. From a repository checkout on a machine with Docker Engine and Docker Compose v2, run:
 
 ```bash
 cd ~/exposure-intelligence
