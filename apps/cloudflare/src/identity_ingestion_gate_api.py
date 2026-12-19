@@ -90,6 +90,10 @@ class HaltInput(BaseModel):
     halted: bool
     reason: str = Field(min_length=10, max_length=500)
 
+class ResumeRequestInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    reason: str = Field(min_length=10, max_length=500)
+
 
 @router.post("/v1/admin/identity-ingestion/provenance")
 async def create_gated_provenance(payload: ProvenanceInput, request: Request, session=Depends(require_admin)):
@@ -203,15 +207,112 @@ async def revoke_ingestion_run(request_id: str, payload: RevokeInput, request: R
 
 @router.post("/v1/admin/identity-ingestion/halt")
 async def set_ingestion_halt(payload: HaltInput, request: Request, session=Depends(require_admin)):
-    """Kill switch. Halting is immediate; every ingestion run, synthetic or gated, is blocked."""
+    """One administrator can halt immediately; resumption uses the two-person workflow below."""
     _same_origin(request)
+    if not payload.halted:
+        raise HTTPException(status_code=409, detail="Resuming ingestion requires a two-person resume request")
     db = worker_env.DB
+    changed = await db.prepare(
+        """UPDATE identity_ingestion_controls SET halted=1,reason=?,updated_by=?,updated_at=?
+           WHERE control_id=1 RETURNING control_id"""
+    ).bind(payload.reason, session["account_id"], _now().isoformat()).first()
+    if not changed:
+        raise HTTPException(status_code=503, detail="Ingestion control record is missing; halt state cannot be updated")
+    await _audit(db, "ingestion_halted", session["account_id"], "control", payload.reason)
+    return {"halted": True}
+
+
+@router.post("/v1/admin/identity-ingestion/resume-requests")
+async def create_ingestion_resume_request(payload: ResumeRequestInput, request: Request,
+                                          session=Depends(require_admin)):
+    """Create a resume request while halted. Two other distinct administrators must approve it."""
+    _same_origin(request)
+    if str(getattr(worker_env, "EI_INGESTION_KILL_SWITCH", "") or "") == "1":
+        raise HTTPException(status_code=423, detail="Environment ingestion kill switch is active")
+    db = worker_env.DB
+    control = await db.prepare(
+        "SELECT halted FROM identity_ingestion_controls WHERE control_id=1"
+    ).first()
+    if control is None:
+        raise HTTPException(status_code=503, detail="Ingestion control record is missing")
+    if not int(control["halted"]):
+        raise HTTPException(status_code=409, detail="Ingestion must be halted before requesting resumption")
+    now = _now()
+    request_id = str(uuid4())
+    expires_at = (now + REQUEST_TTL).isoformat()
     await db.prepare(
-        "UPDATE identity_ingestion_controls SET halted=?,reason=?,updated_by=?,updated_at=? WHERE control_id=1"
-    ).bind(1 if payload.halted else 0, payload.reason, session["account_id"], _now().isoformat()).run()
-    await _audit(db, "ingestion_halted" if payload.halted else "ingestion_resumed",
-                 session["account_id"], "control", payload.reason)
-    return {"halted": payload.halted}
+        """INSERT INTO identity_ingestion_resume_requests
+           (request_id,requested_by,reason,status,created_at,expires_at)
+           VALUES (?,?,?,'pending_approval',?,?)"""
+    ).bind(request_id, session["account_id"], payload.reason, now.isoformat(), expires_at).run()
+    await _audit(db, "ingestion_resume_requested", session["account_id"], request_id, payload.reason)
+    return {"request_id": request_id, "status": "pending_approval",
+            "approvals_required": 2, "requester_may_not_approve": True, "expires_at": expires_at}
+
+
+@router.post("/v1/admin/identity-ingestion/resume-requests/{request_id}/decision")
+async def decide_ingestion_resume(request_id: str, payload: DecisionInput, request: Request,
+                                  session=Depends(require_admin)):
+    """Resume only after two distinct administrators, neither the requester, approve."""
+    _same_origin(request)
+    if str(getattr(worker_env, "EI_INGESTION_KILL_SWITCH", "") or "") == "1":
+        raise HTTPException(status_code=423, detail="Environment ingestion kill switch is active")
+    db = worker_env.DB
+    now = _now()
+    resume = await db.prepare(
+        "SELECT requested_by,status,expires_at FROM identity_ingestion_resume_requests WHERE request_id=?"
+    ).bind(request_id).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume request not found")
+    if resume["status"] != "pending_approval" or resume["expires_at"] <= now.isoformat():
+        raise HTTPException(status_code=409, detail="Resume request is not awaiting approval")
+    if resume["requested_by"] == session["account_id"]:
+        raise HTTPException(status_code=403, detail="The requester cannot approve their own resume request")
+    try:
+        await db.prepare(
+            """INSERT INTO identity_ingestion_resume_approvals
+               (request_id,approver_account_id,decision,note,created_at) VALUES (?,?,?,?,?)"""
+        ).bind(request_id, session["account_id"], payload.decision, payload.note, now.isoformat()).run()
+    except Exception:
+        raise HTTPException(status_code=409, detail="You have already decided on this resume request") from None
+
+    if payload.decision == "reject":
+        await db.prepare(
+            """UPDATE identity_ingestion_resume_requests SET status='rejected'
+               WHERE request_id=? AND status='pending_approval'"""
+        ).bind(request_id).run()
+        await _audit(db, "ingestion_resume_rejected", session["account_id"], request_id, payload.note)
+        return {"request_id": request_id, "status": "rejected"}
+
+    approvals = await db.prepare(
+        """SELECT COUNT(DISTINCT approver_account_id) AS total
+           FROM identity_ingestion_resume_approvals
+           WHERE request_id=? AND decision='approve'"""
+    ).bind(request_id).first()
+    await _audit(db, "ingestion_resume_approval_recorded", session["account_id"], request_id, payload.note)
+    if int(approvals["total"]) < 2:
+        return {"request_id": request_id, "status": "pending_approval",
+                "approvals_received": int(approvals["total"]), "approvals_required": 2}
+
+    changed = await db.prepare(
+        """UPDATE identity_ingestion_controls SET halted=0,reason=?,updated_by=?,updated_at=?
+           WHERE control_id=1 AND halted=1 RETURNING control_id"""
+    ).bind(resume["reason"], session["account_id"], now.isoformat()).first()
+    if not changed:
+        control = await db.prepare(
+            "SELECT halted FROM identity_ingestion_controls WHERE control_id=1"
+        ).first()
+        if control is None:
+            raise HTTPException(status_code=503, detail="Ingestion control record is missing; ingestion remains fail-closed")
+        raise HTTPException(status_code=409, detail="Ingestion control is no longer halted")
+
+    await db.prepare(
+        """UPDATE identity_ingestion_resume_requests SET status='resumed'
+           WHERE request_id=? AND status='pending_approval'"""
+    ).bind(request_id).run()
+    await _audit(db, "ingestion_resumed", session["account_id"], "control",
+                 f"two_person_approval:{request_id}")
+    return {"request_id": request_id, "status": "resumed", "halted": False}
 
 
 @router.get("/v1/admin/identity-ingestion/status")
