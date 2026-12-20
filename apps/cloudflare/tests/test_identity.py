@@ -477,7 +477,7 @@ def _insert_synthetic_identity_index_entry(worker, value, *, kind="email",
             source_id,source_reference,data_flags_json,provenance_id,created_at,expires_at)
            VALUES (?,?,?,?,?,'synthetic-fixtures',?,?,?,?,?)""",
         (str(uuid4()), kind, fingerprint, key_version, incident, source_reference,
-         json.dumps(["email_address", "password"]), provenance_id, now,
+         json.dumps(["phone_number" if kind == "phone" else "email_address", "password"]), provenance_id, now,
          expires or (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()),
     )
 
