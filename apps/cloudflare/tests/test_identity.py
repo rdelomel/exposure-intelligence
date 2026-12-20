@@ -453,7 +453,9 @@ def _insert_synthetic_identity_index_entry(worker, value, *, kind="email",
 
     kind_name = kind.upper()
     setattr(worker.env, f"IDENTIFIER_HMAC_KEY_VERSION_{kind_name}", key_version)
-    setattr(worker.env, f"IDENTIFIER_HMAC_KEY_{kind_name}_TEST_V1", f"{kind}-index-test-key-" + "x" * 40)
+    version_name = key_version.upper().replace("-", "_")
+    setattr(worker.env, f"IDENTIFIER_HMAC_KEY_{kind_name}_{version_name}",
+            f"{kind}-index-test-key-{version_name.lower()}-" + "x" * 40)
     fingerprint = worker.main.identity_fingerprint(kind, value, key_version)
     provenance_id = "synthetic-index-test-provenance"
     now = datetime.now(timezone.utc).isoformat()

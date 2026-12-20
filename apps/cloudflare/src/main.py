@@ -1689,15 +1689,19 @@ async def create_investigation(
                      AND i.identifier_kind = ? AND i.ownership_status = 'verified'
                      AND (p.expires_at IS NULL OR p.expires_at > ?)"""
             ).bind(session["account_id"], item["kind"], now_iso()).all()
-            matching_key_versions = sorted({
-                str(row["fingerprint_key_version"])
-                for row in verified_rows.results
-                if row["fingerprint_key_version"]
-                and hmac.compare_digest(
-                    identity_fingerprint(item["kind"], item["value"], row["fingerprint_key_version"]),
-                    row["identifier_fingerprint"],
-                )
-            })
+            matching_key_versions = set()
+            for row in verified_rows.results:
+                key_version = row["fingerprint_key_version"]
+                if not key_version:
+                    continue
+                try:
+                    candidate = identity_fingerprint(item["kind"], item["value"], key_version)
+                except HTTPException:
+                    # A version whose key has been retired cannot be revalidated.
+                    continue
+                if hmac.compare_digest(candidate, row["identifier_fingerprint"]):
+                    matching_key_versions.add(str(key_version))
+            matching_key_versions = sorted(matching_key_versions)
             if not matching_key_versions:
                 raise HTTPException(status_code=403, detail="Only identifiers verified on your own identity profile can be checked")
             # Retain the versions actually recorded on this account's verified rows.
