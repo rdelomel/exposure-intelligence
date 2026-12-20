@@ -1921,6 +1921,10 @@ async def create_identity_profile(
     if not await consume_rate_limit(db, account_key, PROFILES_PER_ACCOUNT_HOUR):
         await audit(db, "profile_rate_limited", account_id=session["account_id"], detail="account")
         raise HTTPException(status_code=429, detail="Profile creation limit reached; try again later")
+    profile_id, created_at = str(uuid4()), now_iso()
+    account = await db.prepare(
+        "SELECT email_fingerprint FROM accounts WHERE id = ?"
+    ).bind(session["account_id"]).first()
     normalised, seen = [], set()
     for item in payload.identifiers:
         if item.kind not in {"email", "phone"}:
@@ -1931,14 +1935,21 @@ async def create_identity_profile(
             continue
         seen.add(key)
         key_version = identity_key_version(item.kind)
+        login_email_verified = bool(
+            item.kind == "email" and account
+            and hmac.compare_digest(account["email_fingerprint"], account_fingerprint(secret, value))
+        )
         normalised.append({
             "kind": item.kind,
             "fingerprint": identity_fingerprint(item.kind, value, key_version),
             "key_version": key_version,
+            "ownership_status": "verified" if login_email_verified else "unverified",
+            "association_basis": "verified_ownership" if login_email_verified else "user_asserted_grouping",
+            "verified_at": created_at if login_email_verified else None,
+            "verification_method": "login_email_otp" if login_email_verified else None,
         })
     if not normalised:
         raise HTTPException(status_code=422, detail="At least one unique identifier is required")
-    profile_id, created_at = str(uuid4()), now_iso()
     profile_expires = (datetime.now(timezone.utc) + PROFILE_TTL).isoformat()
     statements = [db.prepare(
         """INSERT INTO identity_profiles (id, status, created_at, expires_at, retention_class, account_id)
@@ -1950,13 +1961,17 @@ async def create_identity_profile(
         statements.append(db.prepare(
             """INSERT INTO identity_identifiers
                (id, profile_id, identifier_kind, identifier_fingerprint, fingerprint_key_version,
-                ownership_status, association_basis, created_at)
-               VALUES (?, ?, ?, ?, ?, 'unverified', 'user_asserted_grouping', ?)"""
-        ).bind(identifier_id, profile_id, item["kind"], item["fingerprint"], item["key_version"], created_at))
+                ownership_status, association_basis, verified_at, verification_method, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+        ).bind(
+            identifier_id, profile_id, item["kind"], item["fingerprint"], item["key_version"],
+            item["ownership_status"], item["association_basis"], item["verified_at"],
+            item["verification_method"], created_at,
+        ))
         response_identifiers.append({
             "id": identifier_id, "kind": item["kind"],
-            "ownership_status": "unverified",
-            "association_basis": "user_asserted_grouping",
+            "ownership_status": item["ownership_status"],
+            "association_basis": item["association_basis"],
         })
     await db.batch(statements)
     await audit(db, "profile_created", account_id=session["account_id"],
@@ -1965,8 +1980,8 @@ async def create_identity_profile(
     return {
         "id": profile_id, "status": "active", "created_at": created_at,
         "expires_at": profile_expires, "retention_class": "ephemeral",
-        "identity_assurance": "unverified",
-        "message": "Identifiers were grouped at the user's request. Ownership and common-person identity have not been verified.",
+        "identity_assurance": "partially_verified" if any(item["ownership_status"] == "verified" for item in normalised) else "unverified",
+        "message": "Your sign-in email is already verified through the one-time login code. Any other identifiers require their own one-time verification.",
         "identifiers": response_identifiers,
     }
 
