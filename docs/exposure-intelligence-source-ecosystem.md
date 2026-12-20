@@ -65,7 +65,7 @@ The initial transparent score is a reviewer assessment, not an ML prediction:
 
 Bands: low below 55; moderate 55–79; high 80–100. A high score is not proof that the alleged breach occurred. Attribution is never inferred from the publisher's claimed actor label.
 
-The correlation key groups likely duplicate claims by primary domain, claimed incident date, claimed actor label and data categories. It is a triage aid, not a determination that two posts describe the same incident. Preserve each source observation and its provenance independently.
+The correlation key groups likely duplicate claims by primary domain, claimed incident date, claimed actor label and data categories. It is a triage aid, not a determination that two posts describe the same incident. Preserve each source observation and its provenance independently. Corroboration counts reviewed publisher-independence groups rather than raw source IDs: sources known to share ownership or syndicate the same report must use the same group. An administrator must record the ownership/syndication review before the group affects corroboration. Until reviewed, each source falls back to its own source ID; this avoids accidentally suppressing corroboration based on unverified assumptions. Revoking a review restores that fallback.
 
 ## Cost-aware collection
 
