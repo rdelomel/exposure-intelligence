@@ -74,3 +74,33 @@ def test_pair_assessment_requires_shared_domain():
     result = _pair_assessment(claim("a", "a"), claim("b", "b", domains=["other.example"]))
     assert result["matched"] is False
     assert result["score"] == 0
+
+
+def test_syndicated_publishers_share_one_independent_corroboration_group():
+    cluster = reconcile_claims([
+        claim("a", "publisher-a", independence_group="publisher-network-x"),
+        claim("b", "publisher-b", independence_group="publisher-network-x"),
+    ])["clusters"][0]
+    assert cluster["observation_count"] == 2
+    assert cluster["independent_source_count"] == 1
+    assert cluster["independent_publisher_count"] == 1
+    assert cluster["independence_groups"] == ["publisher-network-x"]
+    assert cluster["corroborated"] is False
+
+
+def test_unreviewed_sources_fall_back_to_distinct_source_ids():
+    cluster = reconcile_claims([
+        claim("a", "publisher-a"),
+        claim("b", "publisher-b"),
+    ])["clusters"][0]
+    assert cluster["independent_source_count"] == 2
+    assert cluster["corroborated"] is True
+
+
+def test_distinct_reviewed_publisher_groups_count_as_independent():
+    cluster = reconcile_claims([
+        claim("a", "publisher-a", independence_group="publisher-network-a"),
+        claim("b", "publisher-b", independence_group="publisher-network-b"),
+    ])["clusters"][0]
+    assert cluster["independent_publisher_count"] == 2
+    assert cluster["corroborated"] is True
