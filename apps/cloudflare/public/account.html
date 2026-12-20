@@ -11,11 +11,11 @@
 </style>
 </head>
 <body>
-<header><a href="/">← Aussie Breach Watch</a><strong>My exposure dashboard</strong><span id="session">Checking sign-in…</span></header>
+<header><a href="/">← Aussie Breach Watch</a><strong>My exposure dashboard</strong><span id="session">Checking sign-in…</span><button id="logout" class="secondary hidden" type="button">Sign out</button></header>
 <main>
 <section class="card" id="login-card">
 <h1>Sign in securely</h1>
-<p class="sub">We send a one-time code to your email. Your email and mobile must also be verified before they can be used for personal matching.</p>
+<p class="sub">We send a one-time code to your email. After signing in, verify either your email or mobile (or both) once to unlock report details for four hours.</p>
 <form id="login-form">
 <label for="login-email">Email address</label><input id="login-email" type="email" autocomplete="email" required maxlength="320">
 <button id="send-login">Email me a sign-in code</button>
@@ -33,10 +33,10 @@
 <p class="sub">Only email and mobile numbers can be matching identifiers. We store keyed HMAC fingerprints, not the raw values. Verification demonstrates control at the time of the challenge; it does not prove legal identity or exclusive ownership.</p>
 <form id="profile-form">
 <div class="grid">
-<div><label for="profile-email">Email to verify</label><input id="profile-email" type="email" autocomplete="email" maxlength="320" required></div>
+<div><label for="profile-email">Email to verify</label><input id="profile-email" type="email" autocomplete="email" maxlength="320"></div>
 <div><label for="profile-phone">Australian mobile (optional)</label><input id="profile-phone" type="tel" autocomplete="tel" placeholder="04xx xxx xxx" maxlength="32"></div>
 </div>
-<button id="create-profile">Add email / mobile to my profile</button>
+<button id="create-profile">Add email and/or mobile</button>
 </form>
 <div id="profiles"></div>
 </section>
@@ -98,7 +98,7 @@ async function loadAccessStatus(){
 }
 async function refresh(){
  const me=await api("/v1/auth/session");
- $("session").textContent="Signed in";
+ $("session").textContent="Signed in";$("logout").classList.remove("hidden");
  $("login-card").classList.add("hidden");$("dashboard").classList.remove("hidden");
  await Promise.all([loadProfiles(),loadServices(),loadAccessStatus(),loadReports()]);
  await loadFixList();
@@ -107,13 +107,14 @@ async function refresh(){
 }
 $("login-form").addEventListener("submit",async e=>{e.preventDefault();msg($("login-message"),"Sending code…");try{const d=await api("/v1/auth/login-challenges",{method:"POST",body:JSON.stringify({email:$("login-email").value.trim()})});loginChallenge=d.challenge_id;$("login-code-panel").classList.remove("hidden");msg($("login-message"),"If this address can receive a code, one has been sent.");}catch(err){msg($("login-message"),err.message,"error")}});
 $("verify-login").addEventListener("click",async()=>{try{await api("/v1/auth/login-challenges/"+loginChallenge+"/verify",{method:"POST",body:JSON.stringify({code:$("login-code").value.replace(/\D/g,"")})});await refresh()}catch(err){msg($("login-message"),err.message,"error")}});
+$("logout").addEventListener("click",async()=>{try{await api("/v1/auth/logout",{method:"POST",body:"{}"});window.location.href="/"}catch(err){msg($("login-message"),err.message,"error")}});
 async function loadProfiles(){
  const d=await api("/v1/identity-profiles");const host=$("profiles");host.replaceChildren();
  
  if(!d.profiles.length){host.append(node("p","No identity profile yet. Add an email and optional mobile above.","sub"));return}
  for(const p of d.profiles){const card=node("div",undefined,"row");card.append(node("h3","Profile created "+new Date(p.created_at).toLocaleString()));for(const id of p.identifiers){const line=node("div",undefined,"row");line.append(node("strong",id.identifier_kind+" · "+id.ownership_status));if(id.ownership_status!=="verified"){const value=node("input");value.type=id.identifier_kind==="email"?"email":"tel";value.placeholder="Re-enter the "+id.identifier_kind+" to verify";value.maxLength=320;const send=node("button","Send verification code");send.addEventListener("click",async()=>{try{const c=await api("/v1/identity-profiles/"+p.id+"/identifiers/"+id.id+"/verification-challenges",{method:"POST",body:JSON.stringify({identifier_value:value.value})});const code=node("input");code.inputMode="numeric";code.maxLength=6;code.placeholder="Six-digit verification code";const verify=node("button","Verify "+id.identifier_kind);verify.addEventListener("click",async()=>{try{await api("/v1/identity-verification/"+c.challenge_id+"/verify",{method:"POST",body:JSON.stringify({code:code.value.replace(/\D/g,"")})});await loadProfiles();await Promise.all([loadReports(),loadFixList(),loadIncidentHistory(),loadAccessStatus()]);msg($("login-message"),"Email or mobile verified. Report access is authorised for four hours.","success")}catch(err){msg($("login-message"),err.message,"error")}});line.append(code,verify);send.disabled=true;msg($("login-message"),"A code has been sent to the destination you entered.","success")}catch(err){msg($("login-message"),err.message,"error")}});line.append(value,send)}card.append(line)}const removeProfile=node("button","Delete profile","secondary");removeProfile.addEventListener("click",async()=>{if(!window.confirm("Delete this identity profile and its verification history?"))return;try{await api("/v1/identity-profiles/"+p.id,{method:"DELETE"});await loadProfiles();msg($("login-message"),"Identity profile deleted.","success")}catch(err){msg($("login-message"),err.message,"error")}});card.append(removeProfile);host.append(card)}
 }
-$("profile-form").addEventListener("submit",async e=>{e.preventDefault();const email=$("profile-email").value.trim();const phone=$("profile-phone").value.trim();const identifiers=[{kind:"email",value:email}];if(phone)identifiers.push({kind:"phone",value:phone});$("create-profile").disabled=true;try{await api("/v1/identity-profiles",{method:"POST",body:JSON.stringify({identifiers})});$("profile-email").value="";$("profile-phone").value="";await loadProfiles();msg($("login-message"),"Profile created. Re-enter each identifier below to request its one-time verification code.","success")}catch(err){msg($("login-message"),err.message,"error")}finally{$("create-profile").disabled=false}});
+$("profile-form").addEventListener("submit",async e=>{e.preventDefault();const email=$("profile-email").value.trim();const phone=$("profile-phone").value.trim();const identifiers=[];if(email)identifiers.push({kind:"email",value:email});if(phone)identifiers.push({kind:"phone",value:phone});if(!identifiers.length){msg($("login-message"),"Enter an email address, a mobile number, or both.","error");return}$("create-profile").disabled=true;try{await api("/v1/identity-profiles",{method:"POST",body:JSON.stringify({identifiers})});$("profile-email").value="";$("profile-phone").value="";await loadProfiles();msg($("login-message"),"Profile created. Choose an identifier below and verify it once to unlock report details for four hours.","success")}catch(err){msg($("login-message"),err.message,"error")}finally{$("create-profile").disabled=false}});
 async function loadServices(){const d=await api("/v1/account-services");const host=$("services");host.replaceChildren();if(!d.services.length){host.append(node("p","No services added yet.","sub"));return}for(const s of d.services){const row=node("div",undefined,"row service-row");const info=node("div");info.append(node("strong",s.service_name),node("div",s.service_domain+" · "+(s.joined_before||"account date not supplied"),"small"));const remove=node("button","Remove","secondary");remove.addEventListener("click",async()=>{try{await api("/v1/account-services/"+s.service_id,{method:"DELETE"});await loadServices();await loadReports()}catch(err){msg($("login-message"),err.message,"error")}});row.append(info,remove);host.append(row)}}
 $("service-form").addEventListener("submit",async e=>{e.preventDefault();try{await api("/v1/account-services",{method:"POST",body:JSON.stringify({service_name:$("service-name").value,service_domain:$("service-domain").value,joined_before:$("joined-before").value||null})});$("service-name").value="";$("service-domain").value="";$("joined-before").value="";await loadServices();await loadReports()}catch(err){msg($("login-message"),err.message,"error")}});
 
