@@ -882,7 +882,7 @@ async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest,
                                      idle_expires_at, absolute_expires_at, reauthenticated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
         ).bind(str(uuid4()), account["id"], session_digest(secret, token), now.isoformat(),
-               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat(), None),
+               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat(), now.isoformat()),
     ])
     await audit(db, "login_success", account_id=account["id"], object_type="session", detail="passwordless")
     response = JSONResponse({"status": "authenticated", "account_id": account["id"],
