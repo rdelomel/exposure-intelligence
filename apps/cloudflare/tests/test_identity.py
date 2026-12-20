@@ -444,15 +444,17 @@ def test_migration_reclassifies_old_channel_only_verified_relationships(worker):
 
 # ---- synthetic identity index matching -----------------------------------------------------
 
-def _insert_synthetic_identity_index_entry(worker, value, *, incident="fixture:identity-index-001",
+def _insert_synthetic_identity_index_entry(worker, value, *, kind="email",
+                                           incident="fixture:identity-index-001",
                                            expires=None, key_version="test-v1"):
     """Seed only HMAC and synthetic provenance metadata; never persist the supplied identifier."""
     import json
     from uuid import uuid4
 
-    worker.env.IDENTIFIER_HMAC_KEY_VERSION_EMAIL = key_version
-    worker.env.IDENTIFIER_HMAC_KEY_EMAIL_TEST_V1 = "email-index-test-key-" + "x" * 40
-    fingerprint = worker.main.identity_fingerprint("email", value, key_version)
+    kind_name = kind.upper()
+    setattr(worker.env, f"IDENTIFIER_HMAC_KEY_VERSION_{kind_name}", key_version)
+    setattr(worker.env, f"IDENTIFIER_HMAC_KEY_{kind_name}_TEST_V1", f"{kind}-index-test-key-" + "x" * 40)
+    fingerprint = worker.main.identity_fingerprint(kind, value, key_version)
     provenance_id = "synthetic-index-test-provenance"
     now = datetime.now(timezone.utc).isoformat()
     worker.db.conn.execute(
@@ -469,7 +471,7 @@ def _insert_synthetic_identity_index_entry(worker, value, *, incident="fixture:i
            (index_entry_id,identifier_kind,identifier_hmac,key_version,incident_reference,
             source_id,source_reference,data_flags_json,provenance_id,created_at,expires_at)
            VALUES (?,?,?,?,?,'synthetic-fixtures','fixture:index-test-source',?,?,?,?)""",
-        (str(uuid4()), "email", fingerprint, key_version, incident,
+        (str(uuid4()), kind, fingerprint, key_version, incident,
          json.dumps(["email_address", "password"]), provenance_id, now,
          expires or (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()),
     )
@@ -526,3 +528,59 @@ def test_other_account_cannot_query_another_accounts_index_match(worker):
         "identifiers": [{"kind": "email", "value": EMAIL}]
     })
     assert response.status_code == 403
+
+
+def test_verified_investigation_uses_verified_key_version_after_rotation(worker):
+    worker.env.IDENTIFIER_HMAC_KEY_VERSION_EMAIL = "test-v1"
+    worker.env.IDENTIFIER_HMAC_KEY_EMAIL_TEST_V1 = "email-index-test-key-" + "x" * 40
+    profile = make_profile(worker, identifiers=[{"kind": "email", "value": EMAIL}])
+    ok, _ = verify(worker, profile, profile["identifiers"][0], EMAIL)
+    assert ok.status_code == 200
+
+    _insert_synthetic_identity_index_entry(worker, EMAIL, key_version="test-v1")
+    worker.env.IDENTIFIER_HMAC_KEY_VERSION_EMAIL = "test-v2"
+    worker.env.IDENTIFIER_HMAC_KEY_EMAIL_TEST_V2 = "email-index-test-key-v2-" + "x" * 40
+
+    result = make_investigation(worker, identifiers=[{"kind": "email", "value": EMAIL}])
+    index_findings = [f for f in result["findings"]
+                      if f["exposure_type"] == "synthetic_identity_index_match"]
+    assert len(index_findings) == 1
+
+
+def test_verified_investigation_queries_all_verified_key_versions(worker):
+    worker.env.IDENTIFIER_HMAC_KEY_VERSION_EMAIL = "test-v1"
+    worker.env.IDENTIFIER_HMAC_KEY_EMAIL_TEST_V1 = "email-index-test-key-" + "x" * 40
+    first = make_profile(worker, identifiers=[{"kind": "email", "value": EMAIL}])
+    ok, _ = verify(worker, first, first["identifiers"][0], EMAIL)
+    assert ok.status_code == 200
+    _insert_synthetic_identity_index_entry(worker, EMAIL, incident="fixture:identity-index-v1")
+
+    worker.env.IDENTIFIER_HMAC_KEY_VERSION_EMAIL = "test-v2"
+    worker.env.IDENTIFIER_HMAC_KEY_EMAIL_TEST_V2 = "email-index-test-key-v2-" + "x" * 40
+    second = make_profile(worker, identifiers=[{"kind": "email", "value": EMAIL}])
+    ok, _ = verify(worker, second, second["identifiers"][0], EMAIL)
+    assert ok.status_code == 200
+    _insert_synthetic_identity_index_entry(
+        worker, EMAIL, incident="fixture:identity-index-v2", key_version="test-v2"
+    )
+
+    result = make_investigation(worker, identifiers=[{"kind": "email", "value": EMAIL}])
+    index_findings = [f for f in result["findings"]
+                      if f["exposure_type"] == "synthetic_identity_index_match"]
+    assert len(index_findings) == 2
+
+
+def test_phone_investigation_uses_verified_key_version_after_rotation(worker):
+    worker.env.IDENTIFIER_HMAC_KEY_VERSION_PHONE = "test-v1"
+    worker.env.IDENTIFIER_HMAC_KEY_PHONE_TEST_V1 = "phone-index-test-key-" + "x" * 40
+    profile = make_profile(worker, identifiers=[{"kind": "phone", "value": PHONE}])
+    ok, _ = verify(worker, profile, profile["identifiers"][0], PHONE)
+    assert ok.status_code == 200
+    _insert_synthetic_identity_index_entry(worker, PHONE, kind="phone")
+
+    worker.env.IDENTIFIER_HMAC_KEY_VERSION_PHONE = "test-v2"
+    worker.env.IDENTIFIER_HMAC_KEY_PHONE_TEST_V2 = "phone-index-test-key-v2-" + "x" * 40
+    result = make_investigation(worker, identifiers=[{"kind": "phone", "value": PHONE}])
+    index_findings = [f for f in result["findings"]
+                      if f["exposure_type"] == "synthetic_identity_index_match"]
+    assert len(index_findings) == 1
