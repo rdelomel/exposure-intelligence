@@ -262,6 +262,51 @@ class SyntheticFixtureAdapter:
                 matches.append(record)
         return matches
 
+    async def search_index(
+        self, db, kind: str, identifier_hmac: str, key_version: str
+    ) -> list[dict]:
+        """Read unexpired synthetic index matches using the same versioned HMAC contract."""
+        if kind not in {"email", "phone"} or not key_version:
+            return []
+        rows = await db.prepare(
+            """SELECT incident_reference, source_reference, data_flags_json, created_at
+               FROM identity_exposure_index
+               WHERE identifier_kind = ? AND identifier_hmac = ? AND key_version = ?
+                 AND source_id = 'synthetic-fixtures' AND expires_at > ?
+               ORDER BY created_at DESC LIMIT 20"""
+        ).bind(kind, identifier_hmac, key_version, now_iso()).all()
+        matches = []
+        for row in rows.results:
+            try:
+                data_flags = json.loads(row["data_flags_json"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(data_flags, list) or not all(
+                isinstance(flag, str) and flag in _ALLOWED_INDEX_DATA_FLAGS for flag in data_flags
+            ):
+                continue
+            matches.append({
+                "exposure_type": "synthetic_identity_index_match",
+                "summary": "A synthetic identity-index fixture matched this verified identifier.",
+                "confidence": 90,
+                "severity": "medium",
+                "source_reference": row["source_reference"],
+                "breach_date": None,
+                "remediation": ["This is synthetic test evidence only; no real-world action is required."],
+                "data_classes": data_flags,
+                "discovered_at": row["created_at"],
+            })
+        return matches
+
+
+_ALLOWED_INDEX_DATA_FLAGS = {
+    "email_address", "phone_number", "password", "username", "full_name",
+    "date_of_birth", "physical_address", "government_id", "drivers_licence",
+    "passport", "medicare_number", "tax_file_number", "bank_account",
+    "payment_card", "security_questions", "ip_address", "employment",
+    "family_details", "health", "session_token", "device_info", "unknown",
+}
+
 
 SOURCE_ADAPTERS: list[SourceAdapter] = [SyntheticFixtureAdapter()]
 
@@ -1664,10 +1709,16 @@ async def create_investigation(
     statements = []
 
     for item in normalised:
+        key_version = identity_key_version(item["kind"]) if item["kind"] in {"email", "phone"} else None
         identifiers.append({
             "id": str(uuid4()),
             "kind": item["kind"],
             "fingerprint": fingerprint(item["kind"], item["value"], secret),
+            "index_fingerprint": (
+                identity_fingerprint(item["kind"], item["value"], key_version)
+                if key_version else None
+            ),
+            "index_key_version": key_version,
             "matched": False,
         })
 
@@ -1704,6 +1755,10 @@ async def create_investigation(
                 started_clock = datetime.now(timezone.utc)
                 try:
                     matches = await adapter.search(item["kind"], item["fingerprint"], secret)
+                    if isinstance(adapter, SyntheticFixtureAdapter) and item.get("index_fingerprint"):
+                        matches.extend(await adapter.search_index(
+                            db, item["kind"], item["index_fingerprint"], item["index_key_version"]
+                        ))
                     accepted = []
                     for match in matches:
                         if not validate_adapter_match(match):
