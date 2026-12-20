@@ -19,7 +19,7 @@ AI output is untrusted triage metadata. It cannot approve sources, set permissio
 - Shared organisation domain is required for an association.
 - Pair scoring uses domain (45), organisation name (20), incident date (15), claimed actor (10) and data-category overlap (10).
 - Date, actor, organisation and category conflicts are retained.
-- Repeated observations from one source do not count as independent corroboration.
+- Repeated observations from one source do not count as independent corroboration. Reviewed publisher-independence groups also collapse syndication/shared-ownership sources into one corroborating publisher; unreviewed sources fall back to their individual source IDs.
 - Original observations and source IDs remain attached to every cluster.
 - `POST /internal/v1/exposure-claims/reconcile?domain=...` exposes reconciliation for persisted claims, protected by the claim-ingestion token.
 - A cluster means likely related claims, not a verified incident.
