@@ -128,6 +128,7 @@ class InvestigationRequest(BaseModel):
 
 class IdentityProfileRequest(BaseModel):
     identifiers: list[IdentifierInput] = Field(min_length=1, max_length=MAX_IDENTIFIERS)
+    use_login_email: bool = False
 
 
 
@@ -1936,7 +1937,7 @@ async def create_identity_profile(
         seen.add(key)
         key_version = identity_key_version(item.kind)
         login_email_verified = bool(
-            item.kind == "email" and account
+            payload.use_login_email and item.kind == "email" and account
             and hmac.compare_digest(account["email_fingerprint"], account_fingerprint(secret, value))
         )
         normalised.append({
@@ -1981,7 +1982,7 @@ async def create_identity_profile(
         "id": profile_id, "status": "active", "created_at": created_at,
         "expires_at": profile_expires, "retention_class": "ephemeral",
         "identity_assurance": "partially_verified" if any(item["ownership_status"] == "verified" for item in normalised) else "unverified",
-        "message": "Your sign-in email is already verified through the one-time login code. Any other identifiers require their own one-time verification.",
+        "message": "The email used to sign in is verified when you choose to reuse it in this profile. Other email addresses and mobile numbers require their own one-time verification.",
         "identifiers": response_identifiers,
     }
 
