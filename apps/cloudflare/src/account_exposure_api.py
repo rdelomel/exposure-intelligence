@@ -198,18 +198,11 @@ async def delete_account_service(
 @router.get("/v1/exposure-reports")
 async def list_exposure_reports(session=Depends(_current_session)):
     """Match declared service domains to public claims, never to a person's record."""
-    try:
-        reauthenticated_at = datetime.fromisoformat(session["reauthenticated_at"]) if session.get("reauthenticated_at") else None
-        now = _now()
-        fresh = bool(
-            reauthenticated_at
-            and reauthenticated_at <= now + timedelta(minutes=1)
-            and now - reauthenticated_at <= timedelta(minutes=5)
-        )
-    except (TypeError, ValueError):
-        fresh = False
-    if not fresh:
-        raise HTTPException(status_code=428, detail="Fresh email or phone verification is required before viewing exposure report details")
+    # Use the same canonical four-hour step-up policy as /v1/auth/session
+    # and the other protected customer endpoints. Keeping this check central
+    # prevents the report view from silently reverting to a shorter window.
+    from main import require_recent_reauthentication
+    require_recent_reauthentication(session)
     db = worker_env.DB
     services = (await db.prepare(
         """SELECT service_id,service_name,service_domain,joined_before
