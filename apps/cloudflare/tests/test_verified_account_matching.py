@@ -135,7 +135,7 @@ def test_versioned_email_hmac_key_is_used_and_recorded(worker):
 
 
 def test_ownership_challenge_rate_limit_is_shared_across_duplicate_profiles(worker):
-    first = _profile(worker, phone=None)
+    first = _profile(worker)
     for _ in range(3):
         response = worker.client.post(
             f"/v1/identity-profiles/{first['id']}/identifiers/{first['identifiers'][1]['id']}/verification-challenges",
