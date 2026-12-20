@@ -44,7 +44,7 @@ def test_source_catalogue_requires_authenticated_account(worker):
     assert source["permission_status"] == "synthetic_only"
     assert source["enabled"] is True
     assert source["currently_eligible"] is True
-    assert set(source["supported_identifier_kinds"]) == {"email", "username"}
+    assert set(source["supported_identifier_kinds"]) == {"email", "phone", "username"}
     assert "investigation_matching" in source["permitted_purposes"]
 
     acsc = next(item for item in payload["sources"] if item["source_id"] == "acsc-advisories")

@@ -1677,6 +1677,7 @@ async def create_investigation(
             for item in normalised
         )
     )
+    verified_key_versions_by_identifier = {}
     if not synthetic_only:
         for item in normalised:
             if item["kind"] not in {"email", "phone"}:
@@ -1688,12 +1689,23 @@ async def create_investigation(
                      AND i.identifier_kind = ? AND i.ownership_status = 'verified'
                      AND (p.expires_at IS NULL OR p.expires_at > ?)"""
             ).bind(session["account_id"], item["kind"], now_iso()).all()
-            verified = any(
-                hmac.compare_digest(identity_fingerprint(item["kind"], item["value"], row["fingerprint_key_version"]), row["identifier_fingerprint"])
-                for row in verified_rows.results
-            )
-            if not verified:
+            matching_key_versions = set()
+            for row in verified_rows.results:
+                key_version = row["fingerprint_key_version"]
+                if not key_version:
+                    continue
+                try:
+                    candidate = identity_fingerprint(item["kind"], item["value"], key_version)
+                except HTTPException:
+                    # A version whose key has been retired cannot be revalidated.
+                    continue
+                if hmac.compare_digest(candidate, row["identifier_fingerprint"]):
+                    matching_key_versions.add(str(key_version))
+            matching_key_versions = sorted(matching_key_versions)
+            if not matching_key_versions:
                 raise HTTPException(status_code=403, detail="Only identifiers verified on your own identity profile can be checked")
+            # Retain the versions actually recorded on this account's verified rows.
+            verified_key_versions_by_identifier[(item["kind"], item["value"])] = matching_key_versions
             identifier_bucket = _keyed(
                 secret, "exposure-intelligence:ratelimit-identifier:investigation:v1",
                 f"{item['kind']}:{fingerprint(item['kind'], item['value'], secret)}"
@@ -1709,16 +1721,26 @@ async def create_investigation(
     statements = []
 
     for item in normalised:
-        key_version = identity_key_version(item["kind"]) if item["kind"] in {"email", "phone"} else None
+        index_key_versions = verified_key_versions_by_identifier.get(
+            (item["kind"], item["value"]), []
+        )
+        if synthetic_only and item["kind"] in {"email", "phone"}:
+            index_key_versions = [identity_key_version(item["kind"])]
+        index_lookups = []
+        for key_version in index_key_versions:
+            try:
+                index_lookups.append({
+                    "key_version": key_version,
+                    "fingerprint": identity_fingerprint(item["kind"], item["value"], key_version),
+                })
+            except HTTPException:
+                # A retired, unavailable key cannot be queried; do not fail the whole investigation.
+                continue
         identifiers.append({
             "id": str(uuid4()),
             "kind": item["kind"],
             "fingerprint": fingerprint(item["kind"], item["value"], secret),
-            "index_fingerprint": (
-                identity_fingerprint(item["kind"], item["value"], key_version)
-                if key_version else None
-            ),
-            "index_key_version": key_version,
+            "index_lookups": index_lookups,
             "matched": False,
         })
 
@@ -1755,10 +1777,11 @@ async def create_investigation(
                 started_clock = datetime.now(timezone.utc)
                 try:
                     matches = await adapter.search(item["kind"], item["fingerprint"], secret)
-                    if isinstance(adapter, SyntheticFixtureAdapter) and item.get("index_fingerprint"):
-                        matches.extend(await adapter.search_index(
-                            db, item["kind"], item["index_fingerprint"], item["index_key_version"]
-                        ))
+                    if isinstance(adapter, SyntheticFixtureAdapter):
+                        for lookup in item.get("index_lookups", []):
+                            matches.extend(await adapter.search_index(
+                                db, item["kind"], lookup["fingerprint"], lookup["key_version"]
+                            ))
                     accepted = []
                     for match in matches:
                         if not validate_adapter_match(match):
