@@ -125,7 +125,7 @@ async function loadFixList(){
  let d;
  try{d=await api("/v1/fix-list");}
  catch(err){progress.textContent=err.status===428?"Report access has expired. Sign out and sign in again with your email code to renew access.":err.message;host.append(node("p","Unlock your report details to view the checklist.","sub"));return}
- progress.textContent=d.completed_count+" of "+d.count+" actions completed · "+d.open_count+" remaining · "+d.progress_percent+"% complete";
+ progress.textContent=d.completed_count+" of "+d.count+" actions completed · "+d.open_count+" remaining · "+d.progress_percent+"% complete";const overviewActions=$("overview-actions");if(overviewActions)overviewActions.textContent=String(d.open_count);
  if(!d.items.length){host.append(node("p","No current remediation actions. Add services and refresh your incident matches to check again.","sub"));return}
  for(const item of d.items){
   const card=node("article",undefined,"row");const heading=node("h3",item.title);card.append(heading);
@@ -145,7 +145,7 @@ async function loadReports(){
  const host=$("reports");host.replaceChildren();let d;
  try{d=await api("/v1/exposure-reports");}
  catch(err){if(err.status===428){$("report-access-status").textContent="Report access has expired. Sign out and sign in again with your email code to renew access for four hours.";host.append(node("p","Verify an email or mobile in your profile above to view your report details.","sub"));return}throw err}
- if(!d.reports.length){host.append(node("p","No public incident claims currently match your declared service domains.","sub"));return}
+ const overviewClaims=$("overview-claims");if(overviewClaims)overviewClaims.textContent=String(d.reports.length);if(!d.reports.length){host.append(node("p","No public incident claims currently match your declared service domains.","sub"));return}
  for(const r of d.reports){
   const card=node("article",undefined,"row");card.append(node("h3",r.organisation+" · "+r.service));
   card.append(node("p",r.customer_message));
@@ -171,7 +171,7 @@ async function loadIncidentHistory(){
  let d;try{d=await api("/v1/exposure-reports/history")}
  catch(err){summary.textContent=err.status===428?"Report access has expired. Sign out and sign in again with your email code to renew access.":err.message;host.append(node("p","Unlock report details to view history.","sub"));return}
  if(!d.snapshots.length){summary.textContent="No re-checks saved yet. Choose Re-check now to create your first baseline snapshot.";host.append(node("p","Your first check establishes a baseline for future comparisons.","sub"));return}
- const latest=d.snapshots[0];
+ const latest=d.snapshots[0];const activity=$("overview-activity");if(activity)activity.textContent="Latest re-check: "+new Date(latest.captured_at).toLocaleString()+" · "+latest.report_count+" matched claim(s). Open Incident history for the full timeline.";
  summary.textContent=latest.report_count+" matched incident claim(s) in the latest snapshot · "+latest.new_count+" new · "+latest.changed_count+" changed · "+latest.not_currently_observed_count+" no longer observed in this check.";
  for(const snapshot of d.snapshots){
   const card=node("article",undefined,"row");
