@@ -69,7 +69,7 @@ IDENTIFIER_INVESTIGATIONS_PER_HOUR = 10
 REPORT_REAUTH_PER_IDENTIFIER_HOUR = 3
 REPORT_REAUTH_PER_ACCOUNT_HOUR = 10
 REPORT_REAUTH_PER_IP_HOUR = 20
-REPORT_REAUTH_VALIDITY = timedelta(minutes=5)
+REPORT_REAUTH_VALIDITY = timedelta(hours=4)
 INVESTIGATIONS_PER_ACCOUNT_HOUR = 20
 INVESTIGATIONS_PER_IP_HOUR = 40
 PROFILES_PER_ACCOUNT_HOUR = 20
@@ -882,7 +882,7 @@ async def verify_login_challenge(challenge_id: str, payload: LoginVerifyRequest,
                                      idle_expires_at, absolute_expires_at, reauthenticated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
         ).bind(str(uuid4()), account["id"], session_digest(secret, token), now.isoformat(),
-               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat(), now.isoformat()),
+               now.isoformat(), (now + SESSION_IDLE).isoformat(), absolute.isoformat(), None),
     ])
     await audit(db, "login_success", account_id=account["id"], object_type="session", detail="passwordless")
     response = JSONResponse({"status": "authenticated", "account_id": account["id"],
@@ -1012,7 +1012,19 @@ async def verify_exposure_report_reauth_challenge(
 
 @app.get("/v1/auth/session")
 async def read_session(session=Depends(current_session)):
-    return {"authenticated": True, "account_id": session["account_id"]}
+    verified_at = session.get("reauthenticated_at")
+    expires_at = None
+    if verified_at:
+        try:
+            expires_at = (datetime.fromisoformat(verified_at) + REPORT_REAUTH_VALIDITY).isoformat()
+        except (TypeError, ValueError):
+            verified_at = None
+    return {
+        "authenticated": True,
+        "account_id": session["account_id"],
+        "report_access_authorised": bool(verified_at and expires_at and datetime.fromisoformat(expires_at) > datetime.now(timezone.utc)),
+        "report_access_expires_at": expires_at,
+    }
 
 
 def _admin_account_ids() -> set[str]:
@@ -2208,12 +2220,20 @@ async def verify_identifier_challenge(
     ).bind(verified_at, challenge_id).first()
     if not consumed:
         raise HTTPException(status_code=404, detail="Challenge not found or already used")
-    await db.prepare(
-        """UPDATE identity_identifiers
-           SET ownership_status = 'verified', association_basis = 'verified_ownership',
-               verified_at = ?, verification_method = ?
-           WHERE id = ?"""
-    ).bind(verified_at, f"{owned['identifier_kind']}_otp", claimed["identifier_id"]).run()
+    await db.batch([
+        db.prepare(
+            """UPDATE identity_identifiers
+               SET ownership_status = 'verified', association_basis = 'verified_ownership',
+                   verified_at = ?, verification_method = ?
+               WHERE id = ?"""
+        ).bind(verified_at, f"{owned['identifier_kind']}_otp", claimed["identifier_id"]),
+        # The same successful ownership challenge authorises this signed-in session
+        # to view report details; customers must not complete a second OTP challenge.
+        db.prepare(
+            """UPDATE sessions SET reauthenticated_at = ?
+               WHERE id = ? AND account_id = ? AND revoked_at IS NULL"""
+        ).bind(verified_at, session["session_id"], session["account_id"]),
+    ])
     owner = await db.prepare(
         "SELECT profile_id FROM identity_identifiers WHERE id = ?"
     ).bind(claimed["identifier_id"]).first()
