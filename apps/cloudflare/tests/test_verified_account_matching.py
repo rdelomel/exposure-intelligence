@@ -270,37 +270,35 @@ def test_customer_can_delete_all_declared_services(worker):
     assert deleted.status_code == 200
     assert worker.client.get("/v1/account-services").json()["services"] == []
 
-def test_exposure_report_details_require_fresh_step_up_code(worker):
+def test_identifier_verification_authorises_reports_for_four_hours(worker):
+    profile = _profile(worker, phone=None)
+    identifier = profile["identifiers"][0]
+    _verify(worker, profile, identifier, EMAIL)
+
+    session = worker.client.get("/v1/auth/session")
+    assert session.status_code == 200
+    assert session.json()["report_access_authorised"] is True
+    expires_at = session.json()["report_access_expires_at"]
+    from datetime import datetime, timedelta, timezone
+    expiry = datetime.fromisoformat(expires_at)
+    assert timedelta(hours=3, minutes=59) < expiry - datetime.now(timezone.utc) <= timedelta(hours=4, minutes=1)
+    assert worker.client.get("/v1/exposure-reports").status_code == 200
+    assert worker.client.get("/v1/fix-list").status_code == 200
+    assert worker.client.get("/v1/exposure-reports/history").status_code == 200
+
+
+def test_report_access_expires_after_four_hours_and_requires_new_verification(worker):
     profile = _profile(worker, phone=None)
     _verify(worker, profile, profile["identifiers"][0], EMAIL)
-    session = worker.client.get("/v1/auth/session").json()
     session_id = worker.db.conn.execute(
-        "SELECT id FROM sessions WHERE account_id=? ORDER BY created_at DESC LIMIT 1",
-        (session["account_id"],),
+        "SELECT id FROM sessions ORDER BY created_at DESC LIMIT 1"
     ).fetchone()["id"]
-    worker.db.conn.execute(
-        "UPDATE sessions SET reauthenticated_at=? WHERE id=?",
-        ("2000-01-01T00:00:00+00:00", session_id),
-    )
+    expired = (datetime.now(timezone.utc) - timedelta(hours=4, seconds=1)).isoformat()
+    worker.db.conn.execute("UPDATE sessions SET reauthenticated_at=? WHERE id=?", (expired, session_id))
     locked = worker.client.get("/v1/exposure-reports")
     assert locked.status_code == 428
-
-    identifier = profile["identifiers"][0]
-    challenge = worker.client.post("/v1/exposure-reports/reauth-challenges", json={
-        "profile_id": profile["id"],
-        "identifier_id": identifier["id"],
-        "identifier_value": EMAIL,
-    })
-    assert challenge.status_code == 200, challenge.text
-    code = challenge.json()["development_code"]
-    verified = worker.client.post(
-        f"/v1/exposure-reports/reauth-challenges/{challenge.json()['challenge_id']}/verify",
-        json={"code": code},
-    )
-    assert verified.status_code == 200, verified.text
-    unlocked = worker.client.get("/v1/exposure-reports")
-    assert unlocked.status_code == 200, unlocked.text
-
+    status = worker.client.get("/v1/auth/session").json()
+    assert status["report_access_authorised"] is False
 
 def test_report_step_up_rejects_mismatched_identifier(worker):
     profile = _profile(worker, phone=None)
