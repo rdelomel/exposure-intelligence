@@ -11,11 +11,11 @@
 </style>
 </head>
 <body>
-<header><a href="/">← Aussie Breach Watch</a><strong>My exposure dashboard</strong><span id="session">Checking sign-in…</span></header>
+<header><a href="/">← Aussie Breach Watch</a><strong>My exposure dashboard</strong><span id="session">Checking sign-in…</span><button id="logout" class="secondary hidden" type="button">Sign out</button></header>
 <main>
 <section class="card" id="login-card">
 <h1>Sign in securely</h1>
-<p class="sub">We send a one-time code to your email. Your email and mobile must also be verified before they can be used for personal matching.</p>
+<p class="sub">We send a one-time code to your email. Your sign-in email code authorises report access for four hours. Add that same email to your profile to use it for personal matching without another code. Other email addresses and mobile numbers need their own verification.</p>
 <form id="login-form">
 <label for="login-email">Email address</label><input id="login-email" type="email" autocomplete="email" required maxlength="320">
 <button id="send-login">Email me a sign-in code</button>
@@ -33,10 +33,10 @@
 <p class="sub">Only email and mobile numbers can be matching identifiers. We store keyed HMAC fingerprints, not the raw values. Verification demonstrates control at the time of the challenge; it does not prove legal identity or exclusive ownership.</p>
 <form id="profile-form">
 <div class="grid">
-<div><label for="profile-email">Email to verify</label><input id="profile-email" type="email" autocomplete="email" maxlength="320" required></div>
+<div><label for="profile-email">Email to verify</label><input id="profile-email" type="email" autocomplete="email" maxlength="320"></div>
 <div><label for="profile-phone">Australian mobile (optional)</label><input id="profile-phone" type="tel" autocomplete="tel" placeholder="04xx xxx xxx" maxlength="32"></div>
 </div>
-<button id="create-profile">Add email / mobile to my profile</button>
+<button id="create-profile">Add email and/or mobile</button>
 </form>
 <div id="profiles"></div>
 </section>
@@ -58,18 +58,7 @@
 <section class="card">
 <div class="actions"><h2 style="margin-right:auto">Your incident matches</h2><button id="refresh-reports" class="secondary">Refresh</button></div>
 <p class="note">A service/account match and a public incident claim do not prove that your individual record was included. We will say so clearly in every report.</p>
-<div id="reauth-panel" class="row hidden">
-<h3>Fresh verification required</h3>
-<p class="sub">For your privacy, re-enter one of your already-verified identifiers. We will send a new one-time code before showing incident categories.</p>
-<label for="reauth-identifier">Verified identifier</label><select id="reauth-identifier"></select>
-<label for="reauth-value">Re-enter your email or mobile</label><input id="reauth-value" autocomplete="off" maxlength="320"><p id="reauth-hint" class="small"></p>
-<button id="reauth-send">Send fresh verification code</button>
-<div id="reauth-code-panel" class="hidden">
-<label for="reauth-code">Fresh six-digit code</label><input id="reauth-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
-<button id="reauth-verify">Unlock report details</button>
-</div>
-<p id="reauth-message" aria-live="polite"></p>
-</div>
+<div id="report-access-status" class="note" role="status">Your sign-in code authorises report access for four hours. Profile email or mobile verification also refreshes this access window.</div>
 <div class="actions"><h2 style="margin-right:auto">Matched incident claims</h2><button id="recheck-incidents">Re-check now</button></div>
 <p class="small">A re-check evaluates the latest approved public-claim information already available to Exposure Intelligence. It does not trigger a live crawl or establish that your individual record was included.</p>
 <div id="reports"><p class="sub">Add a service you use, then refresh your report.</p></div>
@@ -98,25 +87,35 @@ let profileValues={};
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 async function api(url,options={}){const response=await fetch(url,{...options,headers:{"content-type":"application/json",...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok){const error=new Error(typeof data.detail==="string"?data.detail:"Request failed");error.status=response.status;throw error}return data}
 function msg(el,text,kind){el.textContent=text;el.className=kind||""}
+async function loadAccessStatus(){
+ const me=await api("/v1/auth/session");
+ const status=$("report-access-status");
+ if(me.report_access_authorised&&me.report_access_expires_at){
+  status.textContent="Report access authorised until "+new Date(me.report_access_expires_at).toLocaleString()+". You can view reports, history and your fix list without another code until then.";
+ }else{
+  status.textContent="Report access has expired. Sign out and sign in again with your email code to renew access for four hours. You can also verify a new email or mobile identifier below.";
+ }
+}
 async function refresh(){
  const me=await api("/v1/auth/session");
- $("session").textContent="Signed in";
+ $("session").textContent="Signed in";$("logout").classList.remove("hidden");
+ if(!$("profile-email").value&&$("login-email").value.trim())$("profile-email").value=$("login-email").value.trim();
  $("login-card").classList.add("hidden");$("dashboard").classList.remove("hidden");
- await Promise.all([loadProfiles(),loadServices(),loadReports()]);
+ await Promise.all([loadProfiles(),loadServices(),loadAccessStatus(),loadReports()]);
  await loadFixList();
  await loadIncidentHistory();
  return me;
 }
-$("login-form").addEventListener("submit",async e=>{e.preventDefault();msg($("login-message"),"Sending code…");try{const d=await api("/v1/auth/login-challenges",{method:"POST",body:JSON.stringify({email:$("login-email").value.trim()})});loginChallenge=d.challenge_id;$("login-code-panel").classList.remove("hidden");if(d.development_code)$("login-code").value=d.development_code;msg($("login-message"),d.development_code?"Development code ready.":"If this address can receive a code, one has been sent.");}catch(err){msg($("login-message"),err.message,"error")}});
+$("login-form").addEventListener("submit",async e=>{e.preventDefault();msg($("login-message"),"Sending code…");try{const d=await api("/v1/auth/login-challenges",{method:"POST",body:JSON.stringify({email:$("login-email").value.trim()})});loginChallenge=d.challenge_id;$("login-code-panel").classList.remove("hidden");msg($("login-message"),"If this address can receive a code, one has been sent.");}catch(err){msg($("login-message"),err.message,"error")}});
 $("verify-login").addEventListener("click",async()=>{try{await api("/v1/auth/login-challenges/"+loginChallenge+"/verify",{method:"POST",body:JSON.stringify({code:$("login-code").value.replace(/\D/g,"")})});await refresh()}catch(err){msg($("login-message"),err.message,"error")}});
+$("logout").addEventListener("click",async()=>{try{await api("/v1/auth/logout",{method:"POST",body:"{}"});window.location.href="/"}catch(err){msg($("login-message"),err.message,"error")}});
 async function loadProfiles(){
- const d=await api("/v1/identity-profiles");const host=$("profiles");host.replaceChildren();const choices=$("reauth-identifier");choices.replaceChildren();
- for(const p of d.profiles){for(const id of p.identifiers){if(id.ownership_status==="verified"){const option=node("option",id.identifier_kind+" · verified");option.value=p.id+"|"+id.id+"|"+id.identifier_kind;choices.append(option)}}}
- $("reauth-send").disabled=choices.options.length===0;$("reauth-hint").textContent=choices.options.length?"A fresh code will be sent to the selected verified identifier.":"Verify an email or mobile in the section above before unlocking reports.";
+ const d=await api("/v1/identity-profiles");const host=$("profiles");host.replaceChildren();
+ 
  if(!d.profiles.length){host.append(node("p","No identity profile yet. Add an email and optional mobile above.","sub"));return}
- for(const p of d.profiles){const card=node("div",undefined,"row");card.append(node("h3","Profile created "+new Date(p.created_at).toLocaleString()));for(const id of p.identifiers){const line=node("div",undefined,"row");line.append(node("strong",id.identifier_kind+" · "+id.ownership_status));if(id.ownership_status!=="verified"){const value=node("input");value.type=id.identifier_kind==="email"?"email":"tel";value.placeholder="Re-enter the "+id.identifier_kind+" to verify";value.maxLength=320;const send=node("button","Send verification code");send.addEventListener("click",async()=>{try{const c=await api("/v1/identity-profiles/"+p.id+"/identifiers/"+id.id+"/verification-challenges",{method:"POST",body:JSON.stringify({identifier_value:value.value})});const code=node("input");code.inputMode="numeric";code.maxLength=6;code.placeholder="Six-digit verification code";const verify=node("button","Verify "+id.identifier_kind);verify.addEventListener("click",async()=>{try{await api("/v1/identity-verification/"+c.challenge_id+"/verify",{method:"POST",body:JSON.stringify({code:code.value.replace(/\D/g,"")})});await loadProfiles();msg($("login-message"),"Identifier verified.","success")}catch(err){msg($("login-message"),err.message,"error")}});line.append(code,verify);send.disabled=true;msg($("login-message"),c.development_code?"Development code: "+c.development_code:"A code has been sent to the destination you entered.","success")}catch(err){msg($("login-message"),err.message,"error")}});line.append(value,send)}card.append(line)}const removeProfile=node("button","Delete profile","secondary");removeProfile.addEventListener("click",async()=>{if(!window.confirm("Delete this identity profile and its verification history?"))return;try{await api("/v1/identity-profiles/"+p.id,{method:"DELETE"});await loadProfiles();msg($("login-message"),"Identity profile deleted.","success")}catch(err){msg($("login-message"),err.message,"error")}});card.append(removeProfile);host.append(card)}
+ for(const p of d.profiles){const card=node("div",undefined,"row");card.append(node("h3","Profile created "+new Date(p.created_at).toLocaleString()));for(const id of p.identifiers){const line=node("div",undefined,"row");line.append(node("strong",id.identifier_kind+" · "+id.ownership_status));if(id.ownership_status!=="verified"){const value=node("input");value.type=id.identifier_kind==="email"?"email":"tel";value.placeholder="Re-enter the "+id.identifier_kind+" to verify";value.maxLength=320;const send=node("button","Send verification code");send.addEventListener("click",async()=>{try{const c=await api("/v1/identity-profiles/"+p.id+"/identifiers/"+id.id+"/verification-challenges",{method:"POST",body:JSON.stringify({identifier_value:value.value})});const code=node("input");code.inputMode="numeric";code.maxLength=6;code.placeholder="Six-digit verification code";const verify=node("button","Verify "+id.identifier_kind);verify.addEventListener("click",async()=>{try{await api("/v1/identity-verification/"+c.challenge_id+"/verify",{method:"POST",body:JSON.stringify({code:code.value.replace(/\D/g,"")})});await loadProfiles();await Promise.all([loadReports(),loadFixList(),loadIncidentHistory(),loadAccessStatus()]);msg($("login-message"),"Email or mobile verified. Report access is authorised for four hours.","success")}catch(err){msg($("login-message"),err.message,"error")}});line.append(code,verify);send.disabled=true;msg($("login-message"),"A code has been sent to the destination you entered.","success")}catch(err){msg($("login-message"),err.message,"error")}});line.append(value,send)}card.append(line)}const removeProfile=node("button","Delete profile","secondary");removeProfile.addEventListener("click",async()=>{if(!window.confirm("Delete this identity profile and its verification history?"))return;try{await api("/v1/identity-profiles/"+p.id,{method:"DELETE"});await loadProfiles();msg($("login-message"),"Identity profile deleted.","success")}catch(err){msg($("login-message"),err.message,"error")}});card.append(removeProfile);host.append(card)}
 }
-$("profile-form").addEventListener("submit",async e=>{e.preventDefault();const email=$("profile-email").value.trim();const phone=$("profile-phone").value.trim();const identifiers=[{kind:"email",value:email}];if(phone)identifiers.push({kind:"phone",value:phone});$("create-profile").disabled=true;try{await api("/v1/identity-profiles",{method:"POST",body:JSON.stringify({identifiers})});$("profile-email").value="";$("profile-phone").value="";await loadProfiles();msg($("login-message"),"Profile created. Re-enter each identifier below to request its one-time verification code.","success")}catch(err){msg($("login-message"),err.message,"error")}finally{$("create-profile").disabled=false}});
+$("profile-form").addEventListener("submit",async e=>{e.preventDefault();const email=$("profile-email").value.trim();const phone=$("profile-phone").value.trim();const identifiers=[];if(email)identifiers.push({kind:"email",value:email});if(phone)identifiers.push({kind:"phone",value:phone});if(!identifiers.length){msg($("login-message"),"Enter an email address, a mobile number, or both.","error");return}$("create-profile").disabled=true;try{await api("/v1/identity-profiles",{method:"POST",body:JSON.stringify({identifiers,use_login_email:!!email&&!!$("login-email").value.trim()&&email.toLowerCase()===$("login-email").value.trim().toLowerCase()})});$("profile-email").value="";$("profile-phone").value="";await loadProfiles();msg($("login-message"),"Profile created. Your sign-in email is already verified if you add the same address to your profile. Verify any other email or mobile once; it also refreshes report access for four hours.","success")}catch(err){msg($("login-message"),err.message,"error")}finally{$("create-profile").disabled=false}});
 async function loadServices(){const d=await api("/v1/account-services");const host=$("services");host.replaceChildren();if(!d.services.length){host.append(node("p","No services added yet.","sub"));return}for(const s of d.services){const row=node("div",undefined,"row service-row");const info=node("div");info.append(node("strong",s.service_name),node("div",s.service_domain+" · "+(s.joined_before||"account date not supplied"),"small"));const remove=node("button","Remove","secondary");remove.addEventListener("click",async()=>{try{await api("/v1/account-services/"+s.service_id,{method:"DELETE"});await loadServices();await loadReports()}catch(err){msg($("login-message"),err.message,"error")}});row.append(info,remove);host.append(row)}}
 $("service-form").addEventListener("submit",async e=>{e.preventDefault();try{await api("/v1/account-services",{method:"POST",body:JSON.stringify({service_name:$("service-name").value,service_domain:$("service-domain").value,joined_before:$("joined-before").value||null})});$("service-name").value="";$("service-domain").value="";$("joined-before").value="";await loadServices();await loadReports()}catch(err){msg($("login-message"),err.message,"error")}});
 
@@ -124,7 +123,7 @@ async function loadFixList(){
  const host=$("fix-list");const progress=$("fix-list-progress");host.replaceChildren();
  let d;
  try{d=await api("/v1/fix-list");}
- catch(err){progress.textContent=err.status===428?"Fresh verification is required before viewing or updating your fix list.":err.message;host.append(node("p","Unlock your report details to view the checklist.","sub"));return}
+ catch(err){progress.textContent=err.status===428?"Report access has expired. Sign out and sign in again with your email code to renew access.":err.message;host.append(node("p","Unlock your report details to view the checklist.","sub"));return}
  progress.textContent=d.completed_count+" of "+d.count+" actions completed · "+d.open_count+" remaining · "+d.progress_percent+"% complete";
  if(!d.items.length){host.append(node("p","No current remediation actions. Add services and refresh your incident matches to check again.","sub"));return}
  for(const item of d.items){
@@ -143,8 +142,8 @@ async function loadFixList(){
 }
 async function loadReports(){
  const host=$("reports");host.replaceChildren();let d;
- try{d=await api("/v1/exposure-reports");$("reauth-panel").classList.add("hidden")}
- catch(err){if(err.status===428){$("reauth-panel").classList.remove("hidden");host.append(node("p","Report details are locked until you complete a fresh one-time code check.","sub"));return}throw err}
+ try{d=await api("/v1/exposure-reports");}
+ catch(err){if(err.status===428){$("report-access-status").textContent="Report access has expired. Sign out and sign in again with your email code to renew access for four hours.";host.append(node("p","Verify an email or mobile in your profile above to view your report details.","sub"));return}throw err}
  if(!d.reports.length){host.append(node("p","No public incident claims currently match your declared service domains.","sub"));return}
  for(const r of d.reports){
   const card=node("article",undefined,"row");card.append(node("h3",r.organisation+" · "+r.service));
@@ -169,7 +168,7 @@ async function runIncidentRecheck(){
 async function loadIncidentHistory(){
  const host=$("incident-history"),summary=$("incident-history-summary");host.replaceChildren();
  let d;try{d=await api("/v1/exposure-reports/history")}
- catch(err){summary.textContent=err.status===428?"Fresh verification is required before viewing re-check history.":err.message;host.append(node("p","Unlock report details to view history.","sub"));return}
+ catch(err){summary.textContent=err.status===428?"Report access has expired. Sign out and sign in again with your email code to renew access.":err.message;host.append(node("p","Unlock report details to view history.","sub"));return}
  if(!d.snapshots.length){summary.textContent="No re-checks saved yet. Choose Re-check now to create your first baseline snapshot.";host.append(node("p","Your first check establishes a baseline for future comparisons.","sub"));return}
  const latest=d.snapshots[0];
  summary.textContent=latest.report_count+" matched incident claim(s) in the latest snapshot · "+latest.new_count+" new · "+latest.changed_count+" changed · "+latest.not_currently_observed_count+" no longer observed in this check.";
@@ -189,8 +188,7 @@ async function loadIncidentHistory(){
   host.append(card);
  }
 }
-$("reauth-send").addEventListener("click",async()=>{try{const [profile_id,identifier_id]= $("reauth-identifier").value.split("|");const result=await api("/v1/exposure-reports/reauth-challenges",{method:"POST",body:JSON.stringify({profile_id,identifier_id,identifier_value:$("reauth-value").value.trim()})});window.reauthChallengeId=result.challenge_id;$("reauth-code-panel").classList.remove("hidden");if(result.development_code)$("reauth-code").value=result.development_code;msg($("reauth-message"),result.development_code?"Development code: "+result.development_code:"A fresh code has been sent.","success")}catch(err){msg($("reauth-message"),err.message,"error")}});
-$("reauth-verify").addEventListener("click",async()=>{try{await api("/v1/exposure-reports/reauth-challenges/"+window.reauthChallengeId+"/verify",{method:"POST",body:JSON.stringify({code:$("reauth-code").value.replace(/\D/g,"")})});$("reauth-panel").classList.add("hidden");$("reauth-code-panel").classList.add("hidden");msg($("reauth-message"),"Report access refreshed for five minutes.","success");await loadReports();await loadIncidentHistory()}catch(err){msg($("reauth-message"),err.message,"error")}});
+
 $("recheck-incidents").addEventListener("click",runIncidentRecheck);
 $("refresh-reports").addEventListener("click",()=>loadReports().then(loadFixList).then(loadIncidentHistory).catch(err=>msg($("login-message"),err.message,"error")));
 $("refresh-fix-list").addEventListener("click",()=>loadFixList().catch(err=>msg($("login-message"),err.message,"error")));

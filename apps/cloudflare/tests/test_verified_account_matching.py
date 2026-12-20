@@ -1,5 +1,6 @@
 from pathlib import Path
 import pytest
+from datetime import datetime, timedelta, timezone
 
 from test_auth import login
 
@@ -37,6 +38,8 @@ def _profile(worker, email=EMAIL, phone=PHONE):
     return response.json()
 
 def _verify(worker, profile, identifier, value):
+    if identifier.get("ownership_status") == "verified":
+        return
     challenge = worker.client.post(
         f"/v1/identity-profiles/{profile['id']}/identifiers/{identifier['id']}/verification-challenges",
         json={"identifier_value": value})
@@ -132,17 +135,17 @@ def test_versioned_email_hmac_key_is_used_and_recorded(worker):
 
 
 def test_ownership_challenge_rate_limit_is_shared_across_duplicate_profiles(worker):
-    first = _profile(worker, phone=None)
+    first = _profile(worker)
     for _ in range(3):
         response = worker.client.post(
-            f"/v1/identity-profiles/{first['id']}/identifiers/{first['identifiers'][0]['id']}/verification-challenges",
-            json={"identifier_value": EMAIL},
+            f"/v1/identity-profiles/{first['id']}/identifiers/{first['identifiers'][1]['id']}/verification-challenges",
+            json={"identifier_value": PHONE},
         )
         assert response.status_code == 200
-    second = _profile(worker, phone=None)
+    second = _profile(worker)
     limited = worker.client.post(
-        f"/v1/identity-profiles/{second['id']}/identifiers/{second['identifiers'][0]['id']}/verification-challenges",
-        json={"identifier_value": EMAIL},
+        f"/v1/identity-profiles/{second['id']}/identifiers/{second['identifiers'][1]['id']}/verification-challenges",
+        json={"identifier_value": PHONE},
     )
     assert limited.status_code == 429
 
@@ -270,37 +273,61 @@ def test_customer_can_delete_all_declared_services(worker):
     assert deleted.status_code == 200
     assert worker.client.get("/v1/account-services").json()["services"] == []
 
-def test_exposure_report_details_require_fresh_step_up_code(worker):
+def test_sign_in_email_is_already_verified_when_added_to_identity_profile(worker):
+    login(worker, EMAIL)
+    response = worker.client.post("/v1/identity-profiles", json={
+        "identifiers": [{"kind": "email", "value": EMAIL}],
+        "use_login_email": True,
+    })
+    assert response.status_code == 200, response.text
+    identifier = response.json()["identifiers"][0]
+    assert identifier["ownership_status"] == "verified"
+    row = worker.db.conn.execute(
+        "SELECT ownership_status, verification_method FROM identity_identifiers WHERE id=?",
+        (identifier["id"],),
+    ).fetchone()
+    assert row["ownership_status"] == "verified"
+    assert row["verification_method"] == "login_email_otp"
+
+
+def test_phone_ownership_verification_refreshes_four_hour_report_access(worker):
+    profile = _profile(worker)
+    phone = profile["identifiers"][1]
+    assert phone["ownership_status"] == "unverified"
+    _verify(worker, profile, phone, PHONE)
+    assert worker.client.get("/v1/auth/session").json()["report_access_authorised"] is True
+    assert worker.client.get("/v1/exposure-reports").status_code == 200
+
+
+def test_identifier_verification_authorises_reports_for_four_hours(worker):
+    profile = _profile(worker, phone=None)
+    identifier = profile["identifiers"][0]
+    _verify(worker, profile, identifier, EMAIL)
+
+    session = worker.client.get("/v1/auth/session")
+    assert session.status_code == 200
+    assert session.json()["report_access_authorised"] is True
+    expires_at = session.json()["report_access_expires_at"]
+    from datetime import datetime, timedelta, timezone
+    expiry = datetime.fromisoformat(expires_at)
+    assert timedelta(hours=3, minutes=59) < expiry - datetime.now(timezone.utc) <= timedelta(hours=4, minutes=1)
+    assert worker.client.get("/v1/exposure-reports").status_code == 200
+    assert worker.client.get("/v1/fix-list").status_code == 200
+    assert worker.client.get("/v1/exposure-reports/history").status_code == 200
+
+
+def test_report_access_expires_after_four_hours_and_requires_new_verification(worker):
     profile = _profile(worker, phone=None)
     _verify(worker, profile, profile["identifiers"][0], EMAIL)
-    session = worker.client.get("/v1/auth/session").json()
     session_id = worker.db.conn.execute(
-        "SELECT id FROM sessions WHERE account_id=? ORDER BY created_at DESC LIMIT 1",
-        (session["account_id"],),
+        "SELECT id FROM sessions ORDER BY created_at DESC LIMIT 1"
     ).fetchone()["id"]
-    worker.db.conn.execute(
-        "UPDATE sessions SET reauthenticated_at=? WHERE id=?",
-        ("2000-01-01T00:00:00+00:00", session_id),
-    )
+    expired = (datetime.now(timezone.utc) - timedelta(hours=4, seconds=1)).isoformat()
+    worker.db.conn.execute("UPDATE sessions SET reauthenticated_at=? WHERE id=?", (expired, session_id))
     locked = worker.client.get("/v1/exposure-reports")
     assert locked.status_code == 428
-
-    identifier = profile["identifiers"][0]
-    challenge = worker.client.post("/v1/exposure-reports/reauth-challenges", json={
-        "profile_id": profile["id"],
-        "identifier_id": identifier["id"],
-        "identifier_value": EMAIL,
-    })
-    assert challenge.status_code == 200, challenge.text
-    code = challenge.json()["development_code"]
-    verified = worker.client.post(
-        f"/v1/exposure-reports/reauth-challenges/{challenge.json()['challenge_id']}/verify",
-        json={"code": code},
-    )
-    assert verified.status_code == 200, verified.text
-    unlocked = worker.client.get("/v1/exposure-reports")
-    assert unlocked.status_code == 200, unlocked.text
-
+    status = worker.client.get("/v1/auth/session").json()
+    assert status["report_access_authorised"] is False
 
 def test_report_step_up_rejects_mismatched_identifier(worker):
     profile = _profile(worker, phone=None)
