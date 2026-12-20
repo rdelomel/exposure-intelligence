@@ -56,3 +56,18 @@ def test_footer_and_legal_links_remain_available():
             assert f'href="{href}"' in page
         assert "Aussie Breach Watch" in page
         assert "© 2026 Aussie Breach Watch" in page
+
+
+def test_admin_source_governance_exposes_publisher_independence_review():
+    assert "function independenceMarkup(s)" in ADMIN
+    assert "data-independence" in ADMIN
+    assert "/v1/admin/sources/" in ADMIN
+    assert "independence_group:group" in ADMIN
+    assert "independence_reviewed_at" in ADMIN
+    assert "This changes corroboration grouping only" in ADMIN
+
+
+def test_admin_source_intelligence_returns_independence_review_metadata():
+    source = (PUBLIC.parent / "src" / "main.py").read_text(encoding="utf-8")
+    assert source.count("independence_group,") >= 2
+    assert source.count("independence_reviewed_at,independence_reviewed_by") >= 2
