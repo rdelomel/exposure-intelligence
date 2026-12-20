@@ -23,6 +23,17 @@ def past(minutes):
     return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
 
 
+def test_login_email_code_authorises_report_access_for_four_hours(worker):
+    login(worker)
+    response = worker.client.get("/v1/auth/session")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["report_access_authorised"] is True
+    expiry = datetime.fromisoformat(body["report_access_expires_at"])
+    remaining = expiry - datetime.now(timezone.utc)
+    assert timedelta(hours=3, minutes=59) < remaining <= timedelta(hours=4, minutes=1)
+
+
 def test_login_creates_account_and_secure_cookie(worker):
     r = login(worker)
     cookie = r.headers["set-cookie"].lower()
