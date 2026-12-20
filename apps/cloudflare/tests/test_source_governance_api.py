@@ -330,3 +330,41 @@ def test_telegram_admin_form_is_minimal_ai_assessment_intake():
     assert 'id="tg-terms-reviewed"' not in content
     assert 'terms_url:v("terms-url")' in content
     assert 'Register for AI assessment' in content
+
+
+def test_publisher_independence_review_can_be_revoked(worker):
+    import asyncio
+    from source_governance_api import SourceIndependenceReview, review_source_independence
+
+    auth = headers(worker)
+    candidate_id = seed_candidate(worker)
+    approved = worker.client.post(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/assess",
+        json=assessment(), headers=auth,
+    )
+    assert approved.status_code == 200, approved.text
+    source_id = approved.json()["source_id"]
+
+    first = asyncio.run(review_source_independence(
+        source_id,
+        SourceIndependenceReview(independence_group="publisher-network-a", reviewed=True),
+        reviewer_id="account:test-admin",
+    ))
+    assert first["reviewed"] is True
+    assert worker.db.scalar(
+        "SELECT independence_reviewed_at FROM source_registry WHERE source_id=?", source_id
+    )
+
+    revoked = asyncio.run(review_source_independence(
+        source_id,
+        SourceIndependenceReview(independence_group="publisher-network-a", reviewed=False),
+        reviewer_id="account:test-admin",
+    ))
+    assert revoked["reviewed"] is False
+    row = worker.db.conn.execute(
+        "SELECT independence_group,independence_reviewed_at,independence_reviewed_by "
+        "FROM source_registry WHERE source_id=?", (source_id,)
+    ).fetchone()
+    assert row["independence_group"] == "publisher-network-a"
+    assert row["independence_reviewed_at"] is None
+    assert row["independence_reviewed_by"] is None
