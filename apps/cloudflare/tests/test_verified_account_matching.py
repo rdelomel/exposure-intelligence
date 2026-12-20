@@ -827,3 +827,25 @@ def test_snapshots_store_no_service_or_organisation_names_and_resolve_at_read_ti
 def test_snapshot_minimisation_migration_clears_legacy_rows(worker):
     sql = (Path(__file__).resolve().parents[1] / "migrations" / "0045_snapshot_minimisation.sql").read_text()
     assert "DELETE FROM customer_incident_snapshots" in sql
+
+def test_report_endpoints_keep_four_hour_access_after_five_minutes(worker):
+    """The session status and every report endpoint share the four-hour policy."""
+    profile = _profile(worker, phone=None)
+    _verify(worker, profile, profile["identifiers"][0], EMAIL)
+    session = worker.client.get("/v1/auth/session").json()
+    session_id = worker.db.conn.execute(
+        "SELECT id FROM sessions WHERE account_id=? ORDER BY created_at DESC LIMIT 1",
+        (session["account_id"],),
+    ).fetchone()["id"]
+    six_minutes_ago = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
+    worker.db.conn.execute(
+        "UPDATE sessions SET reauthenticated_at=? WHERE id=?",
+        (six_minutes_ago, session_id),
+    )
+
+    status = worker.client.get("/v1/auth/session")
+    assert status.status_code == 200
+    assert status.json()["report_access_authorised"] is True
+    assert worker.client.get("/v1/exposure-reports").status_code == 200
+    assert worker.client.get("/v1/exposure-reports/history").status_code == 200
+    assert worker.client.get("/v1/fix-list").status_code == 200
