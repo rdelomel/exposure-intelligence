@@ -38,6 +38,8 @@ def _profile(worker, email=EMAIL, phone=PHONE):
     return response.json()
 
 def _verify(worker, profile, identifier, value):
+    if identifier.get("ownership_status") == "verified":
+        return
     challenge = worker.client.post(
         f"/v1/identity-profiles/{profile['id']}/identifiers/{identifier['id']}/verification-challenges",
         json={"identifier_value": value})
@@ -136,14 +138,14 @@ def test_ownership_challenge_rate_limit_is_shared_across_duplicate_profiles(work
     first = _profile(worker, phone=None)
     for _ in range(3):
         response = worker.client.post(
-            f"/v1/identity-profiles/{first['id']}/identifiers/{first['identifiers'][0]['id']}/verification-challenges",
-            json={"identifier_value": EMAIL},
+            f"/v1/identity-profiles/{first['id']}/identifiers/{first['identifiers'][1]['id']}/verification-challenges",
+            json={"identifier_value": PHONE},
         )
         assert response.status_code == 200
-    second = _profile(worker, phone=None)
+    second = _profile(worker)
     limited = worker.client.post(
-        f"/v1/identity-profiles/{second['id']}/identifiers/{second['identifiers'][0]['id']}/verification-challenges",
-        json={"identifier_value": EMAIL},
+        f"/v1/identity-profiles/{second['id']}/identifiers/{second['identifiers'][1]['id']}/verification-challenges",
+        json={"identifier_value": PHONE},
     )
     assert limited.status_code == 429
 
@@ -270,6 +272,27 @@ def test_customer_can_delete_all_declared_services(worker):
     deleted = worker.client.delete("/v1/account-services")
     assert deleted.status_code == 200
     assert worker.client.get("/v1/account-services").json()["services"] == []
+
+def test_sign_in_email_is_already_verified_when_added_to_identity_profile(worker):
+    profile = _profile(worker, phone=None)
+    identifier = profile["identifiers"][0]
+    assert identifier["ownership_status"] == "verified"
+    row = worker.db.conn.execute(
+        "SELECT ownership_status, verification_method FROM identity_identifiers WHERE id=?",
+        (identifier["id"],),
+    ).fetchone()
+    assert row["ownership_status"] == "verified"
+    assert row["verification_method"] == "login_email_otp"
+
+
+def test_phone_ownership_verification_refreshes_four_hour_report_access(worker):
+    profile = _profile(worker)
+    phone = profile["identifiers"][1]
+    assert phone["ownership_status"] == "unverified"
+    _verify(worker, profile, phone, PHONE)
+    assert worker.client.get("/v1/auth/session").json()["report_access_authorised"] is True
+    assert worker.client.get("/v1/exposure-reports").status_code == 200
+
 
 def test_identifier_verification_authorises_reports_for_four_hours(worker):
     profile = _profile(worker, phone=None)
