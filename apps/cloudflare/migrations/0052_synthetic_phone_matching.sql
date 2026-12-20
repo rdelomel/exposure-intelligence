@@ -5,7 +5,7 @@ UPDATE source_registry
 SET supported_identifier_kinds_json = json_insert(
         supported_identifier_kinds_json, '$[#]', 'phone'
     ),
-    updated_at = '2026-12-20T00:00:00+00:00'
+    updated_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
 WHERE source_id = 'synthetic-fixtures'
   AND json_valid(supported_identifier_kinds_json)
   AND json_type(supported_identifier_kinds_json) = 'array'
