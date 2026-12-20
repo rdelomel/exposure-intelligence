@@ -516,6 +516,9 @@ def test_other_account_cannot_query_another_accounts_index_match(worker):
     assert ok.status_code == 200
     _insert_synthetic_identity_index_entry(worker, EMAIL)
 
+    # Exercise the production ownership gate, not the development-only synthetic bypass.
+    worker.env.ENVIRONMENT = "production"
+    worker.env.ENABLE_UNVERIFIED_SYNTHETIC_INVESTIGATIONS = "false"
     worker.client.cookies.clear()
     ensure_logged_in(worker, BOB_EMAIL)
     response = worker.client.post("/v1/investigations", json={
