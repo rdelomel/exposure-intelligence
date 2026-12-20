@@ -77,7 +77,9 @@ def _pair_assessment(left: dict, right: dict) -> dict:
 def reconcile_claims(claims: list[dict], threshold: int = MATCH_THRESHOLD) -> dict:
     """Group likely related observations while preserving all source claims.
 
-    Independent corroboration is counted by distinct source_id, never by URL count.
+    Independent corroboration uses a reviewed independence_group when supplied;
+    otherwise it conservatively falls back to source_id. Same-publisher syndication
+    therefore remains one corroborating publisher after an administrator reviews it.
     Same-source repeats remain observations but cannot corroborate themselves.
     """
     if not isinstance(claims, list) or len(claims) > 1000:
@@ -120,6 +122,9 @@ def reconcile_claims(claims: list[dict], threshold: int = MATCH_THRESHOLD) -> di
         members = [claims[i] for i in indexes]
         ids = sorted(str(item["claim_id"]) for item in members)
         sources = sorted({str(item["source_id"]) for item in members})
+        publisher_groups = sorted({
+            str(item.get("independence_group") or item["source_id"]) for item in members
+        })
         relevant_pairs = [pair for pair in pair_evidence
                           if pair["left_claim_id"] in ids and pair["right_claim_id"] in ids
                           and pair["score"] >= threshold and pair["matched"]]
@@ -136,9 +141,11 @@ def reconcile_claims(claims: list[dict], threshold: int = MATCH_THRESHOLD) -> di
             "cluster_id": cluster_id,
             "observation_ids": ids,
             "observation_count": len(members),
-            "independent_source_count": len(sources),
+            "independent_source_count": len(publisher_groups),
+            "independent_publisher_count": len(publisher_groups),
+            "independence_groups": publisher_groups,
             "source_ids": sources,
-            "corroborated": len(sources) >= 2,
+            "corroborated": len(publisher_groups) >= 2,
             "pair_match_count": len(relevant_pairs),
             "match_reasons": sorted({reason for pair in relevant_pairs for reason in pair["reasons"]}),
             "conflicts": [{"field": field, "values": sorted(values)}
