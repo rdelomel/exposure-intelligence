@@ -274,8 +274,13 @@ def test_customer_can_delete_all_declared_services(worker):
     assert worker.client.get("/v1/account-services").json()["services"] == []
 
 def test_sign_in_email_is_already_verified_when_added_to_identity_profile(worker):
-    profile = _profile(worker, phone=None)
-    identifier = profile["identifiers"][0]
+    login(worker, EMAIL)
+    response = worker.client.post("/v1/identity-profiles", json={
+        "identifiers": [{"kind": "email", "value": EMAIL}],
+        "use_login_email": True,
+    })
+    assert response.status_code == 200, response.text
+    identifier = response.json()["identifiers"][0]
     assert identifier["ownership_status"] == "verified"
     row = worker.db.conn.execute(
         "SELECT ownership_status, verification_method FROM identity_identifiers WHERE id=?",
