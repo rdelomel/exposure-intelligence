@@ -175,3 +175,126 @@ def test_poller_does_not_run_disabled_or_unapproved_source(worker, monkeypatch):
     result = __import__("asyncio").run(poller.run_due_public_breach_report_polls())
     assert result["polls_started"] == 0
     assert calls == []
+
+
+
+def test_poller_deduplicates_the_same_feed_observation_across_runs(worker, monkeypatch):
+    import asyncio
+    import public_breach_report_poller as poller
+
+    seed_pollable_source(worker)
+    worker.env.EI_PUBLIC_BREACH_REPORT_POLLING_ENABLED = "true"
+
+    class Headers(dict):
+        def get(self, name, default=None):
+            return super().get(name.lower(), default)
+
+    class FakeResponse:
+        status = 200
+        headers = Headers({
+            "content-type": "application/rss+xml",
+            "content-length": str(len(rss_feed())),
+            "etag": '"feed-v1"',
+        })
+
+        async def bytes(self):
+            return rss_feed()
+
+    calls = []
+
+    async def fake_fetch(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeResponse()
+
+    monkeypatch.setattr(poller, "fetch", fake_fetch)
+    first = asyncio.run(poller.run_due_public_breach_report_polls())
+    observation_id = worker.db.scalar("SELECT observation_id FROM public_breach_report_observations")
+    worker.env.EI_PUBLIC_BREACH_REPORT_TOKEN = "public-breach-report-test-token-" + ("x" * 40)
+    reviewed = worker.client.post(
+        f"/internal/v1/public-breach-reports/{observation_id}/review",
+        json={
+            "decision": "accepted",
+            "reviewer_id": "synthetic-reviewer",
+            "reviewer_note": "Synthetic fixture reviewed against its original reference.",
+        },
+        headers={"Authorization": f"Bearer {worker.env.EI_PUBLIC_BREACH_REPORT_TOKEN}"},
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    worker.db.conn.execute(
+        "UPDATE public_breach_report_poll_state SET next_poll_at=? WHERE source_id=?",
+        ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
+         "pollable-report-source"),
+    )
+    second = asyncio.run(poller.run_due_public_breach_report_polls())
+
+    assert first["reports_inserted"] == 1
+    assert second["reports_inserted"] == 0
+    assert worker.db.scalar("SELECT COUNT(*) FROM public_breach_report_observations") == 1
+    assert worker.db.scalar("SELECT COUNT(*) FROM incident_investigations") == 1
+    assert worker.db.scalar("SELECT COUNT(*) FROM exposure_claims") == 0
+    assert len(calls) == 2
+
+
+def test_poller_uses_conditional_request_and_accepts_not_modified(worker, monkeypatch):
+    import asyncio
+    import public_breach_report_poller as poller
+
+    seed_pollable_source(worker)
+    worker.env.EI_PUBLIC_BREACH_REPORT_POLLING_ENABLED = "true"
+    worker.db.conn.execute(
+        "UPDATE public_breach_report_poll_state SET etag=? WHERE source_id=?",
+        ('"known-feed-v1"', "pollable-report-source"),
+    )
+
+    class FakeResponse:
+        status = 304
+        headers = {}
+
+        async def bytes(self):
+            raise AssertionError("304 responses must not read a body")
+
+    calls = []
+
+    async def fake_fetch(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeResponse()
+
+    monkeypatch.setattr(poller, "fetch", fake_fetch)
+    result = asyncio.run(poller.run_due_public_breach_report_polls())
+
+    assert result["reports_inserted"] == 0
+    assert calls[0][1]["headers"]["If-None-Match"] == '"known-feed-v1"'
+    assert worker.db.scalar(
+        "SELECT last_status FROM public_breach_report_poll_state WHERE source_id=?",
+        "pollable-report-source",
+    ) == "not_modified"
+    assert worker.db.scalar("SELECT COUNT(*) FROM public_breach_report_observations") == 0
+
+
+def test_poller_blocks_source_after_permission_review_expires(worker, monkeypatch):
+    import asyncio
+    import public_breach_report_poller as poller
+
+    seed_pollable_source(worker)
+    worker.env.EI_PUBLIC_BREACH_REPORT_POLLING_ENABLED = "true"
+    worker.db.conn.execute(
+        "UPDATE source_registry SET review_due_at=? WHERE source_id=?",
+        ((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+         "pollable-report-source"),
+    )
+    calls = []
+
+    async def fake_fetch(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("expired source permission must block network access")
+
+    monkeypatch.setattr(poller, "fetch", fake_fetch)
+    result = asyncio.run(poller.run_due_public_breach_report_polls())
+
+    assert result["polls_started"] == 1
+    assert calls == []
+    assert worker.db.scalar(
+        "SELECT last_status FROM public_breach_report_poll_state WHERE source_id=?",
+        "pollable-report-source",
+    ) == "source_not_approved"
+    assert worker.db.scalar("SELECT COUNT(*) FROM public_breach_report_observations") == 0

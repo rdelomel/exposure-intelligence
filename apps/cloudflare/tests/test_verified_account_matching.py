@@ -451,6 +451,17 @@ def test_corroboration_requires_reviewed_independent_publisher_groups(worker):
     assert same_group["status"] == "multiple_sources"
     assert same_group["distinct_group_count"] == 1
 
+    # Reviewing a shared publisher group still cannot make its syndication independent.
+    worker.db.conn.execute(
+        """UPDATE source_registry
+           SET independence_reviewed_at='2026-12-17T00:00:00+00:00',
+               independence_reviewed_by='account:reviewer'
+           WHERE source_id IN ('publisher-one','publisher-two')""")
+    reviewed_same_group = worker.client.get("/v1/exposure-reports").json()["reports"][0]["corroboration"]
+    assert reviewed_same_group["status"] == "multiple_sources"
+    assert reviewed_same_group["distinct_group_count"] == 1
+    assert reviewed_same_group["all_contributors_reviewed"] is True
+
     # Two distinct groups only become independent publishers after both are reviewed.
     worker.db.conn.execute(
         """UPDATE source_registry
