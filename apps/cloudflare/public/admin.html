@@ -123,8 +123,10 @@ function governanceStatus(s){
  return {label:s.enabled?'Enabled · review current':esc(s.permission_status)+' · collection off',tone:s.enabled?'good':'warn'};
 }
 function pollStatusMarkup(s){
- const state=!s.enabled?'Collection off':s.last_status==='failed'?'Last poll failed':s.last_status==='source_not_approved'?'Approval gate blocked':s.last_success_at?'Last poll succeeded':s.next_poll_at?'Awaiting first poll':'Not scheduled';
- const tone=!s.enabled?'warn':s.last_status==='failed'||s.last_status==='source_not_approved'?'warn':s.last_success_at?'good':'';
+ const due=Date.parse(s.review_due_at||'');
+ const reviewBlocked=!Number.isFinite(due)||due<=Date.now();
+ const state=reviewBlocked?'Review required · polling blocked':!s.enabled?'Collection off':s.last_status==='failed'?'Last poll failed':s.last_status==='source_not_approved'?'Approval gate blocked':s.last_success_at?'Last poll succeeded':s.next_poll_at?'Awaiting first poll':'Not scheduled';
+ const tone=reviewBlocked||!s.enabled||s.last_status==='failed'||s.last_status==='source_not_approved'?'warn':s.last_success_at?'good':'';
  return '<section style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><div class="row"><h3>Collection operations</h3><span class="pill '+tone+'">'+esc(state)+'</span></div><div class="meta">'+(s.poll_interval_minutes?'Poll interval: '+esc(s.poll_interval_minutes)+' minutes · ':'')+'Next due: '+date(s.next_poll_at)+'</div><div class="meta">Last attempt: '+date(s.last_attempt_at)+' · Last successful poll: '+date(s.last_success_at)+'</div><div class="meta">Consecutive failures: '+esc(s.consecutive_failures??0)+' · Last outcome: '+esc(s.last_status||'Not recorded')+'</div><p class="meta">Operational telemetry only. A successful feed poll does not validate the incident claims or establish individual exposure.</p></section>';
 }
 function independenceMarkup(s){
