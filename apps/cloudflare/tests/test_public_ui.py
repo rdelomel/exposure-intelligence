@@ -71,3 +71,12 @@ def test_admin_source_intelligence_returns_independence_review_metadata():
     source = (PUBLIC.parent / "src" / "main.py").read_text(encoding="utf-8")
     assert source.count("independence_group,") >= 2
     assert source.count("independence_reviewed_at,independence_reviewed_by") >= 2
+
+
+def test_admin_source_cards_show_poll_health_and_review_gate_status():
+    assert "function pollStatusMarkup(s)" in ADMIN
+    assert "function governanceStatus(s)" in ADMIN
+    assert "Last successful poll" in ADMIN
+    assert "Consecutive failures" in ADMIN
+    assert "Review required · polling blocked" in ADMIN
+    assert "Enabled · review current" in ADMIN
