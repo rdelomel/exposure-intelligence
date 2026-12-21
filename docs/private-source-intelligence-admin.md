@@ -26,6 +26,7 @@ The Worker checks `EI_ADMIN_ACCOUNT_IDS` on every privileged API request against
 - Record access, collection, processing, retention and display permissions; terms, privacy, provenance, retention, security and jurisdiction reviews; reviewer rationale and a review due date.
 - Approve, reject or defer. Approval is limited to `public_breach_reporting`, leaves collection disabled, and cannot authorise identifier matching.
 - Activate an approved channel as a separate action with an activation rationale.
+- Inspect public feed operations per approved channel, including poll interval, next due time, last attempt, last successful poll, last outcome and consecutive failures. This is telemetry only and does not validate incident claims or establish individual exposure.
 - Review collected public breach-report metadata as accepted, rejected or duplicate.
 
 ## Collection boundaries
