@@ -456,26 +456,22 @@ async def review_source_independence(source_id: str, payload: SourceIndependence
     new_group = payload.independence_group
     changed = old_group != new_group
     now = _now()
-    if changed:
+    was_reviewed = bool(source["independence_reviewed_at"] and source["independence_reviewed_by"])
+    review_state_changed = was_reviewed != payload.reviewed
+    if changed or payload.reviewed or review_state_changed:
         await db.prepare(
             """UPDATE source_registry
                SET independence_group=?, independence_reviewed_at=?, independence_reviewed_by=?, updated_at=?
                WHERE source_id=?"""
         ).bind(new_group, now if payload.reviewed else None,
                reviewer_id if payload.reviewed else None, now, source_id).run()
-    elif payload.reviewed:
-        await db.prepare(
-            """UPDATE source_registry
-               SET independence_group=?, independence_reviewed_at=?, independence_reviewed_by=?, updated_at=?
-               WHERE source_id=?"""
-        ).bind(new_group, now, reviewer_id, now, source_id).run()
     else:
         return {
             "source_id": source_id, "independence_group": old_group,
-            "reviewed": bool(source["independence_reviewed_at"] and source["independence_reviewed_by"]),
+            "reviewed": was_reviewed,
             "changed": False, "enabled": bool(source["enabled"]),
         }
-    if changed or payload.reviewed:
+    if changed or payload.reviewed or review_state_changed:
         detail = json.dumps({
             "old_group": old_group, "new_group": new_group,
             "reviewed": payload.reviewed, "reviewed_at": now if payload.reviewed else None,

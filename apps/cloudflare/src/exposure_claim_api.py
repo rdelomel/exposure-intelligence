@@ -189,9 +189,14 @@ async def reconcile_exposure_claims(
     rows = (await worker_env.DB.prepare(
         """SELECT c.claim_id, c.source_id, c.source_family, c.organisation,
                   c.claimed_incident_date, c.claimed_actor, c.data_categories_json,
-                  c.claim_status, c.summary, c.published_at
+                  c.claim_status, c.summary, c.published_at,
+                  CASE WHEN s.independence_reviewed_at IS NOT NULL
+                             AND s.independence_reviewed_by IS NOT NULL
+                       THEN COALESCE(s.independence_group, c.source_id)
+                       ELSE c.source_id END AS independence_group
            FROM exposure_claims c
            INNER JOIN exposure_claim_domains d ON d.claim_id = c.claim_id
+           LEFT JOIN source_registry s ON s.source_id = c.source_id
            WHERE d.domain = ?
            ORDER BY c.last_observed_at DESC LIMIT ?"""
     ).bind(domain, limit).all()).results
@@ -200,6 +205,7 @@ async def reconcile_exposure_claims(
         observations.append({
             "claim_id": row["claim_id"],
             "source_id": row["source_id"],
+            "independence_group": row["independence_group"],
             "source_family": row["source_family"],
             "organisation": row["organisation"],
             "domains": [domain],
