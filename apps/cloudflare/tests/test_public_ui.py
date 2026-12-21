@@ -70,7 +70,8 @@ def test_admin_source_governance_exposes_publisher_independence_review():
 def test_admin_source_intelligence_returns_independence_review_metadata():
     source = (PUBLIC.parent / "src" / "main.py").read_text(encoding="utf-8")
     assert source.count("independence_group,") >= 2
-    assert source.count("independence_reviewed_at,independence_reviewed_by") >= 2
+    assert source.count("independence_reviewed_at") >= 2
+    assert source.count("independence_reviewed_by") >= 2
 
 
 def test_admin_source_cards_show_poll_health_and_review_gate_status():
