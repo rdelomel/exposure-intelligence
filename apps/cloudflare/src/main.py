@@ -1063,9 +1063,9 @@ async def admin_source_intelligence(session=Depends(require_admin)):
                     relevance_score DESC,created_at DESC LIMIT 100"""
     ).all()).results
     sources = (await db.prepare(
-        """SELECT source_id,display_name,channel_name,operator_name,source_url,permission_status,
-                  enabled,permitted_purposes_json,permission_basis,terms_url,retention_policy,
-                  attribution_template,last_reviewed_at,review_due_at,independence_group,independence_reviewed_at,independence_reviewed_by,created_at,
+        """SELECT s.source_id,s.display_name,s.channel_name,s.operator_name,s.source_url,s.permission_status,
+                  s.enabled,s.permitted_purposes_json,s.permission_basis,s.terms_url,s.retention_policy,
+                  s.attribution_template,s.last_reviewed_at,s.review_due_at,s.independence_group,s.independence_reviewed_at,s.independence_reviewed_by,s.created_at,
                   p.poll_interval_minutes,p.next_poll_at,p.last_attempt_at,p.last_success_at,
                   p.consecutive_failures,p.last_status
            FROM source_registry s
