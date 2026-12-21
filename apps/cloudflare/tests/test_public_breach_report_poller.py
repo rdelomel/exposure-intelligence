@@ -208,6 +208,18 @@ def test_poller_deduplicates_the_same_feed_observation_across_runs(worker, monke
 
     monkeypatch.setattr(poller, "fetch", fake_fetch)
     first = asyncio.run(poller.run_due_public_breach_report_polls())
+    observation_id = worker.db.scalar("SELECT observation_id FROM public_breach_report_observations")
+    worker.env.EI_PUBLIC_BREACH_REPORT_TOKEN = "public-breach-report-test-token-" + ("x" * 40)
+    reviewed = worker.client.post(
+        f"/internal/v1/public-breach-reports/{observation_id}/review",
+        json={
+            "decision": "accepted",
+            "reviewer_id": "synthetic-reviewer",
+            "reviewer_note": "Synthetic fixture reviewed against its original reference.",
+        },
+        headers={"Authorization": f"Bearer {worker.env.EI_PUBLIC_BREACH_REPORT_TOKEN}"},
+    )
+    assert reviewed.status_code == 200, reviewed.text
     worker.db.conn.execute(
         "UPDATE public_breach_report_poll_state SET next_poll_at=? WHERE source_id=?",
         ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
