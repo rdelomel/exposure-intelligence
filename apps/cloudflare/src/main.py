@@ -1065,9 +1065,13 @@ async def admin_source_intelligence(session=Depends(require_admin)):
     sources = (await db.prepare(
         """SELECT source_id,display_name,channel_name,operator_name,source_url,permission_status,
                   enabled,permitted_purposes_json,permission_basis,terms_url,retention_policy,
-                  attribution_template,last_reviewed_at,review_due_at,independence_group,independence_reviewed_at,independence_reviewed_by,created_at
-           FROM source_registry WHERE source_type='public'
-           ORDER BY enabled DESC,display_name LIMIT 100"""
+                  attribution_template,last_reviewed_at,review_due_at,independence_group,independence_reviewed_at,independence_reviewed_by,created_at,
+                  p.poll_interval_minutes,p.next_poll_at,p.last_attempt_at,p.last_success_at,
+                  p.consecutive_failures,p.last_status
+           FROM source_registry s
+           LEFT JOIN public_breach_report_poll_state p ON p.source_id=s.source_id
+           WHERE s.source_type='public'
+           ORDER BY s.enabled DESC,s.display_name LIMIT 100"""
     ).all()).results
     research_sources = (await db.prepare(
         """SELECT source_id,display_name,channel_name,operator_name,source_type,source_url,
