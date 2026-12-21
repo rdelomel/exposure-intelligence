@@ -254,7 +254,7 @@ def test_poller_uses_conditional_request_and_accepts_not_modified(worker, monkey
     assert calls[0][1]["headers"]["If-None-Match"] == '"known-feed-v1"'
     assert worker.db.scalar(
         "SELECT last_status FROM public_breach_report_poll_state WHERE source_id=?",
-        ("pollable-report-source",),
+        "pollable-report-source",
     ) == "not_modified"
     assert worker.db.scalar("SELECT COUNT(*) FROM public_breach_report_observations") == 0
 
@@ -283,6 +283,6 @@ def test_poller_blocks_source_after_permission_review_expires(worker, monkeypatc
     assert calls == []
     assert worker.db.scalar(
         "SELECT last_status FROM public_breach_report_poll_state WHERE source_id=?",
-        ("pollable-report-source",),
+        "pollable-report-source",
     ) == "source_not_approved"
     assert worker.db.scalar("SELECT COUNT(*) FROM public_breach_report_observations") == 0
