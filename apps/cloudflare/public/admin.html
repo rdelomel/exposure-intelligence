@@ -74,6 +74,12 @@ a{color:var(--accent)}.empty{padding:26px;text-align:center;color:var(--muted)}.
 <div class="row"><h2>Assess source / channel</h2><button id="close-assessment">Close</button></div>
 <form id="assessment-form">
 <input type="hidden" id="candidate-id">
+<div class="banner" style="margin:12px 0">
+  <div class="row"><strong>AI evidence assessment</strong><button type="button" id="generate-channel-ai">Generate AI assessment</button></div>
+  <p class="meta">Researches public evidence and drafts the fields below. AI recommendations are not permission, legal advice or a human decision. Review every citation. Human review checkboxes remain unticked.</p>
+  <div id="channel-ai-status" class="meta">No AI assessment generated for this candidate.</div>
+  <div id="channel-ai-evidence"></div>
+</div>
 <div class="form-grid">
 <div><label for="channel-name">Channel name / collection scope</label><input id="channel-name" required maxlength="120"></div>
 <div><label for="feed-url">RSS/Atom feed URL</label><input id="feed-url" type="url" required></div>
@@ -183,8 +189,35 @@ $("#refresh").onclick=()=>refresh().catch(e=>notice(e.message,"error"));
 $("#run-discovery").onclick=async()=>{try{const categories=$$("#categories option:checked").map(x=>x.value);if(!categories.length)throw new Error("Select at least one discovery channel");if(categories.length>5)throw new Error("Select no more than five discovery channels per run");const r=await api("/v1/admin/discovery/runs",{method:"POST",body:JSON.stringify({campaign:$("#campaign").value,categories,max_candidates:10})});notice("Discovery completed: "+r.candidate_count+" new candidates. Refreshing queue.");await refresh()}catch(e){notice(e.message,"error")}};
 $("#candidates").addEventListener("click",async e=>{
  const v=e.target.closest("[data-verify]");if(v){v.disabled=true;try{const r=await api("/v1/admin/discovery-candidates/"+v.dataset.verify+"/verify",{method:"POST",body:"{}"});notice("Verification: "+r.verification_status+". This does not approve collection.");await refresh()}catch(x){notice(x.message,"error")}return}
- const a=e.target.closest("[data-assess]");if(a){const c=data.candidates.find(x=>x.candidate_id===a.dataset.assess);$("#candidate-id").value=c.candidate_id;$("#channel-name").value=c.channel_name||c.display_name;$("#feed-url").value=c.source_url;$("#terms-url").value=c.source_url;$("#review-note").value="";$("#decision").value="deferred";$("#assessment").classList.remove("hidden");$("#assessment").scrollIntoView({behavior:"smooth"});}
+ const a=e.target.closest("[data-assess]");if(a){const c=data.candidates.find(x=>x.candidate_id===a.dataset.assess);$("#candidate-id").value=c.candidate_id;$("#channel-name").value=c.channel_name||c.display_name;$("#feed-url").value=c.source_url;$("#terms-url").value="";$("#permission-basis").value="";$("#retention").value="Store metadata only. Do not store article bodies, credentials, raw leaked records or sensitive personal data. Set a documented retention period only after permission and operational need are confirmed.";$("#attribution").value="{publisher} · {title} · {report_url}";$("#display-conditions").value="Public display permission is not established. Do not display source content until explicit permission and conditions are independently confirmed.";$("#review-note").value="";$("#decision").value="deferred";$("#purpose-public-reports").checked=true;$("#purpose-incident-research").checked=false;["permission-access","permission-collection","permission-processing","permission-retention","permission-display","terms-reviewed","privacy-reviewed","provenance-reviewed","retention-reviewed","security-reviewed","jurisdiction-reviewed"].forEach(id=>$("#"+id).checked=false);$("#channel-ai-status").textContent="No AI assessment generated for this candidate.";$("#channel-ai-evidence").innerHTML="";$("#generate-channel-ai").disabled=false;$("#assessment").classList.remove("hidden");$("#assessment").scrollIntoView({behavior:"smooth"});}
 });
+
+$("#generate-channel-ai").onclick=async()=>{
+ const id=$("#candidate-id").value,button=$("#generate-channel-ai");
+ if(!id)return;
+ button.disabled=true;$("#channel-ai-status").textContent="Researching public evidence and preparing draft…";
+ $("#channel-ai-evidence").innerHTML="";
+ try{
+  const ai=await api("/v1/admin/discovery-candidates/"+encodeURIComponent(id)+"/ai-assessment",{method:"POST",body:"{}"});
+  $("#channel-name").value=ai.channel_name||$("#channel-name").value;
+  $("#feed-url").value=ai.feed_url||$("#feed-url").value;
+  $("#terms-url").value=ai.terms_url||"";
+  $("#permission-basis").value=ai.permission_basis||"";
+  $("#retention").value=ai.retention_policy||"";
+  $("#attribution").value=ai.attribution_template||"";
+  $("#display-conditions").value=ai.display_conditions||"";
+  $("#review-note").value=ai.analyst_rationale||"";
+  $("#decision").value=ai.recommended_decision||"deferred";
+  $("#purpose-public-reports").checked=(ai.permitted_purposes||[]).includes("public_breach_reporting");
+  $("#purpose-incident-research").checked=(ai.permitted_purposes||[]).includes("incident_research");
+  ["permission-access","permission-collection","permission-processing","permission-retention","permission-display","terms-reviewed","privacy-reviewed","provenance-reviewed","retention-reviewed","security-reviewed","jurisdiction-reviewed"].forEach(x=>$("#"+x).checked=false);
+  $("#channel-ai-status").textContent="AI suggestion: "+String(ai.recommended_decision||"deferred").toUpperCase()+" · "+(ai.recommendation_rationale||"No recommendation rationale supplied")+" · "+(ai.model||"model unknown")+" · "+date(ai.generated_at)+". "+(ai.note||"Human review required.");
+  $("#channel-ai-evidence").innerHTML=(ai.evidence||[]).map(x=>'<div class="meta" style="padding:9px 0;border-top:1px solid var(--line)"><strong>'+esc(x.title||x.url)+'</strong><p>'+esc(x.finding||"")+'</p><p class="meta">Permission relevance: '+esc(x.permission_relevance||"Not assessed")+'</p><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">Open evidence</a></div>').join("")||'<p class="meta">No validated evidence links returned. Treat the draft as incomplete.</p>';
+  notice("AI draft populated. Check every field and citation; permission/review attestations remain unticked. Your decision is not recorded yet.","ok");
+ }catch(e){$("#channel-ai-status").textContent="AI assessment failed: "+e.message;notice("AI assessment failed: "+e.message,"error")}
+ finally{button.disabled=false}
+};
+
 $("#close-assessment").onclick=()=>$("#assessment").classList.add("hidden");
 $("#assessment-form").onsubmit=async e=>{e.preventDefault();const v=id=>$("#"+id).value;const c=id=>$("#"+id).checked;const due=new Date(v("review-due"));if(!Number.isFinite(due.getTime())){notice("Set a valid review due date.","error");return}
 const purposes=[...(c("purpose-public-reports")?["public_breach_reporting"]:[]),...(c("purpose-incident-research")?["incident_research"]:[])];if(!purposes.length){notice("Select at least one permitted purpose.","error");return}const body={reviewer_id:"admin",channel_name:v("channel-name"),permitted_purposes:purposes,feed_url:v("feed-url"),terms_url:v("terms-url"),permission_basis:v("permission-basis"),retention_policy:v("retention"),attribution_template:v("attribution"),review_due_at:due.toISOString(),permission_access:c("permission-access"),permission_collection:c("permission-collection"),permission_processing:c("permission-processing"),permission_retention:c("permission-retention"),permission_display:c("permission-display"),terms_reviewed:c("terms-reviewed"),privacy_reviewed:c("privacy-reviewed"),provenance_reviewed:c("provenance-reviewed"),retention_reviewed:c("retention-reviewed"),security_reviewed:c("security-reviewed"),jurisdiction_reviewed:c("jurisdiction-reviewed"),display_conditions:v("display-conditions"),reviewer_note:v("review-note"),decision:v("decision")};

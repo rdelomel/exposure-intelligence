@@ -1137,6 +1137,16 @@ async def admin_verify_discovery_candidate(candidate_id: str, request: Request,
     )
 
 
+@app.post("/v1/admin/discovery-candidates/{candidate_id}/ai-assessment")
+async def admin_ai_assess_discovery_candidate(candidate_id: str, request: Request,
+                                              session=Depends(require_admin)):
+    require_same_origin(request)
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_governance_module.ai_assess_candidate(
+        candidate_id, authorization="Bearer " + token
+    )
+
+
 @app.post("/v1/admin/discovery-candidates/{candidate_id}/assess")
 async def admin_assess_discovery_candidate(candidate_id: str,
         payload: source_governance_module.SourceAssessment, request: Request,

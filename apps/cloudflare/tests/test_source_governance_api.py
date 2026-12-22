@@ -368,3 +368,96 @@ def test_publisher_independence_review_can_be_revoked(worker):
     assert row["independence_group"] == "publisher-network-a"
     assert row["independence_reviewed_at"] is None
     assert row["independence_reviewed_by"] is None
+
+
+
+def test_ai_candidate_assessment_returns_draft_without_recording_or_approving(worker, monkeypatch):
+    import asyncio
+    import json
+    import source_governance_api
+
+    auth = headers(worker)
+    candidate_id = seed_candidate(worker)
+    worker.env.OPENROUTER_API_KEY = "test-openrouter-key-long-enough"
+
+    draft = {
+        "channel_name": "Example breach disclosure feed",
+        "feed_url": "https://publisher.example.com/security",
+        "terms_url": "https://publisher.example.com/terms",
+        "permission_basis": "The public page is reachable, but explicit permission for automated collection, processing and retention was not established. Public accessibility is not permission.",
+        "retention_policy": "Metadata only; no article bodies, credentials, raw leaked records or sensitive personal data. Confirm a documented retention period before collection.",
+        "attribution_template": "{publisher} · {title} · {report_url}",
+        "display_conditions": "Public display permission is unconfirmed; do not display source content.",
+        "permitted_purposes": ["public_breach_reporting"],
+        "recommended_decision": "deferred",
+        "recommendation_rationale": "Defer because the source's permission scope is not established.",
+        "analyst_rationale": "The candidate appears relevant to public breach reporting, but reachability does not establish ownership or permission. Terms and collection scope require human verification.",
+        "evidence": [{
+            "title": "Publisher terms", "url": "https://publisher.example.com/terms",
+            "finding": "Terms page identified; exact permission scope requires human review.",
+            "permission_relevance": "Potentially relevant terms reference; not proof of permission.",
+        }],
+    }
+    class FakeResponse:
+        status = 200
+        def __init__(self, payload):
+            self.payload = payload
+        async def json(self):
+            return self.payload
+
+    calls = []
+    async def fake_fetch(url, **kwargs):
+        calls.append((url, json.loads(kwargs["body"])))
+        if url.endswith("/responses"):
+            return FakeResponse({
+                "status": "completed",
+                "output": [
+                    {"type": "openrouter:web_search", "status": "completed"},
+                    {"type": "message", "status": "completed",
+                     "content": [{"type": "output_text", "text": "Public research notes with terms reference."}]},
+                ],
+            })
+        return FakeResponse({
+            "model": "openai/gpt-4o-mini",
+            "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(draft)}}],
+            "usage": {"total_tokens": 100},
+        })
+
+    monkeypatch.setattr(source_governance_api, "fetch", fake_fetch)
+    response = worker.client.post(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/ai-assessment",
+        json={}, headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["recommended_decision"] == "deferred"
+    assert result["permission_checkboxes_preselected"] is False
+    assert result["human_review_required"] is True
+    assert result["evidence"][0]["url"] == "https://publisher.example.com/terms"
+    assert len(calls) == 2
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_assessments") == 0
+    assert worker.db.scalar(
+        "SELECT review_status FROM source_discovery_candidates WHERE candidate_id=?", candidate_id
+    ) == "pending"
+
+
+def test_ai_candidate_assessment_rejects_unreachable_candidate_before_provider_call(worker, monkeypatch):
+    import source_governance_api
+
+    auth = headers(worker)
+    candidate_id = seed_candidate(worker, verification_status="not_checked")
+    called = False
+
+    async def fake_fetch(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("provider must not be called")
+
+    monkeypatch.setattr(source_governance_api, "fetch", fake_fetch)
+    response = worker.client.post(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/ai-assessment",
+        json={}, headers=auth,
+    )
+    assert response.status_code == 423
+    assert called is False
