@@ -231,10 +231,28 @@ async def ai_assess_candidate(candidate_id: str,
                 or draft.get("recommended_decision") not in {"deferred", "rejected", "approved"}
                 or not isinstance(draft.get("evidence"), list)):
             raise ValueError("invalid assessment structure")
+        # Bound model-authored strings to the existing human-assessment schema.
+        draft["channel_name"] = str(draft.get("channel_name") or candidate["display_name"])[:120]
+        draft["feed_url"] = str(draft.get("feed_url") or candidate["source_url"])[:2048]
+        draft["terms_url"] = str(draft.get("terms_url") or "")[:2048]
         for field in ("feed_url", "terms_url"):
-            value = draft.get(field, "")
+            value = draft[field]
             if value and not _safe_public_https_url(value):
                 draft[field] = ""
+        if not draft["feed_url"]:
+            draft["feed_url"] = candidate["source_url"]
+        draft["permission_basis"] = str(draft.get("permission_basis") or
+            "Permission scope is unknown. Public accessibility and HTTP reachability do not establish permission.")[:2000]
+        draft["retention_policy"] = str(draft.get("retention_policy") or
+            "Metadata only; no article bodies, credentials, raw leaked records or sensitive personal data.")[:1000]
+        draft["attribution_template"] = str(draft.get("attribution_template") or
+            "{publisher} · {title} · {report_url}")[:300]
+        draft["display_conditions"] = str(draft.get("display_conditions") or
+            "Public display permission is unconfirmed. Do not display source content.")[:1000]
+        draft["analyst_rationale"] = str(draft.get("analyst_rationale") or
+            "Further investigation is required because the available evidence does not establish the source's permission scope.")[:1000]
+        draft["recommendation_rationale"] = str(draft.get("recommendation_rationale") or
+            "Further investigation is recommended until source permissions are evidenced.")[:1000]
         safe_evidence = []
         for item in draft["evidence"][:8]:
             if (isinstance(item, dict) and isinstance(item.get("url"), str)
