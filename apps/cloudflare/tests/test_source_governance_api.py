@@ -435,6 +435,11 @@ def test_ai_candidate_assessment_returns_draft_without_recording_or_approving(wo
     assert result["human_review_required"] is True
     assert result["evidence"][0]["url"] == "https://publisher.example.com/terms"
     assert len(calls) == 2
+    research_prompt = calls[0][1]["input"]
+    assessment_prompt = calls[1][1]["messages"][1]["content"]
+    assert "statutory publication duty is not a licence" in research_prompt
+    assert "does not, by itself, grant third parties permission" in assessment_prompt
+    assert "access, collection, processing, retention and display" in assessment_prompt
     assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
     assert worker.db.scalar("SELECT COUNT(*) FROM source_assessments") == 0
     assert worker.db.scalar(
