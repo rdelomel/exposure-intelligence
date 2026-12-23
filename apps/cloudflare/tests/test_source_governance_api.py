@@ -134,6 +134,21 @@ def test_approval_fails_closed_without_permission_and_review_evidence(worker):
     assert worker.db.scalar(
         "SELECT review_status FROM source_discovery_candidates WHERE candidate_id=?", candidate_id
     ) == "pending"
+    saved = worker.db.conn.execute(
+        "SELECT status,draft_json,token_count FROM source_discovery_candidate_assessments WHERE candidate_id=?",
+        (candidate_id,),
+    ).fetchone()
+    assert saved is not None
+    assert saved["status"] == "completed"
+    assert '"human_review_required":true' in saved["draft_json"]
+    assert saved["token_count"] > 0
+    loaded = worker.client.get(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/ai-assessment",
+        headers=auth,
+    )
+    assert loaded.status_code == 200
+    assert loaded.json()["status"] == "completed"
+    assert loaded.json()["draft"]["recommended_decision"] == "deferred"
 
 
 def test_non_breach_source_categories_cannot_enter_public_report_approval(worker):
