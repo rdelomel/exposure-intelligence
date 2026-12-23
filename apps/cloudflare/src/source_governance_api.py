@@ -234,7 +234,7 @@ async def ai_assess_candidate(candidate_id: str,
         if int(response.status) != 200:
             raise HTTPException(status_code=502, detail="AI assessment generation failed")
         data = await response.json()
-        output_text, _tokens = _extract_chat_completion_text(data)
+        output_text, assessment_tokens = _extract_chat_completion_text(data)
         draft = json.loads(output_text)
         if (not isinstance(draft, dict)
                 or draft.get("recommended_decision") not in {"deferred", "rejected", "approved"}
@@ -280,6 +280,10 @@ async def ai_assess_candidate(candidate_id: str,
         if not draft["permitted_purposes"]:
             draft["permitted_purposes"] = ["public_breach_reporting"]
         draft["model"] = str(data.get("model") or model)
+        research_usage = research_data.get("usage") if isinstance(research_data, dict) else None
+        research_tokens = research_usage.get("total_tokens", 0) if isinstance(research_usage, dict) else 0
+        measured_tokens = int(research_tokens or 0) + int(assessment_tokens or 0)
+        draft["token_count"] = min(9000, measured_tokens) if measured_tokens > 0 else 9000
         draft["generated_at"] = _now()
         draft["human_review_required"] = True
         draft["permission_checkboxes_preselected"] = False
@@ -288,12 +292,94 @@ async def ai_assess_candidate(candidate_id: str,
             "checkbox is attested by AI. Recording an assessment is a separate administrator action; "
             "approval does not activate collection."
         )
+        # Persist only the metadata-only draft. This does not record an admin decision.
+        await worker_env.DB.prepare(
+            """INSERT INTO source_discovery_candidate_assessments
+               (candidate_id,status,draft_json,model,token_count,error_code,attempts,
+                created_at,updated_at,completed_at)
+               VALUES (?,'completed',?,?,?,NULL,1,?,?,?)
+               ON CONFLICT(candidate_id) DO UPDATE SET status='completed',
+                 draft_json=excluded.draft_json,model=excluded.model,error_code=NULL,
+                 attempts=source_discovery_candidate_assessments.attempts+1,
+                 updated_at=excluded.updated_at,completed_at=excluded.completed_at"""
+        ).bind(candidate_id, json.dumps(draft, separators=(",", ":")),
+               draft["model"], draft["token_count"], draft["generated_at"],
+               draft["generated_at"], draft["generated_at"]).run()
         return draft
     except HTTPException:
         raise
     except Exception as exc:
         print(f"AI channel assessment failed: exception={type(exc).__name__}")
         raise HTTPException(status_code=502, detail="AI channel assessment could not be validated")
+
+
+@router.get("/discovery-candidates/{candidate_id}/ai-assessment")
+async def get_discovery_candidate_ai_assessment(candidate_id: str,
+                                                authorization: str | None = Header(default=None)):
+    _auth(authorization)
+    if not re.fullmatch(r"[a-f0-9]{64}", candidate_id):
+        raise HTTPException(status_code=422, detail="Invalid discovery candidate ID")
+    row = await worker_env.DB.prepare(
+        "SELECT status,draft_json,model,error_code,attempts,updated_at,completed_at "
+        "FROM source_discovery_candidate_assessments WHERE candidate_id=?"
+    ).bind(candidate_id).first()
+    if not row:
+        return {"status": "not_queued", "draft": None}
+    result = dict(row)
+    result["draft"] = json.loads(result.pop("draft_json")) if result.get("draft_json") else None
+    return result
+
+
+async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
+    """Process a small queue of public metadata assessments; never approve or collect."""
+    db = worker_env.DB
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    if len(token) < 32 or len(str(getattr(worker_env, "OPENROUTER_API_KEY", "") or "")) < 20:
+        return {"status": "not_configured", "processed": 0}
+    today = datetime.now(timezone.utc).date().isoformat()
+    usage = await db.prepare(
+        """SELECT COALESCE(SUM(token_count),0) AS tokens
+           FROM source_discovery_candidate_assessments
+           WHERE status='completed' AND substr(updated_at,1,10)=?"""
+    ).bind(today).first()
+    used_tokens = int(usage["tokens"] or 0) if usage else 0
+    if used_tokens + 9000 > 30000:
+        return {"status": "daily_token_budget_exhausted", "processed": 0, "tokens": used_tokens}
+    rows = (await db.prepare(
+        """SELECT q.candidate_id FROM source_discovery_candidate_assessments q
+           JOIN source_discovery_candidates c ON c.candidate_id=q.candidate_id
+           WHERE q.status='queued' AND c.review_status='pending'
+           ORDER BY q.created_at LIMIT ?"""
+    ).bind(max(1, min(max_items, 3))).all()).results
+    processed = 0
+    for row in rows:
+        candidate_id = row["candidate_id"]
+        claimed = await db.prepare(
+            """UPDATE source_discovery_candidate_assessments
+               SET status='running',attempts=attempts+1,updated_at=?
+               WHERE candidate_id=? AND status='queued'"""
+        ).bind(_now(), candidate_id).run()
+        if getattr(claimed, "meta", {}).get("changes", 1) == 0:
+            continue
+        try:
+            candidate = await db.prepare(
+                "SELECT verification_status FROM source_discovery_candidates WHERE candidate_id=?"
+            ).bind(candidate_id).first()
+            if not candidate:
+                raise ValueError("candidate_missing")
+            if candidate["verification_status"] != "reachable":
+                from source_discovery_api import verify_discovery_candidate
+                await verify_discovery_candidate(candidate_id, authorization="Bearer " + token)
+            await ai_assess_candidate(candidate_id, authorization="Bearer " + token)
+            # ai_assess_candidate persists the completed draft.
+            processed += 1
+        except Exception as exc:
+            await db.prepare(
+                """UPDATE source_discovery_candidate_assessments
+                   SET status='failed',error_code=?,updated_at=?
+                   WHERE candidate_id=? AND status='running'"""
+            ).bind(type(exc).__name__[:80], _now(), candidate_id).run()
+    return {"status": "completed", "processed": processed, "considered": len(rows)}
 
 
 @router.post("/discovery-candidates/{candidate_id}/assess")
