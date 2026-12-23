@@ -6,14 +6,14 @@ TOKEN = "source-discovery-test-token-" + ("x" * 40)
 
 def seed_candidate(worker, category="public_disclosure", verification_status="reachable"):
     now = datetime.now(timezone.utc).isoformat()
-    run_id = "11111111-1111-4111-8111-111111111111"
+    run_id = f"test-run-{hashlib.sha256((category + now).encode()).hexdigest()[:32]}"
     worker.db.conn.execute(
         """INSERT INTO source_discovery_runs
            (run_id,campaign,categories_json,model,status,candidate_count,created_at)
            VALUES (?,?,?,?,?,?,?)""",
         (run_id, "Australian breach disclosures", f'["{category}"]', "test-model", "completed", 1, now),
     )
-    candidate_id = hashlib.sha256(f"candidate:{category}".encode()).hexdigest()
+    candidate_id = hashlib.sha256(f"candidate:{category}:{run_id}".encode()).hexdigest()
     worker.db.conn.execute(
         """INSERT INTO source_discovery_candidates
            (candidate_id,run_id,display_name,source_category,source_url,operator_name,summary,
