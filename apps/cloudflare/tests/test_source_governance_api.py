@@ -499,4 +499,4 @@ def test_every_discovery_source_family_has_a_specialised_ai_profile():
     assert "Do not visit onion services" in SOURCE_ASSESSMENT_PROFILES["ransomware_dls"]
     assert "Do not access marketplaces" in SOURCE_ASSESSMENT_PROFILES["initial_access_reporting"]
     assert "credentials" in SOURCE_ASSESSMENT_PROFILES["stealer_aggregate"]
-    assert "private groups" not in SOURCE_ASSESSMENT_PROFILES["public_telegram"]
+    assert "Do not join private groups" in SOURCE_ASSESSMENT_PROFILES["public_telegram"]
