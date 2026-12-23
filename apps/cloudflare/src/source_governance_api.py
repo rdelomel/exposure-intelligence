@@ -113,8 +113,9 @@ async def ai_assess_candidate(candidate_id: str,
         raise HTTPException(status_code=404, detail="Discovery candidate not found")
     if candidate["review_status"] != "pending":
         raise HTTPException(status_code=409, detail="Only pending discovery candidates can be assessed")
-    if candidate["source_category"] not in REPORT_CATEGORIES:
-        raise HTTPException(status_code=422, detail="This candidate category is not eligible for public breach-report assessment")
+    if candidate["source_category"] not in AI_ASSESSMENT_CATEGORIES:
+        raise HTTPException(status_code=422, detail="This candidate category has no source assessment profile")
+    profile_guidance = SOURCE_ASSESSMENT_PROFILES[candidate["source_category"]]
     if candidate["verification_status"] != "reachable" or not _safe_public_https_url(candidate["source_url"]):
         raise HTTPException(status_code=423, detail="Candidate must pass public HTTPS reachability verification first")
 
