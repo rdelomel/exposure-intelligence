@@ -258,7 +258,7 @@ def incident_api_request(method: str, path: str, payload: dict | None = None):
 
 
 def incident_queue_main() -> int:
-    """Consume dark-web incident tasks using the independently approved Tor targets."""
+    """Consume only source IDs granted by the task claim and current Tor approvals."""
     targets_response = api_request("GET", "/internal/v1/research/targets")
     if targets_response.get("disabled"):
         print("Tor research collection is disabled. Dark-web incident tasks were not claimed.")
@@ -266,12 +266,15 @@ def incident_queue_main() -> int:
     targets = targets_response.get("targets")
     if not isinstance(targets, list):
         raise RuntimeError("Cloudflare returned an invalid Tor target list")
+
     tasks_response = incident_api_request(
         "GET", "/internal/v1/incident-investigations/tasks?channel=dark_web&status=queued&limit=20"
     )
     tasks = tasks_response.get("tasks")
     if not isinstance(tasks, list):
         raise RuntimeError("Cloudflare returned an invalid dark-web task list")
+
+    worker_id = os.getenv("EI_DARK_WEB_WORKER_ID", "nas-tor-worker-01")
     failures = 0
     for task in tasks:
         task_id = task.get("task_id")
@@ -279,31 +282,56 @@ def incident_queue_main() -> int:
             failures += 1
             continue
         try:
-            incident_api_request(
+            claim = incident_api_request(
                 "POST", f"/internal/v1/incident-investigations/tasks/{task_id}/claim",
-                {"worker_id": os.getenv("EI_DARK_WEB_WORKER_ID", "nas-tor-worker-01")},
+                {"worker_id": worker_id},
             )
         except RuntimeError:
+            # Another worker may have won the claim, or all sources may be
+            # unavailable. Do not submit a result for a task we did not claim.
             continue
-        # Re-fetch the Tor target catalogue after claiming. This re-applies the Tor
-        # global kill switch, source approval, target approval and review-expiry gates.
-        current = api_request("GET", "/internal/v1/research/targets")
-        if current.get("disabled"):
-            failures += 1
-            target_rows = []
-        else:
-            target_rows = current.get("targets", [])
-        approved_by_source = {
-            item.get("source_id"): item for item in target_rows
-            if isinstance(item, dict) and item.get("source_id")
-        }
+
+        allowed_source_ids = claim.get("allowed_source_ids")
+        if (not isinstance(allowed_source_ids, list)
+                or any(not isinstance(value, str) or not value for value in allowed_source_ids)):
+            try:
+                incident_api_request(
+                    "POST", f"/internal/v1/incident-investigations/tasks/{task_id}/results",
+                    {
+                        "worker_id": worker_id,
+                        "status": "failed",
+                        "error_code": "invalid_claim_response",
+                        "observations": [],
+                    },
+                )
+            except RuntimeError:
+                failures += 1
+            continue
+
+        # Revalidate the global Tor kill switch and the exact target approval
+        # immediately before every collector process, not just once per task.
         observations = []
+        targets_run = 0
         errors = []
-        for source_id in task.get("source_ids", []):
-            target = approved_by_source.get(source_id)
+        for source_id in allowed_source_ids:
+            current = api_request("GET", "/internal/v1/research/targets")
+            if current.get("disabled"):
+                errors.append("tor_research_disabled")
+                break
+            target_rows = current.get("targets", [])
+            if not isinstance(target_rows, list):
+                errors.append("invalid_target_catalogue")
+                break
+            target = next(
+                (item for item in target_rows
+                 if isinstance(item, dict) and item.get("source_id") == source_id),
+                None,
+            )
             if not target:
-                errors.append("target_not_current")
+                errors.append("approved_source_has_no_current_tor_target")
                 continue
+
+            targets_run += 1
             report, collector_exit = run_collector(target, include_source_url=True)
             if report["status"] != "succeeded" or collector_exit != 0:
                 errors.append(report.get("error_code") or "collector_failed")
@@ -322,6 +350,13 @@ def incident_queue_main() -> int:
                     "confidence": 15,
                     "observed_at": now_iso(),
                 })
+                if len(observations) >= 20:
+                    errors.append("observation_limit_reached")
+                    break
+            if len(observations) >= 20:
+                break
+        if not allowed_source_ids and not errors:
+            errors.append("no_sources_granted")
         status = "completed" if not errors else ("partial" if observations else "failed")
         error_code = None if status == "completed" else re.sub(
             r"[^a-z0-9_]", "_", errors[0].lower()
@@ -330,7 +365,7 @@ def incident_queue_main() -> int:
             receipt = incident_api_request(
                 "POST", f"/internal/v1/incident-investigations/tasks/{task_id}/results",
                 {
-                    "worker_id": os.getenv("EI_DARK_WEB_WORKER_ID", "nas-tor-worker-01"),
+                    "worker_id": worker_id,
                     "status": status,
                     "error_code": error_code,
                     "observations": observations[:20],
@@ -338,13 +373,12 @@ def incident_queue_main() -> int:
             )
             print(
                 f"Dark-web task {task_id}: {status}; observations="
-                f"{receipt.get('observations_inserted', 0)}; targets={len(task.get('source_ids', []))}"
+                f"{receipt.get('observations_inserted', 0)}; targets={targets_run}"
             )
         except RuntimeError as exc:
             print(f"Dark-web task {task_id}: result submission failed ({exc})", file=sys.stderr)
             failures += 1
     return 1 if failures else 0
-
 
 def main() -> int:
     targets_response = api_request("GET", "/internal/v1/research/targets")
