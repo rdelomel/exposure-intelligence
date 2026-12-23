@@ -1,12 +1,13 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
+import uuid
 
 TOKEN = "source-discovery-test-token-" + ("x" * 40)
 
 
 def seed_candidate(worker, category="public_disclosure", verification_status="reachable"):
     now = datetime.now(timezone.utc).isoformat()
-    run_id = f"test-run-{hashlib.sha256((category + now).encode()).hexdigest()[:32]}"
+    run_id = str(uuid.uuid4())
     worker.db.conn.execute(
         """INSERT INTO source_discovery_runs
            (run_id,campaign,categories_json,model,status,candidate_count,created_at)
