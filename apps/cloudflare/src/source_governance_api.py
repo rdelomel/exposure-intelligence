@@ -360,13 +360,20 @@ async def retry_discovery_candidate_ai_assessment(
         raise HTTPException(status_code=409, detail="Only pending candidates can be retried")
     if candidate["source_category"] not in AI_ASSESSMENT_CATEGORIES:
         raise HTTPException(status_code=422, detail="Candidate category has no assessment profile")
+    job = await worker_env.DB.prepare(
+        "SELECT status,attempts FROM source_discovery_candidate_assessments WHERE candidate_id=?"
+    ).bind(candidate_id).first()
+    if not job or job["status"] != "failed":
+        raise HTTPException(status_code=409, detail="Only failed assessments can be retried")
+    if int(job["attempts"] or 0) >= 5:
+        raise HTTPException(status_code=409, detail="Assessment has reached the retry limit")
     result = await worker_env.DB.prepare(
         """UPDATE source_discovery_candidate_assessments
            SET status='queued',error_code=NULL,updated_at=?,completed_at=NULL
            WHERE candidate_id=? AND status='failed' AND attempts < 5"""
     ).bind(_now(), candidate_id).run()
     if getattr(result, "meta", {}).get("changes", 1) == 0:
-        raise HTTPException(status_code=409, detail="Assessment is not failed or has reached the retry limit")
+        raise HTTPException(status_code=409, detail="Assessment is no longer eligible for retry")
     return {"status": "queued", "candidate_id": candidate_id,
             "note": "Assessment re-queued for background processing. Human review remains required."}
 
