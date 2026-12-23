@@ -141,7 +141,7 @@ def test_approval_fails_closed_without_permission_and_review_evidence(worker):
     assert saved is not None
     assert saved["status"] == "completed"
     assert '"human_review_required":true' in saved["draft_json"]
-    assert saved["token_count"] > 0
+    assert saved["token_count"] == 100
     loaded = worker.client.get(
         f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/ai-assessment",
         headers=auth,
