@@ -481,3 +481,22 @@ def test_ai_candidate_assessment_rejects_unreachable_candidate_before_provider_c
     )
     assert response.status_code == 423
     assert called is False
+
+
+
+def test_every_discovery_source_family_has_a_specialised_ai_profile():
+    from source_governance_api import AI_ASSESSMENT_CATEGORIES, REPORT_CATEGORIES, SOURCE_ASSESSMENT_PROFILES
+
+    expected = {
+        "public_disclosure", "research_blog", "licensed_feed", "public_telegram",
+        "ransomware_dls", "breach_forum", "initial_access_reporting",
+        "stealer_aggregate", "other",
+    }
+    assert AI_ASSESSMENT_CATEGORIES == expected
+    assert set(SOURCE_ASSESSMENT_PROFILES) == expected
+    # AI research eligibility must not broaden the public breach-report approval route.
+    assert REPORT_CATEGORIES == {"public_disclosure", "research_blog", "licensed_feed"}
+    assert "Do not visit onion services" in SOURCE_ASSESSMENT_PROFILES["ransomware_dls"]
+    assert "Do not access marketplaces" in SOURCE_ASSESSMENT_PROFILES["initial_access_reporting"]
+    assert "credentials" in SOURCE_ASSESSMENT_PROFILES["stealer_aggregate"]
+    assert "Do not join private groups" in SOURCE_ASSESSMENT_PROFILES["public_telegram"]

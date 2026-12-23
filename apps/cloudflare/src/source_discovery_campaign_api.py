@@ -144,7 +144,7 @@ async def run_due_campaigns(max_campaigns: int = 2) -> dict:
                        item["reasoning"],now).first()
                 if inserted:
                     accepted += 1
-                    if item["category"] in {"public_disclosure", "research_blog", "licensed_feed"}:
+                    if item["category"] in {"public_disclosure", "research_blog", "licensed_feed", "public_telegram", "ransomware_dls", "breach_forum", "initial_access_reporting", "stealer_aggregate", "other"}:
                         await db.prepare(
                             """INSERT INTO source_discovery_candidate_assessments
                                (candidate_id,status,created_at,updated_at)
