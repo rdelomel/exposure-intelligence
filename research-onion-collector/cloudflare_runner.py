@@ -293,8 +293,19 @@ def incident_queue_main() -> int:
 
         allowed_source_ids = claim.get("allowed_source_ids")
         if (not isinstance(allowed_source_ids, list)
-                or any(not isinstance(value, str) for value in allowed_source_ids)):
-            failures += 1
+                or any(not isinstance(value, str) or not value for value in allowed_source_ids)):
+            try:
+                incident_api_request(
+                    "POST", f"/internal/v1/incident-investigations/tasks/{task_id}/results",
+                    {
+                        "worker_id": worker_id,
+                        "status": "failed",
+                        "error_code": "invalid_claim_response",
+                        "observations": [],
+                    },
+                )
+            except RuntimeError:
+                failures += 1
             continue
 
         # Re-fetch after claim: the global Tor kill switch, source approval,
@@ -342,6 +353,7 @@ def incident_queue_main() -> int:
                     "observed_at": now_iso(),
                 })
                 if len(observations) >= 20:
+                    errors.append("observation_limit_reached")
                     break
             if len(observations) >= 20:
                 break
