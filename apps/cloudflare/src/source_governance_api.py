@@ -313,7 +313,7 @@ async def ai_assess_candidate(candidate_id: str,
                VALUES (?,'completed',?,?,?,NULL,1,?,?,?)
                ON CONFLICT(candidate_id) DO UPDATE SET status='completed',
                  draft_json=excluded.draft_json,model=excluded.model,error_code=NULL,
-                 attempts=source_discovery_candidate_assessments.attempts+1,
+                 attempts=source_discovery_candidate_assessments.attempts,
                  updated_at=excluded.updated_at,completed_at=excluded.completed_at"""
         ).bind(candidate_id, json.dumps(draft, separators=(",", ":")),
                draft["model"], draft["token_count"], draft["generated_at"],
@@ -341,6 +341,34 @@ async def get_discovery_candidate_ai_assessment(candidate_id: str,
     result = dict(row)
     result["draft"] = json.loads(result.pop("draft_json")) if result.get("draft_json") else None
     return result
+
+
+@router.post("/discovery-candidates/{candidate_id}/ai-assessment/retry")
+async def retry_discovery_candidate_ai_assessment(
+    candidate_id: str, authorization: str | None = Header(default=None)
+):
+    """Explicitly re-queue a failed metadata assessment; never approves or activates."""
+    _auth(authorization)
+    if not re.fullmatch(r"[a-f0-9]{64}", candidate_id):
+        raise HTTPException(status_code=422, detail="Invalid discovery candidate ID")
+    candidate = await worker_env.DB.prepare(
+        "SELECT review_status,source_category FROM source_discovery_candidates WHERE candidate_id=?"
+    ).bind(candidate_id).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Discovery candidate not found")
+    if candidate["review_status"] != "pending":
+        raise HTTPException(status_code=409, detail="Only pending candidates can be retried")
+    if candidate["source_category"] not in AI_ASSESSMENT_CATEGORIES:
+        raise HTTPException(status_code=422, detail="Candidate category has no assessment profile")
+    result = await worker_env.DB.prepare(
+        """UPDATE source_discovery_candidate_assessments
+           SET status='queued',error_code=NULL,updated_at=?,completed_at=NULL
+           WHERE candidate_id=? AND status='failed'"""
+    ).bind(_now(), candidate_id).run()
+    if getattr(result, "meta", {}).get("changes", 0) == 0:
+        raise HTTPException(status_code=409, detail="Only failed assessments can be retried")
+    return {"status": "queued", "candidate_id": candidate_id,
+            "note": "Assessment re-queued for background processing. Human review remains required."}
 
 
 async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
