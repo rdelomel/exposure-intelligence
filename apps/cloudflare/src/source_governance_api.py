@@ -342,7 +342,7 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
            WHERE status='completed' AND substr(updated_at,1,10)=?"""
     ).bind(today).first()
     used_tokens = int(usage["tokens"] or 0) if usage else 0
-    if used_tokens >= 30000:
+    if used_tokens + 9000 > 30000:
         return {"status": "daily_token_budget_exhausted", "processed": 0, "tokens": used_tokens}
     rows = (await db.prepare(
         """SELECT q.candidate_id FROM source_discovery_candidate_assessments q
