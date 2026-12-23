@@ -308,31 +308,29 @@ def incident_queue_main() -> int:
                 failures += 1
             continue
 
-        # Re-fetch after claim: the global Tor kill switch, source approval,
-        # target approval and review-expiry gates are checked immediately before
-        # any collector process is started.
-        current = api_request("GET", "/internal/v1/research/targets")
-        if current.get("disabled"):
-            target_rows = []
-            errors = ["tor_research_disabled"]
-        else:
-            target_rows = current.get("targets", [])
-            errors = []
-        if not isinstance(target_rows, list):
-            errors.append("invalid_target_catalogue")
-            target_rows = []
-        approved_by_source = {
-            item.get("source_id"): item for item in target_rows
-            if isinstance(item, dict) and item.get("source_id")
-        }
-
+        # Revalidate the global Tor kill switch and the exact target approval
+        # immediately before every collector process, not just once per task.
         observations = []
         targets_run = 0
+        errors = []
         for source_id in allowed_source_ids:
-            target = approved_by_source.get(source_id)
+            current = api_request("GET", "/internal/v1/research/targets")
+            if current.get("disabled"):
+                errors.append("tor_research_disabled")
+                break
+            target_rows = current.get("targets", [])
+            if not isinstance(target_rows, list):
+                errors.append("invalid_target_catalogue")
+                break
+            target = next(
+                (item for item in target_rows
+                 if isinstance(item, dict) and item.get("source_id") == source_id),
+                None,
+            )
             if not target:
                 errors.append("approved_source_has_no_current_tor_target")
                 continue
+
             targets_run += 1
             report, collector_exit = run_collector(target, include_source_url=True)
             if report["status"] != "succeeded" or collector_exit != 0:
@@ -357,7 +355,6 @@ def incident_queue_main() -> int:
                     break
             if len(observations) >= 20:
                 break
-
         if not allowed_source_ids and not errors:
             errors.append("no_sources_granted")
         status = "completed" if not errors else ("partial" if observations else "failed")
