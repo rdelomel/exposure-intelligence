@@ -377,3 +377,49 @@ def test_responses_diagnostic_metadata_is_suitable_for_split_logs(worker):
         {"type": "message", "status": "completed", "content_types": ["output_text"]},
     ]
     assert "PRIVATE" not in str(metadata) + str(items)
+
+
+def test_new_discovery_candidates_from_all_nine_families_are_queued_automatically(worker, monkeypatch):
+    import asyncio
+    import source_discovery_api
+
+    token = "source-discovery-test-token-" + ("x" * 40)
+    worker.env.EI_SOURCE_DISCOVERY_TOKEN = token
+    categories = [
+        "public_disclosure", "research_blog", "licensed_feed", "public_telegram",
+        "ransomware_dls", "breach_forum", "initial_access_reporting",
+        "stealer_aggregate", "other",
+    ]
+    for offset in (0, 5):
+        batch = categories[offset:offset + 5]
+        candidates = []
+        for index, category in enumerate(batch):
+            item = _candidate()
+            item["category"] = category
+            item["name"] = f"Example source family {category}"
+            item["url"] = f"https://example{offset + index}.com/security"
+            candidates.append(item)
+
+        async def fake_discover(*args, _candidates=candidates, **kwargs):
+            return _candidates, "openai/gpt-4o-mini", 100
+
+        monkeypatch.setattr(source_discovery_api, "_openrouter_discover", fake_discover)
+        response = worker.client.post(
+            "/internal/v1/source-discovery/runs",
+            json={"campaign": "test public sources", "categories": batch, "max_candidates": 8},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["candidate_count"] == len(candidates)
+
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_discovery_candidates") == 9
+    assert worker.db.scalar(
+        "SELECT COUNT(*) FROM source_discovery_candidate_assessments WHERE status='queued'"
+    ) == 9
+    queued_categories = {
+        row[0] for row in worker.db.conn.execute(
+            """SELECT c.source_category FROM source_discovery_candidate_assessments q
+               JOIN source_discovery_candidates c ON c.candidate_id=q.candidate_id"""
+        ).fetchall()
+    }
+    assert queued_categories == set(categories)
