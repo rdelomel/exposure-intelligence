@@ -77,7 +77,7 @@ a{color:var(--accent)}.empty{padding:26px;text-align:center;color:var(--muted)}.
 <div class="banner" style="margin:12px 0">
   <div class="row"><strong>AI evidence assessment</strong><button type="button" id="generate-channel-ai">Regenerate AI assessment</button></div>
   <p class="meta">Opening this form automatically researches public evidence and drafts the fields below. AI recommendations are not permission, legal advice or a human decision. Review every citation. Human review checkboxes remain unticked.</p>
-  <div id="channel-ai-status" class="meta">AI assessment will start automatically when this form opens.</div>
+  <div id="channel-ai-status" class="meta">AI assessment is queued automatically after discovery; this panel loads the saved draft.</div>
   <div id="channel-ai-evidence"></div>
 </div>
 <div class="form-grid">
@@ -209,6 +209,18 @@ async function generateChannelAi(candidateId,force=false){
  button.disabled=true;$("#channel-ai-status").textContent=force?"Retrying AI research…":"Loading saved AI assessment…";
  $("#channel-ai-evidence").innerHTML="";
  try{
+  if(force){
+   const current=await api("/v1/admin/discovery-candidates/"+encodeURIComponent(id)+"/ai-assessment");
+   if(current.status==="failed"){
+    const queued=await api("/v1/admin/discovery-candidates/"+encodeURIComponent(id)+"/ai-assessment/retry",{method:"POST",body:"{}"});
+    $("#channel-ai-status").textContent="Failed assessment re-queued. The background worker will retry it; human review is still required.";
+    button.textContent="Assessment queued";button.disabled=false;return;
+   }
+   if(current.status==="queued"||current.status==="running"){
+    $("#channel-ai-status").textContent="Assessment is already "+current.status+" in the background. Refresh this panel shortly.";
+    button.textContent="Refresh AI assessment";button.disabled=false;return;
+   }
+  }
   const result=await api("/v1/admin/discovery-candidates/"+encodeURIComponent(id)+"/ai-assessment",
     force?{method:"POST",body:"{}"}:{});
   if(!force && result.status!=="completed"){

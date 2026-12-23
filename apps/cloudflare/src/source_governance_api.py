@@ -313,7 +313,7 @@ async def ai_assess_candidate(candidate_id: str,
                VALUES (?,'completed',?,?,?,NULL,1,?,?,?)
                ON CONFLICT(candidate_id) DO UPDATE SET status='completed',
                  draft_json=excluded.draft_json,model=excluded.model,error_code=NULL,
-                 attempts=source_discovery_candidate_assessments.attempts+1,
+                 attempts=source_discovery_candidate_assessments.attempts,
                  updated_at=excluded.updated_at,completed_at=excluded.completed_at"""
         ).bind(candidate_id, json.dumps(draft, separators=(",", ":")),
                draft["model"], draft["token_count"], draft["generated_at"],
@@ -343,13 +343,56 @@ async def get_discovery_candidate_ai_assessment(candidate_id: str,
     return result
 
 
+@router.post("/discovery-candidates/{candidate_id}/ai-assessment/retry")
+async def retry_discovery_candidate_ai_assessment(
+    candidate_id: str, authorization: str | None = Header(default=None)
+):
+    """Explicitly re-queue a failed metadata assessment; never approves or activates."""
+    _auth(authorization)
+    if not re.fullmatch(r"[a-f0-9]{64}", candidate_id):
+        raise HTTPException(status_code=422, detail="Invalid discovery candidate ID")
+    candidate = await worker_env.DB.prepare(
+        "SELECT review_status,source_category FROM source_discovery_candidates WHERE candidate_id=?"
+    ).bind(candidate_id).first()
+    if not candidate:
+        raise HTTPException(status_code=404, detail="Discovery candidate not found")
+    if candidate["review_status"] != "pending":
+        raise HTTPException(status_code=409, detail="Only pending candidates can be retried")
+    if candidate["source_category"] not in AI_ASSESSMENT_CATEGORIES:
+        raise HTTPException(status_code=422, detail="Candidate category has no assessment profile")
+    job = await worker_env.DB.prepare(
+        "SELECT status,attempts FROM source_discovery_candidate_assessments WHERE candidate_id=?"
+    ).bind(candidate_id).first()
+    if not job or job["status"] != "failed":
+        raise HTTPException(status_code=409, detail="Only failed assessments can be retried")
+    if int(job["attempts"] or 0) >= 5:
+        raise HTTPException(status_code=409, detail="Assessment has reached the retry limit")
+    result = await worker_env.DB.prepare(
+        """UPDATE source_discovery_candidate_assessments
+           SET status='queued',error_code=NULL,updated_at=?,completed_at=NULL
+           WHERE candidate_id=? AND status='failed' AND attempts < 5"""
+    ).bind(_now(), candidate_id).run()
+    if getattr(result, "meta", {}).get("changes", 1) == 0:
+        raise HTTPException(status_code=409, detail="Assessment is no longer eligible for retry")
+    return {"status": "queued", "candidate_id": candidate_id,
+            "note": "Assessment re-queued for background processing. Human review remains required."}
+
+
 async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
     """Process a small queue of public metadata assessments; never approve or collect."""
     db = worker_env.DB
     token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
     if len(token) < 32 or len(str(getattr(worker_env, "OPENROUTER_API_KEY", "") or "")) < 20:
         return {"status": "not_configured", "processed": 0}
-    today = datetime.now(timezone.utc).date().isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    today = now_dt.date().isoformat()
+    stale_before = (now_dt - timedelta(minutes=15)).isoformat()
+    await db.prepare(
+        """UPDATE source_discovery_candidate_assessments
+           SET status='failed',error_code='stale_worker_timeout',updated_at=?
+           WHERE status='running' AND updated_at < ?"""
+    ).bind(now, stale_before).run()
     usage = await db.prepare(
         """SELECT COALESCE(SUM(token_count),0) AS tokens
            FROM source_discovery_candidate_assessments
@@ -361,11 +404,13 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
     rows = (await db.prepare(
         """SELECT q.candidate_id FROM source_discovery_candidate_assessments q
            JOIN source_discovery_candidates c ON c.candidate_id=q.candidate_id
-           WHERE q.status='queued' AND c.review_status='pending'
+           WHERE q.status='queued' AND q.attempts < 5 AND c.review_status='pending'
            ORDER BY q.created_at LIMIT ?"""
     ).bind(max(1, min(max_items, 3))).all()).results
     processed = 0
     for row in rows:
+        if used_tokens + 9000 > 30000:
+            break
         candidate_id = row["candidate_id"]
         claimed = await db.prepare(
             """UPDATE source_discovery_candidate_assessments
@@ -384,7 +429,10 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
                 from source_discovery_api import verify_discovery_candidate
                 await verify_discovery_candidate(candidate_id, authorization="Bearer " + token)
             await ai_assess_candidate(candidate_id, authorization="Bearer " + token)
-            # ai_assess_candidate persists the completed draft.
+            saved = await db.prepare(
+                "SELECT token_count FROM source_discovery_candidate_assessments WHERE candidate_id=?"
+            ).bind(candidate_id).first()
+            used_tokens += int(saved["token_count"] or 9000) if saved else 9000
             processed += 1
         except Exception as exc:
             await db.prepare(
@@ -392,7 +440,8 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
                    SET status='failed',error_code=?,updated_at=?
                    WHERE candidate_id=? AND status='running'"""
             ).bind(type(exc).__name__[:80], _now(), candidate_id).run()
-    return {"status": "completed", "processed": processed, "considered": len(rows)}
+    return {"status": "completed", "processed": processed, "considered": len(rows),
+            "tokens_reserved_or_used": used_tokens, "daily_token_budget": 30000}
 
 
 @router.post("/discovery-candidates/{candidate_id}/assess")

@@ -1147,6 +1147,16 @@ async def admin_ai_assess_discovery_candidate(candidate_id: str, request: Reques
     )
 
 
+@app.post("/v1/admin/discovery-candidates/{candidate_id}/ai-assessment/retry")
+async def admin_retry_ai_assessment(candidate_id: str, request: Request,
+                                    session=Depends(require_admin)):
+    require_same_origin(request)
+    token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
+    return await source_governance_module.retry_discovery_candidate_ai_assessment(
+        candidate_id, authorization="Bearer " + token
+    )
+
+
 @app.post("/v1/admin/discovery-candidates/{candidate_id}/assess")
 async def admin_assess_discovery_candidate(candidate_id: str,
         payload: source_governance_module.SourceAssessment, request: Request,

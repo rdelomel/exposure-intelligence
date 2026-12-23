@@ -1,19 +1,20 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
+import uuid
 
 TOKEN = "source-discovery-test-token-" + ("x" * 40)
 
 
 def seed_candidate(worker, category="public_disclosure", verification_status="reachable"):
     now = datetime.now(timezone.utc).isoformat()
-    run_id = "11111111-1111-4111-8111-111111111111"
+    run_id = str(uuid.uuid4())
     worker.db.conn.execute(
         """INSERT INTO source_discovery_runs
            (run_id,campaign,categories_json,model,status,candidate_count,created_at)
            VALUES (?,?,?,?,?,?,?)""",
         (run_id, "Australian breach disclosures", f'["{category}"]', "test-model", "completed", 1, now),
     )
-    candidate_id = hashlib.sha256(f"candidate:{category}".encode()).hexdigest()
+    candidate_id = hashlib.sha256(f"candidate:{category}:{run_id}".encode()).hexdigest()
     worker.db.conn.execute(
         """INSERT INTO source_discovery_candidates
            (candidate_id,run_id,display_name,source_category,source_url,operator_name,summary,
@@ -21,7 +22,7 @@ def seed_candidate(worker, category="public_disclosure", verification_status="re
             ai_reasoning,created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (candidate_id, run_id, "Example breach disclosure feed", category,
-         "https://publisher.example.com/security", "Example Publisher",
+         f"https://publisher.example.com/security/{run_id}", "Example Publisher",
          "Public incident disclosures and data breach reporting.", 90, 85, "low",
          "unclear", "[]", "Candidate metadata only; rights require independent review.", now),
     )
@@ -500,3 +501,110 @@ def test_every_discovery_source_family_has_a_specialised_ai_profile():
     assert "Do not access marketplaces" in SOURCE_ASSESSMENT_PROFILES["initial_access_reporting"]
     assert "credentials" in SOURCE_ASSESSMENT_PROFILES["stealer_aggregate"]
     assert "Do not join private groups" in SOURCE_ASSESSMENT_PROFILES["public_telegram"]
+
+
+def test_failed_ai_assessment_can_be_requeued_without_approving_or_activating(worker):
+    auth = headers(worker)
+    candidate_id = seed_candidate(worker)
+    now = datetime.now(timezone.utc).isoformat()
+    worker.db.conn.execute(
+        """INSERT INTO source_discovery_candidate_assessments
+           (candidate_id,status,error_code,attempts,created_at,updated_at)
+           VALUES (?,'failed','provider_error',2,?,?)""",
+        (candidate_id, now, now),
+    )
+    response = worker.client.post(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/ai-assessment/retry",
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "queued"
+    row = worker.db.conn.execute(
+        "SELECT status,error_code,attempts,completed_at FROM source_discovery_candidate_assessments WHERE candidate_id=?",
+        (candidate_id,),
+    ).fetchone()
+    assert row["status"] == "queued"
+    assert row["error_code"] is None
+    assert row["attempts"] == 2
+    assert row["completed_at"] is None
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_assessments") == 0
+    assert worker.db.scalar("SELECT COUNT(*) FROM source_registry") == 2
+
+
+def test_assessment_retry_rejects_non_failed_candidate_job(worker):
+    auth = headers(worker)
+    candidate_id = seed_candidate(worker)
+    now = datetime.now(timezone.utc).isoformat()
+    worker.db.conn.execute(
+        """INSERT INTO source_discovery_candidate_assessments
+           (candidate_id,status,attempts,created_at,updated_at)
+           VALUES (?,'completed',1,?,?)""",
+        (candidate_id, now, now),
+    )
+    response = worker.client.post(
+        f"/internal/v1/source-governance/discovery-candidates/{candidate_id}/ai-assessment/retry",
+        headers=auth,
+    )
+    assert response.status_code == 409
+
+
+def test_assessment_worker_recovers_stale_running_job_as_retryable_failure(worker):
+    import asyncio
+    from source_governance_api import run_due_discovery_candidate_assessments
+
+    auth = headers(worker)
+    worker.env.OPENROUTER_API_KEY = "test-openrouter-key-long-enough"
+    candidate_id = seed_candidate(worker)
+    stale = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
+    worker.db.conn.execute(
+        """INSERT INTO source_discovery_candidate_assessments
+           (candidate_id,status,attempts,created_at,updated_at)
+           VALUES (?,'running',1,?,?)""",
+        (candidate_id, stale, stale),
+    )
+    result = asyncio.run(run_due_discovery_candidate_assessments())
+    row = worker.db.conn.execute(
+        "SELECT status,error_code FROM source_discovery_candidate_assessments WHERE candidate_id=?",
+        (candidate_id,),
+    ).fetchone()
+    assert result["processed"] == 0
+    assert row["status"] == "failed"
+    assert row["error_code"] == "stale_worker_timeout"
+
+
+def test_assessment_worker_stops_before_exceeding_daily_token_budget(worker, monkeypatch):
+    import asyncio
+    import source_governance_api
+
+    headers(worker)
+    worker.env.OPENROUTER_API_KEY = "test-openrouter-key-long-enough"
+    completed_id = seed_candidate(worker, category="research_blog")
+    candidate_id = seed_candidate(worker)
+    now = datetime.now(timezone.utc).isoformat()
+    worker.db.conn.execute(
+        """INSERT INTO source_discovery_candidate_assessments
+           (candidate_id,status,token_count,attempts,created_at,updated_at,completed_at)
+           VALUES (?,'completed',22000,1,?,?,?)""",
+        (completed_id, now, now, now),
+    )
+    worker.db.conn.execute(
+        """INSERT INTO source_discovery_candidate_assessments
+           (candidate_id,status,attempts,created_at,updated_at)
+           VALUES (?,'queued',0,?,?)""",
+        (candidate_id, now, now),
+    )
+    called = False
+
+    async def no_provider(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("provider must not be called above the daily budget")
+
+    monkeypatch.setattr(source_governance_api, "fetch", no_provider)
+    result = asyncio.run(source_governance_api.run_due_discovery_candidate_assessments())
+    assert result["processed"] == 0
+    assert result["status"] == "daily_token_budget_exhausted"
+    assert called is False
+    assert worker.db.scalar(
+        "SELECT status FROM source_discovery_candidate_assessments WHERE candidate_id=?", candidate_id
+    ) == "queued"
