@@ -128,3 +128,51 @@ def test_incident_worker_stops_if_tor_kill_switch_activates_after_claim(monkeypa
     assert result_payloads[0]["status"] == "failed"
     assert result_payloads[0]["error_code"] == "tor_research_disabled"
     assert result_payloads[0]["observations"] == []
+
+
+def test_incident_worker_rechecks_kill_switch_between_target_probes(monkeypatch):
+    task = {"task_id": "task-3", "source_ids": ["source-a", "source-b"]}
+    targets = [
+        {"source_id": "source-a", "target_id": "target-a"},
+        {"source_id": "source-b", "target_id": "target-b"},
+    ]
+    api_calls = iter([
+        {"disabled": False, "targets": targets},
+        {"disabled": False, "targets": targets},
+        {"disabled": True, "targets": []},
+    ])
+    result_payloads = []
+    collected = []
+
+    def api_request(method, path, payload=None):
+        return next(api_calls)
+
+    def incident_api_request(method, path, payload=None):
+        if method == "GET":
+            return {"tasks": [task]}
+        if path.endswith("/claim"):
+            return {"allowed_source_ids": ["source-a", "source-b"]}
+        result_payloads.append(payload)
+        return {"observations_inserted": len(payload["observations"])}
+
+    def run_collector(target, *, include_source_url=False):
+        collected.append(target["source_id"])
+        return ({
+            "status": "succeeded", "error_code": None,
+            "observations": [{
+                "source_reference": "notice-a",
+                "source_url": "http://examplev3.onion/research/notice-a",
+                "incident_type": "ransomware_claim",
+                "incident_date": None,
+            }],
+        }, 0)
+
+    monkeypatch.setattr(runner, "api_request", api_request)
+    monkeypatch.setattr(runner, "incident_api_request", incident_api_request)
+    monkeypatch.setattr(runner, "run_collector", run_collector)
+    monkeypatch.setenv("EI_DARK_WEB_WORKER_ID", "test-worker")
+
+    assert runner.incident_queue_main() == 0
+    assert collected == ["source-a"]
+    assert result_payloads[0]["status"] == "partial"
+    assert result_payloads[0]["error_code"] == "tor_research_disabled"
