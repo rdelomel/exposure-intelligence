@@ -122,9 +122,7 @@ def test_incident_worker_stops_if_tor_kill_switch_activates_after_claim(monkeypa
     monkeypatch.setattr(runner, "api_request", api_request)
     monkeypatch.setattr(runner, "incident_api_request", incident_api_request)
     monkeypatch.setattr(runner, "run_collector", forbidden_collector)
-    monkeypatch.setattr(runner.os, "environ", {
-        "EI_DARK_WEB_WORKER_ID": "test-worker"
-    })
+    monkeypatch.setenv("EI_DARK_WEB_WORKER_ID", "test-worker")
 
     assert runner.incident_queue_main() == 0
     assert result_payloads[0]["status"] == "failed"
