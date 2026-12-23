@@ -577,13 +577,14 @@ def test_assessment_worker_stops_before_exceeding_daily_token_budget(worker, mon
 
     headers(worker)
     worker.env.OPENROUTER_API_KEY = "test-openrouter-key-long-enough"
+    completed_id = seed_candidate(worker, category="research_blog")
     candidate_id = seed_candidate(worker)
     now = datetime.now(timezone.utc).isoformat()
     worker.db.conn.execute(
         """INSERT INTO source_discovery_candidate_assessments
            (candidate_id,status,token_count,attempts,created_at,updated_at,completed_at)
            VALUES (?,'completed',22000,1,?,?,?)""",
-        (hashlib.sha256(b"prior-completed-candidate").hexdigest(), now, now, now),
+        (completed_id, now, now, now),
     )
     worker.db.conn.execute(
         """INSERT INTO source_discovery_candidate_assessments
