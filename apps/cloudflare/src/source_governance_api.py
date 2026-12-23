@@ -234,7 +234,7 @@ async def ai_assess_candidate(candidate_id: str,
         if int(response.status) != 200:
             raise HTTPException(status_code=502, detail="AI assessment generation failed")
         data = await response.json()
-        output_text, _tokens = _extract_chat_completion_text(data)
+        output_text, assessment_tokens = _extract_chat_completion_text(data)
         draft = json.loads(output_text)
         if (not isinstance(draft, dict)
                 or draft.get("recommended_decision") not in {"deferred", "rejected", "approved"}
@@ -280,6 +280,9 @@ async def ai_assess_candidate(candidate_id: str,
         if not draft["permitted_purposes"]:
             draft["permitted_purposes"] = ["public_breach_reporting"]
         draft["model"] = str(data.get("model") or model)
+        research_usage = research_data.get("usage") if isinstance(research_data, dict) else None
+        research_tokens = research_usage.get("total_tokens", 0) if isinstance(research_usage, dict) else 0
+        draft["token_count"] = min(9000, max(1, int(research_tokens or 0) + int(assessment_tokens or 0)))
         draft["generated_at"] = _now()
         draft["human_review_required"] = True
         draft["permission_checkboxes_preselected"] = False
@@ -293,14 +296,14 @@ async def ai_assess_candidate(candidate_id: str,
             """INSERT INTO source_discovery_candidate_assessments
                (candidate_id,status,draft_json,model,token_count,error_code,attempts,
                 created_at,updated_at,completed_at)
-               VALUES (?,'completed',?,?,0,NULL,1,?,?,?)
+               VALUES (?,'completed',?,?,?,NULL,1,?,?,?)
                ON CONFLICT(candidate_id) DO UPDATE SET status='completed',
                  draft_json=excluded.draft_json,model=excluded.model,error_code=NULL,
                  attempts=source_discovery_candidate_assessments.attempts+1,
                  updated_at=excluded.updated_at,completed_at=excluded.completed_at"""
         ).bind(candidate_id, json.dumps(draft, separators=(",", ":")),
-               draft["model"], draft["generated_at"], draft["generated_at"],
-               draft["generated_at"]).run()
+               draft["model"], draft["token_count"], draft["generated_at"],
+               draft["generated_at"], draft["generated_at"]).run()
         return draft
     except HTTPException:
         raise
@@ -332,6 +335,15 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
     token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
     if len(token) < 32 or len(str(getattr(worker_env, "OPENROUTER_API_KEY", "") or "")) < 20:
         return {"status": "not_configured", "processed": 0}
+    today = datetime.now(timezone.utc).date().isoformat()
+    usage = await db.prepare(
+        """SELECT COALESCE(SUM(token_count),0) AS tokens
+           FROM source_discovery_candidate_assessments
+           WHERE status='completed' AND substr(updated_at,1,10)=?"""
+    ).bind(today).first()
+    used_tokens = int(usage["tokens"] or 0) if usage else 0
+    if used_tokens >= 30000:
+        return {"status": "daily_token_budget_exhausted", "processed": 0, "tokens": used_tokens}
     rows = (await db.prepare(
         """SELECT q.candidate_id FROM source_discovery_candidate_assessments q
            JOIN source_discovery_candidates c ON c.candidate_id=q.candidate_id
