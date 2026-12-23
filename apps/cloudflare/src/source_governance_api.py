@@ -282,7 +282,8 @@ async def ai_assess_candidate(candidate_id: str,
         draft["model"] = str(data.get("model") or model)
         research_usage = research_data.get("usage") if isinstance(research_data, dict) else None
         research_tokens = research_usage.get("total_tokens", 0) if isinstance(research_usage, dict) else 0
-        draft["token_count"] = min(9000, max(1, int(research_tokens or 0) + int(assessment_tokens or 0)))
+        measured_tokens = int(research_tokens or 0) + int(assessment_tokens or 0)
+        draft["token_count"] = min(9000, measured_tokens) if measured_tokens > 0 else 9000
         draft["generated_at"] = _now()
         draft["human_review_required"] = True
         draft["permission_checkboxes_preselected"] = False
