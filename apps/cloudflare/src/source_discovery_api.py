@@ -564,6 +564,12 @@ async def create_discovery_run(payload: DiscoveryRequest, authorization: str | N
                    item["reasoning"],now).first()
             if inserted:
                 accepted += 1
+                if item["category"] in {"public_disclosure", "research_blog", "licensed_feed"}:
+                    await db.prepare(
+                        """INSERT INTO source_discovery_candidate_assessments
+                           (candidate_id,status,created_at,updated_at)
+                           VALUES (?,'queued',?,?) ON CONFLICT(candidate_id) DO NOTHING"""
+                    ).bind(candidate_id, now, now).run()
         except Exception as exc:
             print(f"source discovery persistence error: {type(exc).__name__}")
     await db.prepare("UPDATE source_discovery_runs SET candidate_count=? WHERE run_id=?").bind(accepted,run_id).run()
