@@ -377,7 +377,15 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
     token = str(getattr(worker_env, "EI_SOURCE_DISCOVERY_TOKEN", "") or "")
     if len(token) < 32 or len(str(getattr(worker_env, "OPENROUTER_API_KEY", "") or "")) < 20:
         return {"status": "not_configured", "processed": 0}
-    today = datetime.now(timezone.utc).date().isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    today = now_dt.date().isoformat()
+    stale_before = (now_dt - timedelta(minutes=15)).isoformat()
+    await db.prepare(
+        """UPDATE source_discovery_candidate_assessments
+           SET status='failed',error_code='stale_worker_timeout',updated_at=?
+           WHERE status='running' AND updated_at < ?"""
+    ).bind(now, stale_before).run()
     usage = await db.prepare(
         """SELECT COALESCE(SUM(token_count),0) AS tokens
            FROM source_discovery_candidate_assessments
@@ -389,11 +397,13 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
     rows = (await db.prepare(
         """SELECT q.candidate_id FROM source_discovery_candidate_assessments q
            JOIN source_discovery_candidates c ON c.candidate_id=q.candidate_id
-           WHERE q.status='queued' AND c.review_status='pending'
+           WHERE q.status='queued' AND q.attempts < 5 AND c.review_status='pending'
            ORDER BY q.created_at LIMIT ?"""
     ).bind(max(1, min(max_items, 3))).all()).results
     processed = 0
     for row in rows:
+        if used_tokens + 9000 > 30000:
+            break
         candidate_id = row["candidate_id"]
         claimed = await db.prepare(
             """UPDATE source_discovery_candidate_assessments
@@ -412,7 +422,10 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
                 from source_discovery_api import verify_discovery_candidate
                 await verify_discovery_candidate(candidate_id, authorization="Bearer " + token)
             await ai_assess_candidate(candidate_id, authorization="Bearer " + token)
-            # ai_assess_candidate persists the completed draft.
+            saved = await db.prepare(
+                "SELECT token_count FROM source_discovery_candidate_assessments WHERE candidate_id=?"
+            ).bind(candidate_id).first()
+            used_tokens += int(saved["token_count"] or 9000) if saved else 9000
             processed += 1
         except Exception as exc:
             await db.prepare(
@@ -420,7 +433,8 @@ async def run_due_discovery_candidate_assessments(max_items: int = 2) -> dict:
                    SET status='failed',error_code=?,updated_at=?
                    WHERE candidate_id=? AND status='running'"""
             ).bind(type(exc).__name__[:80], _now(), candidate_id).run()
-    return {"status": "completed", "processed": processed, "considered": len(rows)}
+    return {"status": "completed", "processed": processed, "considered": len(rows),
+            "tokens_reserved_or_used": used_tokens, "daily_token_budget": 30000}
 
 
 @router.post("/discovery-candidates/{candidate_id}/assess")
