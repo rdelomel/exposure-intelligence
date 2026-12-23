@@ -33,7 +33,7 @@ SOURCE_ASSESSMENT_PROFILES = {
     "stealer_aggregate": "STEALER INTELLIGENCE: assess only licensed or otherwise explicitly authorised aggregate statistics and high-level trend reporting. Do not collect, inspect, query, or retain logs, credentials, tokens, malware samples, victim identifiers, or individual records. Verify aggregation, provenance, licence and re-identification risk.",
     "other": "OTHER SOURCE: identify the source family and intended intelligence value conservatively. Explain classification uncertainty and what evidence is needed before any use. Do not assume permission or safe access.",
 }
-REPORT_CATEGORIES = set(SOURCE_ASSESSMENT_PROFILES)
+AI_ASSESSMENT_CATEGORIES = set(SOURCE_ASSESSMENT_PROFILES)\nREPORT_CATEGORIES = {"public_disclosure", "research_blog", "licensed_feed"}
 
 
 def _https(value: str, field: str) -> str:
