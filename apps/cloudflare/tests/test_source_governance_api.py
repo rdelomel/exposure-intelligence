@@ -22,7 +22,7 @@ def seed_candidate(worker, category="public_disclosure", verification_status="re
             ai_reasoning,created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (candidate_id, run_id, "Example breach disclosure feed", category,
-         "https://publisher.example.com/security", "Example Publisher",
+         f"https://publisher.example.com/security/{run_id}", "Example Publisher",
          "Public incident disclosures and data breach reporting.", 90, 85, "low",
          "unclear", "[]", "Candidate metadata only; rights require independent review.", now),
     )
