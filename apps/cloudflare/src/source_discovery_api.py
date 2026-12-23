@@ -598,14 +598,16 @@ async def list_discovery_candidates(status: str = "pending", limit: int = 50,
         raise HTTPException(status_code=422, detail="Invalid candidate filter")
     where = "" if status == "all" else "WHERE review_status = ?"
     stmt = worker_env.DB.prepare(
-        f"""SELECT candidate_id,run_id,display_name,source_category,source_url,operator_name,
-                   summary,relevance_score,credibility_score,access_risk,permission_signal,
-                   evidence_json,ai_reasoning,review_status,promoted_candidate_id,created_at,
-                   verification_status,verification_checked_at,verification_http_status,
-                   verification_content_type,verification_result_json,source_kind,
-                   classification_confidence
-            FROM source_discovery_candidates {where}
-            ORDER BY relevance_score DESC,created_at DESC LIMIT ?"""
+        f"""SELECT c.candidate_id,c.run_id,c.display_name,c.source_category,c.source_url,c.operator_name,
+                   c.summary,c.relevance_score,c.credibility_score,c.access_risk,c.permission_signal,
+                   c.evidence_json,c.ai_reasoning,c.review_status,c.promoted_candidate_id,c.created_at,
+                   c.verification_status,c.verification_checked_at,c.verification_http_status,
+                   c.verification_content_type,c.verification_result_json,c.source_kind,
+                   c.classification_confidence,a.status AS assessment_status
+            FROM source_discovery_candidates c
+            LEFT JOIN source_discovery_candidate_assessments a ON a.candidate_id=c.candidate_id
+            {("WHERE c.review_status = ?" if status != "all" else "")}
+            ORDER BY c.relevance_score DESC,c.created_at DESC LIMIT ?"""
     )
     rows = (await (stmt.bind(limit) if status == "all" else stmt.bind(status,limit)).all()).results
     return {"count":len(rows),"candidates":rows}
