@@ -681,6 +681,48 @@ def observation(source,item,channel):
             "incident_date":None if is_ransomware_claim else date_only(item.get("incident_date","")),
             "data_categories":["unknown"],"confidence":item.get("confidence",20 if is_ransomware_claim else 40),"observed_at":now_iso()}
 
+def targeted_source_request_url(source, registered):
+    """Build a bounded query URL for an explicitly configured public JSON/RSS source.
+
+    Query configuration is source-owned and reviewed, not inferred from customer
+    identifiers. Only conventional query parameter names are allowed.
+    """
+    profile = source.get("query_profile")
+    if profile is None:
+        return registered
+    if not isinstance(profile, dict):
+        raise WorkerError("source_query_profile_invalid")
+    parameter = profile.get("parameter")
+    if parameter not in {"q", "query", "search", "term", "keywords"}:
+        raise WorkerError("source_query_parameter_not_allowed")
+    terms = profile.get("terms")
+    if (not isinstance(terms, list) or not 1 <= len(terms) <= 8
+        or any(not isinstance(term, str) for term in terms)):
+        raise WorkerError("source_query_terms_invalid")
+    clean = []
+    for term in terms:
+        value = " ".join(term.split()).strip()
+        if (not value or len(value) > 100 or "@" in value
+            or re.search(r"\b\+?\d[\d ()-]{7,}\d\b", value)
+            or any(ch in value for ch in ("\r", "\n", "\x00"))):
+            raise WorkerError("source_query_terms_invalid")
+        if value.casefold() not in {item.casefold() for item in clean}:
+            clean.append(value)
+    if not clean:
+        raise WorkerError("source_query_terms_invalid")
+    operator = profile.get("operator", "OR")
+    if operator not in {"OR", "AND"}:
+        raise WorkerError("source_query_operator_invalid")
+    expression = (" " + operator + " ").join('"' + term.replace('"', '\\"') + '"' for term in clean)
+    query_url = registered + "?" + urllib.parse.urlencode({parameter: expression})
+    if len(query_url) > 1800:
+        raise WorkerError("source_query_url_too_long")
+    parsed = urllib.parse.urlsplit(query_url)
+    if parsed.scheme != "https" or parsed.hostname != urllib.parse.urlsplit(registered).hostname:
+        raise WorkerError("source_query_url_not_allowed")
+    return query_url
+
+
 def collect_feed(task,channel):
     evidence,terms = [],terms_for(task)
     for source in task.get("sources",[]):
@@ -750,7 +792,8 @@ def collect_feed(task,channel):
                 if len(items) >= 20:
                     break
         else:
-            raw,ctype = request(registered,timeout=10)
+            query_url = targeted_source_request_url(source, registered) if channel == "deep_web" else registered
+            raw,ctype = request(query_url,timeout=10)
             if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
                 items = ransomware_live_items(raw,registered)
             elif parsed.path.rstrip("/").endswith("/manifest.json"):
