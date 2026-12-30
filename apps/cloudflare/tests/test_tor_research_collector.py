@@ -241,3 +241,56 @@ def test_unknown_onion_parser_profile_fails_closed():
     assert result.status == "skipped"
     assert result.error_code == "parser_profile_not_supported"
 
+def test_source_specific_parser_phrase_config_is_used():
+    html = b"<html><head><title>We have exfiltrated ExampleCo</title></head></html>"
+
+    async def fetch(url, max_bytes):
+        return FetchResponse(200, url, "text/html", html)
+
+    result = asyncio.run(collect_target(
+        approved_target(
+            max_pages=1,
+            parser_profile="ransomware_notice_v1",
+            parser_config={"ransomware_terms": ["we have exfiltrated"]},
+        ),
+        fetch,
+    ))
+    assert len(result.observations) == 1
+    assert result.observations[0].incident_type == "ransomware_claim"
+
+
+def test_empty_source_specific_phrase_list_disables_that_category():
+    html = b"<html><head><title>ExampleCo ransomware incident</title></head></html>"
+
+    async def fetch(url, max_bytes):
+        return FetchResponse(200, url, "text/html", html)
+
+    result = asyncio.run(collect_target(
+        approved_target(
+            max_pages=1,
+            parser_profile="ransomware_notice_v1",
+            parser_config={"ransomware_terms": []},
+        ),
+        fetch,
+    ))
+    assert result.observations == ()
+
+def test_malformed_source_specific_parser_config_fails_closed():
+    called = False
+
+    async def fetch(url, max_bytes):
+        nonlocal called
+        called = True
+        raise AssertionError("invalid parser config must not fetch")
+
+    result = asyncio.run(collect_target(
+        approved_target(
+            parser_profile="ransomware_notice_v1",
+            parser_config={"ransomware_terms": ["x" * 81]},
+        ),
+        fetch,
+    ))
+    assert result.status == "skipped"
+    assert result.error_code == "parser_config_invalid"
+    assert called is False
+

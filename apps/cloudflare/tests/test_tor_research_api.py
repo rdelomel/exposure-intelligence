@@ -324,3 +324,37 @@ def test_research_run_rejects_disabled_target_even_with_valid_token(worker):
         headers={"Authorization": f"Bearer {TOKEN}"},
     )
     assert response.status_code == 404
+
+def test_research_target_returns_source_specific_parser_config(worker):
+    configure_token(worker)
+    seed_approved_target(worker)
+    worker.db.conn.execute(
+        "UPDATE research_source_targets SET parser_profile=?, parser_config_json=? WHERE target_id=?",
+        ("ransomware_notice_v1", '{"ransomware_terms":["we have exfiltrated"],"breach_terms":[]}', "owned-onion-target"),
+    )
+    response = worker.client.get(
+        "/internal/v1/research/targets",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200, response.text
+    target = response.json()["targets"][0]
+    assert target["parser_config"] == {
+        "ransomware_terms": ["we have exfiltrated"],
+        "breach_terms": [],
+    }
+
+
+def test_research_target_with_invalid_parser_config_is_excluded(worker):
+    configure_token(worker)
+    seed_approved_target(worker)
+    worker.db.conn.execute(
+        "UPDATE research_source_targets SET parser_config_json=? WHERE target_id=?",
+        ('{"unknown_terms":["anything"]}', "owned-onion-target"),
+    )
+    response = worker.client.get(
+        "/internal/v1/research/targets",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"targets": [], "count": 0}
+

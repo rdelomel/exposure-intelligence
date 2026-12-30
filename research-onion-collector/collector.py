@@ -62,6 +62,14 @@ async def main() -> int:
 
     target_id = os.getenv("EI_TARGET_ID", "nas-synthetic-fixture")
     source_id = os.getenv("EI_SOURCE_ID", "nas-synthetic-fixture")
+    raw_parser_config = os.getenv("EI_PARSER_CONFIG_JSON", "{}")
+    try:
+        parser_config = json.loads(raw_parser_config)
+    except ValueError as exc:
+        raise SystemExit("EI_PARSER_CONFIG_JSON must be valid JSON") from exc
+    if not isinstance(parser_config, dict):
+        raise SystemExit("Parser configuration must be a JSON object")
+
     target = ResearchTarget(
         target_id=target_id,
         source_id=source_id,
@@ -75,6 +83,7 @@ async def main() -> int:
         authorised=True,
         review_current=True,
         parser_profile=os.getenv("EI_PARSER_PROFILE", "ei_meta_v1"),
+        parser_config=parser_config,
     )
 
     async with TorSocksTransport(

@@ -105,20 +105,25 @@ Do not place either token in this repository or in the Docker Compose file.
 
 ## Source-specific incident notice parser profiles
 
-Each approved research target now carries an explicit parser profile. Existing
+Each approved research target carries an explicit parser profile. Existing
 targets default to `ei_meta_v1`, which continues to require the three Exposure
 Intelligence metadata tags. A target may instead use `ransomware_notice_v1`
 for public incident-notice pages that do not publish those custom tags.
 
 The ransomware notice profile examines only the HTML title, Open Graph title,
-and H1/H2 headings. It classifies a small set of explicit ransomware, breach
-and security-advisory phrases and generates an opaque reference from the
-canonical page URL and bounded heading metadata. It does not inspect body
-paragraphs, links, file names, attachments, scripts, forms, credentials or
-personal records. Publication timestamps are not treated as incident dates.
+and H1/H2 headings. It classifies explicit ransomware, breach and
+security-advisory phrases and generates an opaque reference from the canonical
+page URL and bounded heading metadata. A target may override the phrase lists
+through its `parser_config_json` object using only `ransomware_terms`,
+`breach_terms` and `advisory_terms`. Each value must be a list of at most 20
+non-empty phrases, each no longer than 80 characters. An omitted category uses
+the built-in defaults; an explicitly empty list disables that category for the
+target. Unknown keys and malformed configurations fail closed.
 
-Parser profiles are stored per target and are returned only after the global
-Tor control, source approval, target approval, review date, onion origin and
-path scope checks pass. Unknown profiles fail closed. The parser does not
-discover targets or enable collection; the target and global kill switch
-remain disabled by default.
+The parser does not inspect body paragraphs, links, file names, attachments,
+scripts, forms, credentials or personal records. Publication timestamps are
+not treated as incident dates. Parser configuration is returned only after
+the global Tor control, source approval, target approval, review date, onion
+origin and path scope checks pass. Configuration does not discover targets or
+enable collection; the target and global kill switch remain disabled by
+default.

@@ -110,6 +110,7 @@ def run_collector(target: dict, *, include_source_url: bool = False) -> tuple[di
         "EI_ONION_ORIGIN": target["onion_origin"],
         "EI_START_PATH": target["start_path"],
         "EI_PARSER_PROFILE": target.get("parser_profile", "ei_meta_v1"),
+        "EI_PARSER_CONFIG_JSON": json.dumps(target.get("parser_config", {}), separators=(",", ":")),
         "EI_ALLOWED_PATH_PREFIXES_JSON": json.dumps(
             target["allowed_path_prefixes"], separators=(",", ":")
         ),
