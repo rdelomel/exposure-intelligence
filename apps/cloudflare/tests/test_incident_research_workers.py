@@ -742,10 +742,6 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         url = "https://publisher.example/security/feed.xml"
         self.assertEqual(worker.targeted_source_request_url({}, url), url)
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_nodebb_adapter_extracts_public_topic_metadata_only(self):
         payload = json.dumps({
             "topics": [{
@@ -787,3 +783,86 @@ if __name__ == "__main__":
         with self.assertRaises(worker.WorkerError):
             worker.nodebb_topic_items(b"[]", "https://forum.example/api/recent")
 
+
+
+    def test_source_usefulness_scores_explicit_au_freshness_and_provenance(self):
+        from source_quality import assess_source_usefulness
+        result = assess_source_usefulness(
+            [{
+                "source_id": "source-a",
+                "source_reference": "incident-123",
+                "source_url": "https://publisher.example/incidents/123",
+                "title": "Example Ltd reports ransomware incident",
+                "country_code": "AU",
+                "published": "2026-12-29T10:00:00Z",
+                "incident_key": "example-ltd:2026-12-29:ransomware",
+            }],
+            now="2026-12-30T00:00:00Z",
+        )
+        item = result["items"][0]
+        self.assertEqual(item["australian_relevance"], "explicit_au")
+        self.assertEqual(item["freshness"], "fresh")
+        self.assertEqual(item["reference_quality"], "strong")
+        self.assertEqual(item["corroboration"], "single_source")
+        self.assertGreaterEqual(item["score"], 50)
+
+    def test_source_usefulness_does_not_infer_australian_relevance_from_name(self):
+        from source_quality import assess_source_usefulness
+        result = assess_source_usefulness(
+            [{
+                "source_id": "source-a",
+                "source_reference": "incident-123",
+                "source_url": "https://publisher.example/incidents/123",
+                "title": "Australian Example Ltd reports incident",
+                "published": "2026-12-29T10:00:00Z",
+            }],
+            now="2026-12-30T00:00:00Z",
+        )
+        self.assertEqual(result["items"][0]["australian_relevance"], "unconfirmed")
+        self.assertNotEqual(result["items"][0]["australian_relevance"], "explicit_au")
+
+    def test_source_usefulness_identifies_independent_corroboration_and_duplicates(self):
+        from source_quality import assess_source_usefulness
+        base = {
+            "source_reference": "incident-123",
+            "source_url": "https://publisher.example/incidents/123",
+            "title": "Example Ltd reports ransomware incident",
+            "country_code": "AU",
+            "published": "2026-12-29T10:00:00Z",
+            "incident_key": "example-ltd:2026-12-29:ransomware",
+        }
+        result = assess_source_usefulness(
+            [{**base, "source_id": "source-a"},
+             {**base, "source_id": "source-b"},
+             {**base, "source_id": "source-a"}],
+            now="2026-12-30T00:00:00Z",
+        )
+        self.assertEqual(result["items"][0]["corroboration"], "multi_source")
+        self.assertEqual(result["items"][1]["corroboration"], "multi_source")
+        self.assertTrue(result["items"][2]["duplicate"])
+        self.assertEqual(result["summary"]["independently_corroborated"], 2)
+        self.assertEqual(result["summary"]["duplicates"], 1)
+
+    def test_source_usefulness_handles_stale_missing_and_future_dates(self):
+        from source_quality import assess_source_usefulness
+        observations = [
+            {"source_id": "old", "published": "2026-10-01T00:00:00Z"},
+            {"source_id": "missing"},
+            {"source_id": "future", "published": "2027-01-10T00:00:00Z"},
+        ]
+        result = assess_source_usefulness(observations, now="2026-12-30T00:00:00Z")
+        self.assertEqual([x["freshness"] for x in result["items"]],
+                         ["stale", "unknown", "unknown"])
+
+    def test_source_usefulness_rejects_invalid_input_without_crashing(self):
+        from source_quality import assess_source_usefulness
+        result = assess_source_usefulness(
+            [None, {"source_id": "", "source_url": "javascript:alert(1)"}],
+            now="2026-12-30T00:00:00Z",
+        )
+        self.assertEqual(len(result["items"]), 2)
+        self.assertEqual(result["items"][0]["reference_quality"], "weak")
+        self.assertEqual(result["items"][1]["reference_quality"], "weak")
+
+if __name__ == "__main__":
+    unittest.main()
