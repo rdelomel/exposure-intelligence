@@ -74,6 +74,7 @@ async def main() -> int:
         enabled=True,
         authorised=True,
         review_current=True,
+        parser_profile=os.getenv("EI_PARSER_PROFILE", "ei_meta_v1"),
     )
 
     async with TorSocksTransport(
