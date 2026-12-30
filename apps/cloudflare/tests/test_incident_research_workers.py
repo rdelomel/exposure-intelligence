@@ -16,6 +16,11 @@ spec = importlib.util.spec_from_file_location("ei_incident_worker", WORKER_PATH)
 worker = importlib.util.module_from_spec(spec)
 assert spec and spec.loader
 spec.loader.exec_module(worker)
+QUALITY_PATH = ROOT / "incident-research-workers" / "source_quality.py"
+quality_spec = importlib.util.spec_from_file_location("ei_source_quality", QUALITY_PATH)
+source_quality = importlib.util.module_from_spec(quality_spec)
+assert quality_spec and quality_spec.loader
+quality_spec.loader.exec_module(source_quality)
 
 
 class IncidentResearchWorkerTests(unittest.TestCase):
@@ -786,7 +791,7 @@ class IncidentResearchWorkerTests(unittest.TestCase):
 
 
     def test_source_usefulness_scores_explicit_au_freshness_and_provenance(self):
-        from source_quality import assess_source_usefulness
+        assess_source_usefulness = source_quality.assess_source_usefulness
         result = assess_source_usefulness(
             [{
                 "source_id": "source-a",
@@ -807,7 +812,7 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertGreaterEqual(item["score"], 50)
 
     def test_source_usefulness_does_not_infer_australian_relevance_from_name(self):
-        from source_quality import assess_source_usefulness
+        assess_source_usefulness = source_quality.assess_source_usefulness
         result = assess_source_usefulness(
             [{
                 "source_id": "source-a",
@@ -822,7 +827,7 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertNotEqual(result["items"][0]["australian_relevance"], "explicit_au")
 
     def test_source_usefulness_identifies_independent_corroboration_and_duplicates(self):
-        from source_quality import assess_source_usefulness
+        assess_source_usefulness = source_quality.assess_source_usefulness
         base = {
             "source_reference": "incident-123",
             "source_url": "https://publisher.example/incidents/123",
@@ -844,7 +849,7 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(result["summary"]["duplicates"], 1)
 
     def test_source_usefulness_handles_stale_missing_and_future_dates(self):
-        from source_quality import assess_source_usefulness
+        assess_source_usefulness = source_quality.assess_source_usefulness
         observations = [
             {"source_id": "old", "published": "2026-10-01T00:00:00Z"},
             {"source_id": "missing"},
@@ -855,7 +860,7 @@ class IncidentResearchWorkerTests(unittest.TestCase):
                          ["stale", "unknown", "unknown"])
 
     def test_source_usefulness_rejects_invalid_input_without_crashing(self):
-        from source_quality import assess_source_usefulness
+        assess_source_usefulness = source_quality.assess_source_usefulness
         result = assess_source_usefulness(
             [None, {"source_id": "", "source_url": "javascript:alert(1)"}],
             now="2026-12-30T00:00:00Z",
