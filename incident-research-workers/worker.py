@@ -224,6 +224,102 @@ def ransomware_live_items(payload, registered):
 
 
 
+
+def discourse_topic_items(payload, registered):
+    """Extract public Discourse topic-title metadata only; never inspect posts or replies."""
+    parsed = safe_registered_url(registered)
+    if parsed.path.rstrip("/") not in {"/latest.json", "/search.json"}:
+        raise WorkerError("discourse_endpoint_not_allowed")
+    try:
+        data = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("discourse_json_invalid") from exc
+    topics = data.get("topic_list", {}).get("topics") if isinstance(data, dict) else None
+    if not isinstance(topics, list) and isinstance(data, dict):
+        topics = data.get("topics")
+    if not isinstance(topics, list):
+        raise WorkerError("discourse_response_shape_invalid")
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    items = []
+    for row in topics[:100]:
+        if not isinstance(row, dict):
+            continue
+        topic_id = row.get("id")
+        slug = row.get("slug")
+        title = row.get("title")
+        if (not isinstance(topic_id, int) or topic_id < 1
+            or not isinstance(slug, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", slug)
+            or not isinstance(title, str)):
+            continue
+        title = " ".join(title.split()).strip()
+        if not title or len(title) > 240:
+            continue
+        created = row.get("created_at") or row.get("last_posted_at") or ""
+        if not isinstance(created, str):
+            created = ""
+        created = created[:40]
+        items.append({
+            "title": "Public Discourse forum topic: " + title,
+            "url": f"{origin}/t/{slug}/{topic_id}",
+            "published": created,
+            "incident_date": None,
+            "reference": f"discourse-topic:{topic_id}",
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 20,
+        })
+    return items
+
+
+
+def flarum_discussion_items(payload, registered):
+    """Extract public Flarum discussion titles and timestamps only."""
+    parsed = safe_registered_url(registered)
+    if parsed.path.rstrip("/") != "/api/discussions":
+        raise WorkerError("flarum_endpoint_not_allowed")
+    try:
+        data = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("flarum_json_invalid") from exc
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise WorkerError("flarum_response_shape_invalid")
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    items = []
+    for row in rows[:100]:
+        if not isinstance(row, dict):
+            continue
+        discussion_id = row.get("id")
+        attrs = row.get("attributes")
+        if not isinstance(discussion_id, str) or not re.fullmatch(r"[1-9][0-9]{0,11}", discussion_id):
+            continue
+        if not isinstance(attrs, dict):
+            continue
+        title = attrs.get("title")
+        slug = attrs.get("slug")
+        if not isinstance(title, str) or not isinstance(slug, str):
+            continue
+        title = " ".join(title.split()).strip()
+        slug = " ".join(slug.split()).strip()
+        if not title or len(title) > 240 or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", slug):
+            continue
+        created = attrs.get("createdAt") or attrs.get("lastPostedAt") or ""
+        if not isinstance(created, str):
+            created = ""
+        items.append({
+            "title": "Public Flarum forum topic: " + title,
+            "url": f"{origin}/d/{discussion_id}-{slug}",
+            "published": created[:40],
+            "incident_date": None,
+            "reference": f"flarum-discussion:{discussion_id}",
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 20,
+        })
+    return items
+
+
 def otx_pulse_items(payload, registered):
     """Extract pulse-level OTX metadata only; never read descriptions or indicators."""
     parsed = safe_registered_url(registered)
@@ -794,7 +890,11 @@ def collect_feed(task,channel):
         else:
             query_url = targeted_source_request_url(source, registered) if channel == "deep_web" else registered
             raw,ctype = request(query_url,timeout=10)
-            if parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
+            if parsed.path.rstrip("/") in {"/latest.json", "/search.json"}:
+                items = discourse_topic_items(raw,registered)
+            elif parsed.path.rstrip("/") == "/api/discussions":
+                items = flarum_discussion_items(raw,registered)
+            elif parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
                 items = ransomware_live_items(raw,registered)
             elif parsed.path.rstrip("/").endswith("/manifest.json"):
                 items = misp_manifest_items(raw,registered)
