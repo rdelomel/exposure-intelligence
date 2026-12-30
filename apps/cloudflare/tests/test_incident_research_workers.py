@@ -653,6 +653,47 @@ class IncidentResearchWorkerTests(unittest.TestCase):
             worker.discourse_topic_items(b"[]", "https://forum.example/latest.json")
 
 
+
+    def test_flarum_adapter_extracts_public_discussion_metadata_only(self):
+        payload = json.dumps({"data": [{
+            "type": "discussions", "id": "73",
+            "attributes": {
+                "title": "Australian organisation reports a security incident",
+                "slug": "australian-security-incident",
+                "createdAt": "2026-12-28T09:00:00Z",
+                "lastPostedAt": "2026-12-29T10:00:00Z",
+                "commentCount": 17,
+                "isLocked": False,
+                "content": "DO NOT RETAIN POST CONTENT",
+            },
+            "relationships": {"user": {"data": {"id": "private-user"}}},
+        }]}).encode()
+        records = worker.flarum_discussion_items(payload, "https://forum.example/api/discussions")
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["url"], "https://forum.example/d/73-australian-security-incident")
+        self.assertEqual(records[0]["reference"], "flarum-discussion:73")
+        self.assertIn("security incident", records[0]["title"])
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertEqual(records[0]["confidence"], 20)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("DO NOT RETAIN", str(records))
+        self.assertNotIn("private-user", str(records))
+        self.assertNotIn("relationships", str(records))
+
+    def test_flarum_adapter_rejects_invalid_rows_and_wrong_endpoint(self):
+        payload = json.dumps({"data": [
+            {"id": "1", "attributes": {"title": "Valid notice", "slug": "valid-notice"}},
+            {"id": "0", "attributes": {"title": "Invalid ID", "slug": "invalid"}},
+            {"id": "2", "attributes": {"title": "Bad slug", "slug": "../bad"}},
+        ]}).encode()
+        records = worker.flarum_discussion_items(payload, "https://forum.example/api/discussions")
+        self.assertEqual([item["reference"] for item in records], ["flarum-discussion:1"])
+        with self.assertRaises(worker.WorkerError):
+            worker.flarum_discussion_items(payload, "https://forum.example/api/users")
+        with self.assertRaises(worker.WorkerError):
+            worker.flarum_discussion_items(b"[]", "https://forum.example/api/discussions")
+
+
     def test_targeted_deep_web_query_profile_builds_bounded_provider_query(self):
         source = {
             "source_id": "targeted-public-forum",
