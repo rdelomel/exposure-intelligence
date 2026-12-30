@@ -390,3 +390,21 @@ URL and publication metadata are submitted; response bodies and arbitrary
 record fields are discarded. This capability does not discover forums, bypass
 login walls, crawl private communities, or activate a source. A public endpoint
 must be registered, reviewed and separately approved before a worker can query it.
+
+
+## Public Discourse incident-forum adapter
+
+The open-web and deep-web workers support public, unauthenticated Discourse
+topic metadata endpoints at a registered host's `/latest.json` or
+`/search.json`. This is a reusable adapter for public incident and security
+forums that expose the standard Discourse API. A deep-web source can use the
+bounded source-owned query profile described above to submit its reviewed
+search terms to `/search.json`.
+
+The adapter reads only topic ID, slug, title and a publication timestamp. It
+does not inspect topic posts, excerpts, replies, usernames, attachments or
+linked destinations. Topic titles are matched transiently against the incident
+query and emitted as low-confidence, unverified claims; they are not proof of
+an incident or personal exposure. The exact registered HTTPS origin is
+preserved when constructing topic links. A forum must be separately assessed,
+approved and activated before it can receive collection tasks.
