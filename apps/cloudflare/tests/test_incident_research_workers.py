@@ -5,6 +5,7 @@ import io
 import json
 import time
 import urllib.error
+import urllib.parse
 from unittest import mock
 from pathlib import Path
 import unittest
