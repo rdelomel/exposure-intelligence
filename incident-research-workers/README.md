@@ -413,3 +413,15 @@ approved and activated before it can receive collection tasks.
 ### Public Flarum incident-forum adapter
 
 The worker also supports the public Flarum JSON API at a registered host's `/api/discussions` endpoint. It extracts only discussion ID, slug, title and creation/last-posted timestamp. It does not read post content, user relationships, comments, attachments or linked resources. Results are marked as low-confidence unverified claims. As with Discourse, the source must be separately assessed, approved and activated; this adapter does not register or enable a forum.
+
+
+### Public NodeBB incident-forum adapter
+
+The worker supports public, unauthenticated NodeBB topic metadata through a
+registered host's `/api/recent` endpoint. It extracts only topic ID, slug,
+title and an optional publication timestamp, then constructs the topic URL
+using the registered HTTPS origin. It does not retain post content, teasers,
+usernames, user records, attachments or linked resources. Results are
+low-confidence unverified claims and cannot establish an incident or personal
+exposure. A NodeBB source must be separately assessed, approved and activated;
+the adapter does not discover or enable sources.

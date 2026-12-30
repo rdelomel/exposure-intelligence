@@ -744,3 +744,46 @@ class IncidentResearchWorkerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_nodebb_adapter_extracts_public_topic_metadata_only(self):
+        payload = json.dumps({
+            "topics": [{
+                "tid": 314,
+                "slug": "australian-security-incident",
+                "title": "Australian organisation reports a ransomware incident",
+                "timestampISO": "2026-12-29T10:00:00.000Z",
+                "postcount": 14,
+                "teaser": "DO NOT RETAIN POST CONTENT",
+                "users": [{"username": "private-user"}],
+            }]
+        }).encode()
+        endpoint = "https://forum.example/api/recent"
+        records = worker.nodebb_topic_items(payload, endpoint)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["url"], "https://forum.example/topic/314/australian-security-incident")
+        self.assertEqual(records[0]["reference"], "nodebb-topic:314")
+        self.assertIn("ransomware incident", records[0]["title"])
+        self.assertEqual(records[0]["reported_status"], "unverified_claim")
+        self.assertEqual(records[0]["confidence"], 20)
+        self.assertIsNone(records[0]["incident_date"])
+        self.assertNotIn("DO NOT RETAIN", str(records))
+        self.assertNotIn("private-user", str(records))
+        self.assertNotIn("teaser", str(records))
+
+    def test_nodebb_adapter_rejects_invalid_rows_and_wrong_endpoint(self):
+        payload = json.dumps({"topics": [
+            {"tid": 1, "slug": "valid-topic", "title": "Valid public notice"},
+            {"tid": "0", "slug": "zero", "title": "Invalid ID"},
+            {"tid": 2, "slug": "../bad", "title": "Invalid slug"},
+            {"tid": 3, "slug": "bad-title", "title": "x" * 241},
+        ]}).encode()
+        records = worker.nodebb_topic_items(payload, "https://forum.example/api/recent")
+        self.assertEqual([item["reference"] for item in records], ["nodebb-topic:1"])
+        with self.assertRaises(worker.WorkerError):
+            worker.nodebb_topic_items(payload, "https://attacker.example/api/recent")
+        with self.assertRaises(worker.WorkerError):
+            worker.nodebb_topic_items(payload, "https://forum.example/api/users")
+        with self.assertRaises(worker.WorkerError):
+            worker.nodebb_topic_items(b"[]", "https://forum.example/api/recent")
+
