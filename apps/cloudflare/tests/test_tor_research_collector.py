@@ -167,3 +167,77 @@ def test_rejects_explicit_start_path_outside_allowed_scope():
     ))
     assert result.status == "skipped"
     assert result.error_code == "invalid_start_path"
+
+
+def test_ransomware_notice_profile_extracts_only_title_and_headings():
+    html = b"""
+    <html><head><title>Example Company ransomware incident</title></head>
+    <body>
+      <h1>Example Company</h1>
+      <p>Body mentions breach and contains private personal records that must not be used.</p>
+    </body></html>
+    """
+
+    async def fetch(url, max_bytes):
+        return FetchResponse(200, url, "text/html", html)
+
+    result = asyncio.run(collect_target(
+        approved_target(max_pages=1, parser_profile="ransomware_notice_v1"), fetch
+    ))
+    assert result.status == "succeeded"
+    assert len(result.observations) == 1
+    observation = result.observations[0]
+    assert observation.incident_type == "ransomware_claim"
+    assert observation.source_reference.startswith("onion-")
+    assert len(observation.source_reference) == 38
+    assert observation.incident_date is None
+    assert "private personal records" not in str(observation)
+
+
+def test_ransomware_notice_profile_does_not_classify_arbitrary_body_text():
+    html = b"""
+    <html><head><title>Company home page</title></head>
+    <body><p>Ransomware and data breach are mentioned in unrelated commentary.</p></body>
+    </html>
+    """
+
+    async def fetch(url, max_bytes):
+        return FetchResponse(200, url, "text/html", html)
+
+    result = asyncio.run(collect_target(
+        approved_target(max_pages=1, parser_profile="ransomware_notice_v1"), fetch
+    ))
+    assert result.observations == ()
+
+
+def test_ransomware_notice_profile_preserves_explicit_ei_metadata():
+    html = b"""
+    <html><head>
+      <meta name="ei:incident-type" content="breach_notice">
+      <meta name="ei:source-reference" content="publisher-notice-123">
+      <meta name="ei:incident-date" content="2026-12-20">
+      <title>Security notice</title>
+    </head></html>
+    """
+
+    async def fetch(url, max_bytes):
+        return FetchResponse(200, url, "text/html", html)
+
+    result = asyncio.run(collect_target(
+        approved_target(max_pages=1, parser_profile="ransomware_notice_v1"), fetch
+    ))
+    assert result.observations[0].source_reference == "publisher-notice-123"
+    assert result.observations[0].incident_type == "breach_notice"
+    assert result.observations[0].incident_date == "2026-12-20"
+
+
+def test_unknown_onion_parser_profile_fails_closed():
+    async def fetch(url, max_bytes):
+        raise AssertionError("unsupported parser must not fetch")
+
+    result = asyncio.run(collect_target(
+        approved_target(parser_profile="generic_html_v9"), fetch
+    ))
+    assert result.status == "skipped"
+    assert result.error_code == "parser_profile_not_supported"
+

@@ -49,6 +49,7 @@ class ResearchTarget:
     enabled: bool = False
     authorised: bool = False
     review_current: bool = False
+    parser_profile: str = "ei_meta_v1"
 
 
 @dataclass(frozen=True)
@@ -136,28 +137,67 @@ class _MetadataParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.links: list[str] = []
         self.metadata: dict[str, str] = {}
+        self.headings: list[str] = []
+        self._capture_heading = False
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag.lower() == "a":
+        tag = tag.lower()
+        if tag == "a":
             href = attrs.get("href")
-            if href:
+            if href and len(self.links) < 100:
                 self.links.append(href)
-        if tag.lower() == "meta":
-            name = (attrs.get("name") or "").strip().lower()
+        if tag in {"title", "h1", "h2"}:
+            self._capture_heading = True
+        if tag == "meta":
+            name = (attrs.get("name") or attrs.get("property") or "").strip().lower()
             content = (attrs.get("content") or "").strip()
             if name in {
                 "ei:incident-type",
                 "ei:incident-date",
                 "ei:source-reference",
+                "og:title",
             } and content:
-                self.metadata[name] = content
+                self.metadata[name] = content[:300]
+
+    def handle_endtag(self, tag):
+        if tag.lower() in {"title", "h1", "h2"}:
+            self._capture_heading = False
+
+    def handle_data(self, data):
+        if self._capture_heading and data.strip() and len(self.headings) < 12:
+            value = " ".join(data.split())[:200]
+            if value:
+                self.headings.append(value)
 
 
-def _extract_observation(source_id: str, url: str, parser: _MetadataParser) -> ResearchObservation | None:
+def _extract_observation(
+    source_id: str, url: str, parser: _MetadataParser,
+    parser_profile: str = "ei_meta_v1",
+) -> ResearchObservation | None:
     incident_type = parser.metadata.get("ei:incident-type", "").lower()
     source_reference = parser.metadata.get("ei:source-reference", "")
     incident_date = parser.metadata.get("ei:incident-date") or None
+
+    if parser_profile == "ransomware_notice_v1" and (
+        incident_type not in INCIDENT_TYPES or not OPAQUE_REFERENCE.fullmatch(source_reference)
+    ):
+        title_text = " ".join(
+            [parser.metadata.get("og:title", ""), *parser.headings]
+        ).casefold()[:800]
+        if re.search(r"\b(ransomware|we hacked|we have hacked|victim of attack|leak site)\b", title_text):
+            incident_type = "ransomware_claim"
+        elif re.search(r"\b(data breach|security incident|cyber incident|data leak|unauthori[sz]ed access)\b", title_text):
+            incident_type = "breach_notice"
+        elif re.search(r"\b(security advisory|vulnerability disclosure)\b", title_text):
+            incident_type = "security_advisory"
+        else:
+            return None
+        source_reference = "onion-" + sha256(
+            (_canonical_url(url) + "\n" + title_text).encode("utf-8")
+        ).hexdigest()[:32]
+    elif parser_profile not in {"ei_meta_v1", "ransomware_notice_v1"}:
+        return None
 
     if incident_type not in INCIDENT_TYPES or not OPAQUE_REFERENCE.fullmatch(source_reference):
         return None
@@ -190,6 +230,8 @@ async def collect_target(
     """
     if not (target.enabled and target.authorised and target.review_current):
         return CollectionResult("skipped", 0, 0, 0, (), "target_not_approved")
+    if target.parser_profile not in {"ei_meta_v1", "ransomware_notice_v1"}:
+        return CollectionResult("skipped", 0, 0, 0, (), "parser_profile_not_supported")
     if not 1 <= target.max_pages <= 10 or not 0 <= target.max_depth <= 2:
         return CollectionResult("skipped", 0, 0, 0, (), "target_budget_invalid")
     if not 1024 <= target.max_bytes_per_page <= 262144:
@@ -260,7 +302,7 @@ async def collect_target(
             continue
         parser = _MetadataParser()
         parser.feed(html)
-        observation = _extract_observation(target.source_id, canonical, parser)
+        observation = _extract_observation(target.source_id, canonical, parser, target.parser_profile)
         if observation:
             observations[observation.document_fingerprint] = observation
 

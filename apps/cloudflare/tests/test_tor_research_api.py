@@ -76,6 +76,10 @@ def test_research_targets_reject_invalid_service_token(worker):
 def test_research_target_is_returned_only_when_approved_and_current(worker):
     configure_token(worker)
     seed_approved_target(worker)
+    worker.db.conn.execute(
+        "UPDATE research_source_targets SET parser_profile=? WHERE target_id=?",
+        ("ransomware_notice_v1", "owned-onion-target"),
+    )
     response = worker.client.get(
         "/internal/v1/research/targets",
         headers={"Authorization": f"Bearer {TOKEN}"},
@@ -87,6 +91,7 @@ def test_research_target_is_returned_only_when_approved_and_current(worker):
     assert target["target_id"] == "owned-onion-target"
     assert target["start_path"] == "/research/index.html"
     assert target["max_pages"] == 3
+    assert target["parser_profile"] == "ransomware_notice_v1"
     assert "authorisation_reference" not in target
 
 

@@ -102,3 +102,23 @@ claims. The normal manual/default target run and `--fixture-once` mode are uncha
 
 Run this command under a host-level scheduler only after a successful manual test.
 Do not place either token in this repository or in the Docker Compose file.
+
+## Source-specific incident notice parser profiles
+
+Each approved research target now carries an explicit parser profile. Existing
+targets default to `ei_meta_v1`, which continues to require the three Exposure
+Intelligence metadata tags. A target may instead use `ransomware_notice_v1`
+for public incident-notice pages that do not publish those custom tags.
+
+The ransomware notice profile examines only the HTML title, Open Graph title,
+and H1/H2 headings. It classifies a small set of explicit ransomware, breach
+and security-advisory phrases and generates an opaque reference from the
+canonical page URL and bounded heading metadata. It does not inspect body
+paragraphs, links, file names, attachments, scripts, forms, credentials or
+personal records. Publication timestamps are not treated as incident dates.
+
+Parser profiles are stored per target and are returned only after the global
+Tor control, source approval, target approval, review date, onion origin and
+path scope checks pass. Unknown profiles fail closed. The parser does not
+discover targets or enable collection; the target and global kill switch
+remain disabled by default.
