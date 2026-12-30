@@ -172,6 +172,26 @@ class _MetadataParser(HTMLParser):
                 self.headings.append(value)
 
 
+def _valid_parser_config(value: dict | None) -> bool:
+    if value is None:
+        return True
+    allowed = {"ransomware_terms", "breach_terms", "advisory_terms"}
+    if not isinstance(value, dict) or set(value) - allowed:
+        return False
+    for phrases in value.values():
+        if (
+            not isinstance(phrases, (list, tuple))
+            or len(phrases) > 20
+            or any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 80 for item in phrases)
+        ):
+            return False
+    return True
+
+
+def _matches_phrase(text: str, phrase: str) -> bool:
+    return bool(re.search(r"(?<!\\w)" + re.escape(phrase.strip().casefold()) + r"(?!\\w)", text))
+
+
 def _extract_observation(
     source_id: str, url: str, parser: _MetadataParser,
     parser_profile: str = "ei_meta_v1",
@@ -196,11 +216,11 @@ def _extract_observation(
             key: tuple((parser_config or {}).get(key, defaults[key]))
             for key in defaults
         }
-        if any(term.casefold() in title_text for term in terms["ransomware_terms"]):
+        if any(_matches_phrase(title_text, term) for term in terms["ransomware_terms"]):
             incident_type = "ransomware_claim"
-        elif any(term.casefold() in title_text for term in terms["breach_terms"]):
+        elif any(_matches_phrase(title_text, term) for term in terms["breach_terms"]):
             incident_type = "breach_notice"
-        elif any(term.casefold() in title_text for term in terms["advisory_terms"]):
+        elif any(_matches_phrase(title_text, term) for term in terms["advisory_terms"]):
             incident_type = "security_advisory"
         else:
             return None
@@ -243,6 +263,8 @@ async def collect_target(
         return CollectionResult("skipped", 0, 0, 0, (), "target_not_approved")
     if target.parser_profile not in {"ei_meta_v1", "ransomware_notice_v1"}:
         return CollectionResult("skipped", 0, 0, 0, (), "parser_profile_not_supported")
+    if not _valid_parser_config(target.parser_config):
+        return CollectionResult("skipped", 0, 0, 0, (), "parser_config_invalid")
     if not 1 <= target.max_pages <= 10 or not 0 <= target.max_depth <= 2:
         return CollectionResult("skipped", 0, 0, 0, (), "target_budget_invalid")
     if not 1024 <= target.max_bytes_per_page <= 262144:
