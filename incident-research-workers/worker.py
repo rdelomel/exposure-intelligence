@@ -320,6 +320,56 @@ def flarum_discussion_items(payload, registered):
     return items
 
 
+
+def nodebb_topic_items(payload, registered):
+    """Extract public NodeBB topic metadata only; never inspect posts or user records."""
+    parsed = safe_registered_url(registered)
+    if parsed.path.rstrip("/") != "/api/recent":
+        raise WorkerError("nodebb_endpoint_not_allowed")
+    try:
+        data = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkerError("nodebb_json_invalid") from exc
+    topics = data.get("topics") if isinstance(data, dict) else None
+    if not isinstance(topics, list):
+        raise WorkerError("nodebb_response_shape_invalid")
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    items = []
+    for row in topics[:100]:
+        if not isinstance(row, dict):
+            continue
+        topic_id = row.get("tid")
+        if isinstance(topic_id, int):
+            topic_id = str(topic_id)
+        slug = row.get("slug")
+        title = row.get("title")
+        if (
+            not isinstance(topic_id, str)
+            or not re.fullmatch(r"[1-9][0-9]{0,11}", topic_id)
+            or not isinstance(slug, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", slug)
+            or not isinstance(title, str)
+        ):
+            continue
+        title = " ".join(title.split()).strip()
+        if not title or len(title) > 240:
+            continue
+        published = row.get("timestampISO") or row.get("lastposttimeISO") or ""
+        if not isinstance(published, str):
+            published = ""
+        items.append({
+            "title": "Public NodeBB forum topic: " + title,
+            "url": f"{origin}/topic/{topic_id}/{slug}",
+            "published": published[:40],
+            "incident_date": None,
+            "reference": f"nodebb-topic:{topic_id}",
+            "reported_status": "unverified_claim",
+            "evidence_type": "other",
+            "confidence": 20,
+        })
+    return items
+
+
 def otx_pulse_items(payload, registered):
     """Extract pulse-level OTX metadata only; never read descriptions or indicators."""
     parsed = safe_registered_url(registered)
@@ -892,6 +942,8 @@ def collect_feed(task,channel):
             raw,ctype = request(query_url,timeout=10)
             if parsed.path.rstrip("/") in {"/latest.json", "/search.json"}:
                 items = discourse_topic_items(raw,registered)
+            elif parsed.path.rstrip("/") == "/api/recent":
+                items = nodebb_topic_items(raw,registered)
             elif parsed.path.rstrip("/") == "/api/discussions":
                 items = flarum_discussion_items(raw,registered)
             elif parsed.hostname and parsed.hostname.casefold() == "api.ransomware.live":
