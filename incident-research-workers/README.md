@@ -408,3 +408,8 @@ query and emitted as low-confidence, unverified claims; they are not proof of
 an incident or personal exposure. The exact registered HTTPS origin is
 preserved when constructing topic links. A forum must be separately assessed,
 approved and activated before it can receive collection tasks.
+
+
+### Public Flarum incident-forum adapter
+
+The worker also supports the public Flarum JSON API at a registered host's `/api/discussions` endpoint. It extracts only discussion ID, slug, title and creation/last-posted timestamp. It does not read post content, user relationships, comments, attachments or linked resources. Results are marked as low-confidence unverified claims. As with Discourse, the source must be separately assessed, approved and activated; this adapter does not register or enable a forum.
