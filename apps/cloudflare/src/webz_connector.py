@@ -205,7 +205,7 @@ class WebzClient:
 
 def profile_source_interest(client: WebzClient, query: str, *, products=None) -> dict:
     """Run a bounded, low-credit source-interest profile; never persists results."""
-    selected = list(products or ("news", "blogs", "forums", "dark_web"))
+    selected = list(products or ("news", "blogs", "forums", "reviews", "dark_web"))
     if len(selected) > 5 or any(p not in PRODUCTS for p in selected):
         raise WebzError("invalid_product_selection")
     profiles = {}
