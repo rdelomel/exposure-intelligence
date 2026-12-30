@@ -355,3 +355,38 @@ source content is discarded immediately and only redacted findings leave the
 scanner process. Never log scanner input, exception text containing input,
 matched values or snippets. The returned line number is a triage locator,
 not permission to fetch or retain surrounding source.
+
+## Source-specific targeted deep-web queries
+
+Registered public HTTPS JSON and RSS/Atom sources can optionally define a
+`query_profile` in their source record. This makes a deep-web source a targeted
+monitor rather than a generic feed poll: the profile selects one provider query
+parameter (`q`, `query`, `search`, `term` or `keywords`), up to eight short
+source-approved phrases, and an `OR` (default) or `AND` operator.
+
+Example source metadata (illustrative only; not a real source or approval):
+
+    {
+      "source_id": "approved-public-forum-search",
+      "source_url": "https://forum.example/public/search.json",
+      "query_profile": {
+        "parameter": "q",
+        "operator": "AND",
+        "terms": ["Australian organisation", "ransomware notice"]
+      }
+    }
+
+The worker URL-encodes the query, preserves the registered HTTPS host and path,
+and rejects email addresses, phone-like strings, oversized phrases, unsupported
+parameters and invalid operators. The query profile is source-owned and must be
+reviewed with the source; it is not generated from a customer's identity or
+verified identifiers. A source without a query profile continues to use its
+registered feed URL unchanged. Query profiles are applied only to the generic
+deep-web JSON/RSS adapter, not to provider-specific API adapters.
+
+The returned feed entries still pass through the existing same-origin URL
+validation and task-level incident-term matching. Only bounded title, source
+URL and publication metadata are submitted; response bodies and arbitrary
+record fields are discarded. This capability does not discover forums, bypass
+login walls, crawl private communities, or activate a source. A public endpoint
+must be registered, reviewed and separately approved before a worker can query it.
