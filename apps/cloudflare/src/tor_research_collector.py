@@ -196,7 +196,7 @@ def _extract_observation(
         source_reference = "onion-" + sha256(
             (_canonical_url(url) + "\n" + title_text).encode("utf-8")
         ).hexdigest()[:32]
-    elif parser_profile != "ei_meta_v1":
+    elif parser_profile not in {"ei_meta_v1", "ransomware_notice_v1"}:
         return None
 
     if incident_type not in INCIDENT_TYPES or not OPAQUE_REFERENCE.fullmatch(source_reference):
