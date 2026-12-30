@@ -153,7 +153,7 @@ async def _approved_target(db, target_id: str):
 
     row = await db.prepare(
         """SELECT t.target_id, t.source_id, t.onion_origin,
-                  t.allowed_path_prefixes_json, t.start_path, t.parser_profile, t.max_pages,
+                  t.allowed_path_prefixes_json, t.start_path, t.parser_profile, t.parser_config_json, t.max_pages,
                   t.max_depth, t.max_bytes_per_page, t.min_interval_seconds,
                   t.authorisation_reference, t.approved_by, t.approved_at,
                   t.review_due_at AS target_review_due_at,
@@ -215,6 +215,22 @@ async def _approved_target(db, target_id: str):
     if parser_profile not in {"ei_meta_v1", "ransomware_notice_v1"}:
         raise HTTPException(status_code=423, detail="Research target parser profile is invalid")
 
+    try:
+        raw_parser_config = row["parser_config_json"] or "{}"
+        parser_config = json.loads(raw_parser_config)
+        allowed_config_keys = {"ransomware_terms", "breach_terms", "advisory_terms"}
+        if not isinstance(parser_config, dict) or set(parser_config) - allowed_config_keys:
+            raise ValueError("Unsupported parser configuration")
+        for key, values in parser_config.items():
+            if (
+                not isinstance(values, list) or len(values) > 20
+                or any(not isinstance(value, str) or not value.strip() or len(value.strip()) > 80 for value in values)
+            ):
+                raise ValueError("Invalid parser phrase list")
+            parser_config[key] = list(dict.fromkeys(value.strip() for value in values))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=423, detail="Research target parser configuration is invalid")
+
     return {
         "target_id": row["target_id"],
         "source_id": row["source_id"],
@@ -222,6 +238,7 @@ async def _approved_target(db, target_id: str):
         "allowed_path_prefixes": prefixes,
         "start_path": start_path,
         "parser_profile": parser_profile,
+        "parser_config": parser_config,
         "max_pages": int(row["max_pages"]),
         "max_depth": int(row["max_depth"]),
         "max_bytes_per_page": int(row["max_bytes_per_page"]),
