@@ -184,6 +184,63 @@ def test_task_listing_includes_only_currently_approved_minimal_source_descriptor
     assert "terms_url" not in task["sources"][0]
 
 
+
+def test_deep_web_task_listing_passes_only_source_owned_query_profile(worker):
+    import incident_investigation_api as incidents
+    import json
+
+    observation_id = seed_report(worker)
+    seed_source(worker, "deep-query-source", "commercial", "Deep Web",
+                "https://forum.example.test/public/search.json")
+    worker.db.conn.execute(
+        "UPDATE source_registry SET query_profile_json=? WHERE source_id=?",
+        (json.dumps({
+            "parameter": "q",
+            "operator": "AND",
+            "terms": ["Australian organisation", "ransomware notice"],
+        }), "deep-query-source"),
+    )
+    worker.env.EI_INCIDENT_RESEARCH_ENABLED = "true"
+    result = asyncio.run(incidents.create_from_report(observation_id))
+    worker.env.EI_INCIDENT_RESEARCH_TOKEN = TOKEN
+    response = worker.client.get(
+        "/internal/v1/incident-investigations/tasks?channel=deep_web&status=queued",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200, response.text
+    task = next(item for item in response.json()["tasks"]
+                if item["sources"][0]["source_id"] == "deep-query-source")
+    assert task["sources"][0]["query_profile"] == {
+        "parameter": "q",
+        "operator": "AND",
+        "terms": ["Australian organisation", "ransomware notice"],
+    }
+
+
+def test_invalid_deep_web_query_profile_fails_closed_at_task_listing(worker):
+    import incident_investigation_api as incidents
+
+    observation_id = seed_report(worker)
+    seed_source(worker, "bad-deep-query-source", "commercial", "Deep Web",
+                "https://forum.example.test/public/search.json")
+    worker.db.conn.execute(
+        "UPDATE source_registry SET query_profile_json=? WHERE source_id=?",
+        ("not-json", "bad-deep-query-source"),
+    )
+    worker.env.EI_INCIDENT_RESEARCH_ENABLED = "true"
+    asyncio.run(incidents.create_from_report(observation_id))
+    worker.env.EI_INCIDENT_RESEARCH_TOKEN = TOKEN
+    response = worker.client.get(
+        "/internal/v1/incident-investigations/tasks?channel=deep_web&status=queued",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200, response.text
+    assert all(
+        source["source_id"] != "bad-deep-query-source"
+        for task in response.json()["tasks"] for source in task["sources"]
+    )
+
+
 def test_source_runtime_breaker_opens_after_three_failures_and_allows_one_probe(worker):
     from datetime import datetime, timedelta, timezone
     import incident_source_runtime_controls as controls
