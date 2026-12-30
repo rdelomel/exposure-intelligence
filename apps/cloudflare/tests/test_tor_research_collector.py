@@ -275,3 +275,22 @@ def test_empty_source_specific_phrase_list_disables_that_category():
     ))
     assert result.observations == ()
 
+def test_malformed_source_specific_parser_config_fails_closed():
+    called = False
+
+    async def fetch(url, max_bytes):
+        nonlocal called
+        called = True
+        raise AssertionError("invalid parser config must not fetch")
+
+    result = asyncio.run(collect_target(
+        approved_target(
+            parser_profile="ransomware_notice_v1",
+            parser_config={"ransomware_terms": ["x" * 81]},
+        ),
+        fetch,
+    ))
+    assert result.status == "skipped"
+    assert result.error_code == "parser_config_invalid"
+    assert called is False
+
