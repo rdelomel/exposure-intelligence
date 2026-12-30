@@ -612,5 +612,53 @@ class IncidentResearchWorkerTests(unittest.TestCase):
             worker.OPENER, worker.TASK_DEADLINE, worker.TASK_REQUESTS = old
 
 
+    def test_targeted_deep_web_query_profile_builds_bounded_provider_query(self):
+        source = {
+            "source_id": "targeted-public-forum",
+            "source_url": "https://forum.example/public/search.json",
+            "query_profile": {
+                "parameter": "q",
+                "operator": "AND",
+                "terms": ["Australian organisation", "ransomware notice"]
+            }
+        }
+        result = worker.targeted_source_request_url(source, source["source_url"])
+        parsed = urllib.parse.urlsplit(result)
+        self.assertEqual(parsed.scheme, "https")
+        self.assertEqual(parsed.hostname, "forum.example")
+        self.assertEqual(parsed.path, "/public/search.json")
+        query = urllib.parse.parse_qs(parsed.query)["q"][0]
+        self.assertEqual(query, '"Australian organisation" AND "ransomware notice"')
+
+    def test_targeted_deep_web_query_profile_deduplicates_terms_and_defaults_to_or(self):
+        source = {
+            "query_profile": {
+                "parameter": "keywords",
+                "terms": ["Australian breach", "Australian breach", "incident notice"]
+            }
+        }
+        result = worker.targeted_source_request_url(source, "https://forum.example/api/search")
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(result).query)["keywords"][0]
+        self.assertEqual(query, '"Australian breach" OR "incident notice"')
+
+    def test_targeted_deep_web_query_profile_rejects_unsafe_or_unbounded_queries(self):
+        base = "https://forum.example/api/search"
+        invalid_profiles = [
+            {"parameter": "url", "terms": ["incident"]},
+            {"parameter": "q", "terms": []},
+            {"parameter": "q", "terms": ["person@example.com"]},
+            {"parameter": "q", "terms": ["+61 412 345 678"]},
+            {"parameter": "q", "terms": ["x" * 101]},
+            {"parameter": "q", "terms": ["incident"], "operator": "NOT"},
+        ]
+        for profile in invalid_profiles:
+            with self.subTest(profile=profile):
+                with self.assertRaises(worker.WorkerError):
+                    worker.targeted_source_request_url({"query_profile": profile}, base)
+
+    def test_targeted_deep_web_query_profile_is_optional_for_plain_feeds(self):
+        url = "https://publisher.example/security/feed.xml"
+        self.assertEqual(worker.targeted_source_request_url({}, url), url)
+
 if __name__ == "__main__":
     unittest.main()
