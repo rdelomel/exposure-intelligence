@@ -320,12 +320,21 @@ async def list_tasks(
                     or parsed_source_url.password or parsed_source_url.query
                     or parsed_source_url.fragment):
                 continue
-            item["sources"].append({
+            descriptor = {
                 "source_id": source_id,
                 "source_url": source_url,
                 "channel_name": source.get("channel_name"),
                 "source_type": source.get("source_type"),
-            })
+            }
+            if channel == "deep_web" and source.get("query_profile_json"):
+                try:
+                    query_profile = json.loads(source["query_profile_json"])
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(query_profile, dict):
+                    continue
+                descriptor["query_profile"] = query_profile
+            item["sources"].append(descriptor)
         tasks.append(item)
     return {"count": len(tasks), "tasks": tasks}
 
