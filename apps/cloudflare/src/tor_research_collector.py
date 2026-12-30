@@ -50,6 +50,7 @@ class ResearchTarget:
     authorised: bool = False
     review_current: bool = False
     parser_profile: str = "ei_meta_v1"
+    parser_config: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,7 @@ class _MetadataParser(HTMLParser):
 def _extract_observation(
     source_id: str, url: str, parser: _MetadataParser,
     parser_profile: str = "ei_meta_v1",
+    parser_config: dict | None = None,
 ) -> ResearchObservation | None:
     incident_type = parser.metadata.get("ei:incident-type", "").lower()
     source_reference = parser.metadata.get("ei:source-reference", "")
@@ -185,11 +187,20 @@ def _extract_observation(
         title_text = " ".join(
             [parser.metadata.get("og:title", ""), *parser.headings]
         ).casefold()[:800]
-        if re.search(r"\b(ransomware|we hacked|we have hacked|victim of attack|leak site)\b", title_text):
+        defaults = {
+            "ransomware_terms": ("ransomware", "we hacked", "we have hacked", "victim of attack", "leak site"),
+            "breach_terms": ("data breach", "security incident", "cyber incident", "data leak", "unauthorised access", "unauthorized access"),
+            "advisory_terms": ("security advisory", "vulnerability disclosure"),
+        }
+        terms = {
+            key: tuple((parser_config or {}).get(key, defaults[key]))
+            for key in defaults
+        }
+        if any(term.casefold() in title_text for term in terms["ransomware_terms"]):
             incident_type = "ransomware_claim"
-        elif re.search(r"\b(data breach|security incident|cyber incident|data leak|unauthori[sz]ed access)\b", title_text):
+        elif any(term.casefold() in title_text for term in terms["breach_terms"]):
             incident_type = "breach_notice"
-        elif re.search(r"\b(security advisory|vulnerability disclosure)\b", title_text):
+        elif any(term.casefold() in title_text for term in terms["advisory_terms"]):
             incident_type = "security_advisory"
         else:
             return None
@@ -302,7 +313,7 @@ async def collect_target(
             continue
         parser = _MetadataParser()
         parser.feed(html)
-        observation = _extract_observation(target.source_id, canonical, parser, target.parser_profile)
+        observation = _extract_observation(target.source_id, canonical, parser, target.parser_profile, target.parser_config)
         if observation:
             observations[observation.document_fingerprint] = observation
 
