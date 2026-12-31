@@ -72,8 +72,8 @@
   ],
   "expected": {
     "observations": 8,
-    "explicit_au": 5,
-    "fresh": 4,
+    "explicit_au": 6,
+    "fresh": 6,
     "independently_corroborated": 2,
     "duplicates": 1,
     "first_two_corroboration": "multi_source",
