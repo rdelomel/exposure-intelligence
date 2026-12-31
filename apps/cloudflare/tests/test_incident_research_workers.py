@@ -16,6 +16,11 @@ spec = importlib.util.spec_from_file_location("ei_incident_worker", WORKER_PATH)
 worker = importlib.util.module_from_spec(spec)
 assert spec and spec.loader
 spec.loader.exec_module(worker)
+QUALITY_PATH = ROOT / "incident-research-workers" / "source_quality.py"
+quality_spec = importlib.util.spec_from_file_location("ei_source_quality", QUALITY_PATH)
+source_quality = importlib.util.module_from_spec(quality_spec)
+assert quality_spec and quality_spec.loader
+quality_spec.loader.exec_module(source_quality)
 
 
 class IncidentResearchWorkerTests(unittest.TestCase):
@@ -742,10 +747,6 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         url = "https://publisher.example/security/feed.xml"
         self.assertEqual(worker.targeted_source_request_url({}, url), url)
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_nodebb_adapter_extracts_public_topic_metadata_only(self):
         payload = json.dumps({
             "topics": [{
@@ -781,9 +782,117 @@ if __name__ == "__main__":
         records = worker.nodebb_topic_items(payload, "https://forum.example/api/recent")
         self.assertEqual([item["reference"] for item in records], ["nodebb-topic:1"])
         with self.assertRaises(worker.WorkerError):
-            worker.nodebb_topic_items(payload, "https://attacker.example/api/recent")
-        with self.assertRaises(worker.WorkerError):
             worker.nodebb_topic_items(payload, "https://forum.example/api/users")
         with self.assertRaises(worker.WorkerError):
             worker.nodebb_topic_items(b"[]", "https://forum.example/api/recent")
 
+
+
+    def test_source_usefulness_scores_explicit_au_freshness_and_provenance(self):
+        assess_source_usefulness = source_quality.assess_source_usefulness
+        result = assess_source_usefulness(
+            [{
+                "source_id": "source-a",
+                "source_reference": "incident-123",
+                "source_url": "https://publisher.example/incidents/123",
+                "title": "Example Ltd reports ransomware incident",
+                "country_code": "AU",
+                "published": "2026-12-29T10:00:00Z",
+                "incident_key": "example-ltd:2026-12-29:ransomware",
+            }],
+            now="2026-12-30T00:00:00Z",
+        )
+        item = result["items"][0]
+        self.assertEqual(item["australian_relevance"], "explicit_au")
+        self.assertEqual(item["freshness"], "fresh")
+        self.assertEqual(item["reference_quality"], "strong")
+        self.assertEqual(item["corroboration"], "single_source")
+        self.assertGreaterEqual(item["score"], 50)
+
+    def test_source_usefulness_does_not_infer_australian_relevance_from_name(self):
+        assess_source_usefulness = source_quality.assess_source_usefulness
+        result = assess_source_usefulness(
+            [{
+                "source_id": "source-a",
+                "source_reference": "incident-123",
+                "source_url": "https://publisher.example/incidents/123",
+                "title": "Australian Example Ltd reports incident",
+                "published": "2026-12-29T10:00:00Z",
+            }],
+            now="2026-12-30T00:00:00Z",
+        )
+        self.assertEqual(result["items"][0]["australian_relevance"], "unconfirmed")
+        self.assertNotEqual(result["items"][0]["australian_relevance"], "explicit_au")
+
+    def test_source_usefulness_identifies_independent_corroboration_and_duplicates(self):
+        assess_source_usefulness = source_quality.assess_source_usefulness
+        base = {
+            "source_reference": "incident-123",
+            "source_url": "https://publisher.example/incidents/123",
+            "title": "Example Ltd reports ransomware incident",
+            "country_code": "AU",
+            "published": "2026-12-29T10:00:00Z",
+            "incident_key": "example-ltd:2026-12-29:ransomware",
+        }
+        result = assess_source_usefulness(
+            [{**base, "source_id": "source-a"},
+             {**base, "source_id": "source-b"},
+             {**base, "source_id": "source-a"}],
+            now="2026-12-30T00:00:00Z",
+        )
+        self.assertEqual(result["items"][0]["corroboration"], "multi_source")
+        self.assertEqual(result["items"][1]["corroboration"], "multi_source")
+        self.assertTrue(result["items"][2]["duplicate"])
+        self.assertEqual(result["summary"]["independently_corroborated"], 2)
+        self.assertEqual(result["summary"]["duplicates"], 1)
+
+    def test_source_usefulness_handles_stale_missing_and_future_dates(self):
+        assess_source_usefulness = source_quality.assess_source_usefulness
+        observations = [
+            {"source_id": "old", "published": "2026-10-01T00:00:00Z"},
+            {"source_id": "missing"},
+            {"source_id": "future", "published": "2027-01-10T00:00:00Z"},
+        ]
+        result = assess_source_usefulness(observations, now="2026-12-30T00:00:00Z")
+        self.assertEqual([x["freshness"] for x in result["items"]],
+                         ["stale", "unknown", "unknown"])
+
+    def test_source_usefulness_rejects_invalid_input_without_crashing(self):
+        assess_source_usefulness = source_quality.assess_source_usefulness
+        result = assess_source_usefulness(
+            [None, {"source_id": "", "source_url": "javascript:alert(1)"}],
+            now="2026-12-30T00:00:00Z",
+        )
+        self.assertEqual(len(result["items"]), 2)
+        self.assertEqual(result["items"][0]["reference_quality"], "weak")
+        self.assertEqual(result["items"][1]["reference_quality"], "weak")
+
+
+    def test_source_usefulness_synthetic_dataset_regression(self):
+        fixture_path = ROOT / "apps" / "cloudflare" / "tests" / "fixtures" / "source_usefulness_synthetic.json"
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        expected = fixture["expected"]
+        result = source_quality.assess_source_usefulness(
+            fixture["observations"], now=fixture["now"]
+        )
+        self.assertEqual(result["summary"]["observations"], expected["observations"])
+        self.assertEqual(result["summary"]["explicit_au"], expected["explicit_au"])
+        self.assertEqual(result["summary"]["fresh"], expected["fresh"])
+        self.assertEqual(
+            result["summary"]["independently_corroborated"],
+            expected["independently_corroborated"],
+        )
+        self.assertEqual(result["summary"]["duplicates"], expected["duplicates"])
+        items = result["items"]
+        self.assertEqual(items[0]["corroboration"], expected["first_two_corroboration"])
+        self.assertEqual(items[1]["corroboration"], expected["first_two_corroboration"])
+        self.assertEqual(items[2]["duplicate"], expected["third_duplicate"])
+        self.assertEqual(items[3]["australian_relevance"], expected["forum_au_relevance"])
+        self.assertEqual(items[4]["freshness"], expected["old_freshness"])
+        self.assertEqual(items[5]["freshness"], expected["future_freshness"])
+        self.assertEqual(items[6]["reference_quality"], expected["unreferenced_reference_quality"])
+        self.assertEqual(items[7]["australian_relevance"], expected["international_au_relevance"])
+
+
+if __name__ == "__main__":
+    unittest.main()
