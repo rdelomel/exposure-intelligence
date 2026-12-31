@@ -867,5 +867,32 @@ class IncidentResearchWorkerTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["reference_quality"], "weak")
         self.assertEqual(result["items"][1]["reference_quality"], "weak")
 
+
+    def test_source_usefulness_synthetic_dataset_regression(self):
+        fixture_path = ROOT / "apps" / "cloudflare" / "tests" / "fixtures" / "source_usefulness_synthetic.json"
+        fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+        expected = fixture["expected"]
+        result = source_quality.assess_source_usefulness(
+            fixture["observations"], now=fixture["now"]
+        )
+        self.assertEqual(result["summary"]["observations"], expected["observations"])
+        self.assertEqual(result["summary"]["explicit_au"], expected["explicit_au"])
+        self.assertEqual(result["summary"]["fresh"], expected["fresh"])
+        self.assertEqual(
+            result["summary"]["independently_corroborated"],
+            expected["independently_corroborated"],
+        )
+        self.assertEqual(result["summary"]["duplicates"], expected["duplicates"])
+        items = result["items"]
+        self.assertEqual(items[0]["corroboration"], expected["first_two_corroboration"])
+        self.assertEqual(items[1]["corroboration"], expected["first_two_corroboration"])
+        self.assertEqual(items[2]["duplicate"], expected["third_duplicate"])
+        self.assertEqual(items[3]["australian_relevance"], expected["forum_au_relevance"])
+        self.assertEqual(items[4]["freshness"], expected["old_freshness"])
+        self.assertEqual(items[5]["freshness"], expected["future_freshness"])
+        self.assertEqual(items[6]["reference_quality"], expected["unreferenced_reference_quality"])
+        self.assertEqual(items[7]["australian_relevance"], expected["international_au_relevance"])
+
+
 if __name__ == "__main__":
     unittest.main()
