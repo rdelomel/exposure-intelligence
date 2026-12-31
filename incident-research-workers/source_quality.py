@@ -116,7 +116,9 @@ def assess_source_usefulness(observations, now=None):
             "observations": len(results),
             "explicit_au": sum(x["australian_relevance"] == "explicit_au" for x in results),
             "fresh": sum(x["freshness"] == "fresh" for x in results),
-            "independently_corroborated": sum(x["corroboration"] == "multi_source" for x in results),
+            "independently_corroborated": sum(
+                x["corroboration"] == "multi_source" and not x["duplicate"] for x in results
+            ),
             "duplicates": sum(x["duplicate"] for x in results),
         },
     }
