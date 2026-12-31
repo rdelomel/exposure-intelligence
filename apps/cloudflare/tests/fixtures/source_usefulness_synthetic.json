@@ -1,0 +1,87 @@
+{
+  "description": "Synthetic metadata-only observations for deterministic source usefulness regression tests. No real organisations, incidents, identities or leaked data.",
+  "now": "2026-12-30T00:00:00Z",
+  "observations": [
+    {
+      "source_id": "public-advisory-a",
+      "source_reference": "notice-001",
+      "source_url": "https://advisories.example/notices/001",
+      "title": "Example AU Pty Ltd security incident notice",
+      "country_code": "AU",
+      "published": "2026-12-29T10:00:00Z",
+      "incident_key": "example-au:2026-12-29:incident"
+    },
+    {
+      "source_id": "public-media-b",
+      "source_reference": "story-882",
+      "source_url": "https://news.example/security/story-882",
+      "title": "Example AU Pty Ltd confirms security incident",
+      "country_code": "Australia",
+      "published": "2026-12-29T12:00:00Z",
+      "incident_key": "example-au:2026-12-29:incident"
+    },
+    {
+      "source_id": "public-media-b",
+      "source_reference": "story-882",
+      "source_url": "https://news.example/security/story-882",
+      "title": "Example AU Pty Ltd confirms security incident",
+      "country_code": "Australia",
+      "published": "2026-12-29T12:00:00Z",
+      "incident_key": "example-au:2026-12-29:incident"
+    },
+    {
+      "source_id": "public-forum-c",
+      "source_reference": "topic-73",
+      "source_url": "https://forum.example/topic/73/example-au",
+      "title": "Australian Example Group mentioned in an unverified forum topic",
+      "published": "2026-12-29T08:00:00Z"
+    },
+    {
+      "source_id": "aggregator-d",
+      "source_reference": "old-incident-7",
+      "source_url": "https://aggregator.example/incidents/7",
+      "title": "Example AU Pty Ltd historical notice",
+      "country_code": "AU",
+      "published": "2026-10-01T00:00:00Z",
+      "incident_key": "example-au:2026-10-01:old"
+    },
+    {
+      "source_id": "aggregator-e",
+      "source_reference": "future-incident-8",
+      "source_url": "https://aggregator.example/incidents/8",
+      "title": "Example AU Pty Ltd future-dated notice",
+      "country_code": "AU",
+      "published": "2027-01-10T00:00:00Z",
+      "incident_key": "example-au:2027-01-10:future"
+    },
+    {
+      "source_id": "public-feed-f",
+      "title": "Unreferenced security headline",
+      "country_code": "AU",
+      "published": "2026-12-29T09:00:00Z"
+    },
+    {
+      "source_id": "international-g",
+      "source_reference": "foreign-9",
+      "source_url": "https://global.example/incidents/9",
+      "title": "Example Global Corporation incident",
+      "country_code": "US",
+      "published": "2026-12-29T09:00:00Z",
+      "incident_key": "example-global:2026-12-29:incident"
+    }
+  ],
+  "expected": {
+    "observations": 8,
+    "explicit_au": 5,
+    "fresh": 4,
+    "independently_corroborated": 2,
+    "duplicates": 1,
+    "first_two_corroboration": "multi_source",
+    "third_duplicate": true,
+    "forum_au_relevance": "unconfirmed",
+    "old_freshness": "stale",
+    "future_freshness": "unknown",
+    "unreferenced_reference_quality": "weak",
+    "international_au_relevance": "unconfirmed"
+  }
+}
